@@ -101,7 +101,13 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     const byIdentity = await command('preview', {...terms(remembered), projectId: remembered.projects[0].projectId});
     assert.notEqual(byIdentity.taskId, draft.taskId);
 
-    const receipt = await command('commit', {draftId: byIdentity.draftId, digest: byIdentity.digest});
+    // The native window is the only place an agreement becomes a dispatch: the
+    // transport refuses a commit that carries no confirmation identity.
+    await assert.rejects(command('commit', {draftId: byIdentity.draftId, digest: byIdentity.digest}), (error: any) => error.code === 'CONFIRMATION_REQUIRED');
+    assert.equal(stats(directory).workbuddyPreparations ?? 0, 0, 'an unconfirmed commit prepares nothing');
+    const shown = await command('review', {draftId: byIdentity.draftId, digest: byIdentity.digest});
+    assert.equal(typeof shown.confirmationId, 'string');
+    const receipt = await command('commit', {draftId: byIdentity.draftId, digest: byIdentity.digest, confirmationId: shown.confirmationId});
     assert.ok(['launch_requested', 'dispatching', 'submitted'].includes(receipt.state), JSON.stringify(receipt));
     let settled = receipt;
     for (let attempt = 0; attempt < 60 && ['launch_requested', 'dispatching'].includes(settled.state); attempt++) {
@@ -117,7 +123,8 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
 
     const latest = await command('catalog');
     const again = await command('preview', {...terms(latest), workspace: project});
-    await assert.rejects(command('commit', {draftId: again.draftId, digest: again.digest}), (error: any) => error.code === 'PLAN_ALREADY_CONSUMED');
+    const againShown = await command('review', {draftId: again.draftId, digest: again.digest});
+    await assert.rejects(command('commit', {draftId: again.draftId, digest: again.digest, confirmationId: againShown.confirmationId}), (error: any) => error.code === 'PLAN_ALREADY_CONSUMED');
     const revised = await command('preview', {...terms(latest), workspace: project, draftId: again.draftId, digest: again.digest, objective: 'Update only the allowed files, with the narrower check'});
     assert.equal(revised.revision, 2);
     assert.equal(revised.taskId, again.taskId, 'a revision keeps the task identity');

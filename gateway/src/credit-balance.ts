@@ -131,6 +131,7 @@ export class WorkBuddyCreditBalanceCollector {
     const fingerprint = createHash("sha256").update(JSON.stringify([this.client.origin, input.apiKey, input.intervalMs ?? 30000, input.maxAgeMs ?? 90000])).digest("hex");
     this.epoch = store.register(input.id, fingerprint);
   }
+  get connectionId(): string { return this.source.id; }
   collect(): Promise<void> {
     if (this.stopped || Date.now() < this.nextDue) return Promise.resolve();
     if (this.flight) return this.flight;

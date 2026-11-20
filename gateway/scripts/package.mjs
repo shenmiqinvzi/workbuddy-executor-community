@@ -92,7 +92,15 @@ function allowed(relative) {
   if (segments.some((segment) => PRIVATE_DIRS.has(segment))) return false;
   if (relative === "docs/native-stop-verification.json") return true;
   if (["scripts/workbench-read-store.mjs", "scripts/open-workbench-router.mjs", "scripts/workbench-desktop-commands.mjs", "scripts/workbench-dispatch-worker.mjs", "scripts/workbench-control-worker.mjs"].includes(relative)) return true;
-  if (relative === "test/support/typescript-loader.mjs" || relative === "test/support/read-zip.mjs" || relative === "test/support/selected-model-client.ts") return true;
+  // A shipped test whose fixture is not shipped cannot run where it landed: the fault matrix
+// is imported by test/fault-matrix.test.ts, so the fixture travels with it.
+if (segments.length === 3 && segments[0] === "test" && segments[1] === "support") {
+    // Every test in test/ ships, so its fixtures have to travel beside it: an archive that
+    // carries a test it cannot run is a package that lies about being runnable. The rule
+    // stays inside a flat test/support directory and refuses dotted names.
+    const name = segments[2] ?? "";
+    return /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*)\.(?:ts|mjs)$/.test(name) && !name.startsWith(".");
+  }
   if (segments.length === 1) return ROOT_FILES.has(relative);
   if (segments[0] === "skills") return SKILL_FILES.includes(relative);
   if (segments[0] === "deepseek-plugin") return PLUGIN_FILES.includes(relative);

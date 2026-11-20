@@ -34,6 +34,7 @@ import {
   type TaskContractRejection,
   type TaskContractScope,
 } from "./task-contract.js";
+import { parseCommandSpec } from "./command-spec.js";
 
 /** Current on-disk/API schema for one template version. */
 export const PROJECT_TEMPLATE_SCHEMA = "workbuddy-executor/project-template-2";
@@ -216,6 +217,18 @@ function validatePresetShape(preset: Record<string, unknown>): { ok: true; scope
     requiredChecks: preset.requiredChecks,
   });
   if (!probe.ok) return { ok: false, rejection: mapContractRejection(probe.rejection) };
+  // A command check must already be a CommandSpec: a template must never become a
+  // way to smuggle free text into a check that will one day be executed.
+  for (const [index, check] of probe.contract.requiredChecks.entries()) {
+    if (check.kind !== "command") continue;
+    const admitted = parseCommandSpec(check.definition, { position: `project.requiredChecks[${index}]` });
+    if (!admitted.ok) {
+      return {
+        ok: false,
+        rejection: reject("invalid_value", admitted.rejection.position, `${admitted.rejection.reason} (${admitted.rejection.code})`),
+      };
+    }
+  }
   return { ok: true, scope: probe.contract.scope, checks: probe.contract.requiredChecks, timeoutSeconds: probe.contract.timeoutSeconds, maxAttempts: probe.contract.maxAttempts };
 }
 
@@ -357,6 +370,18 @@ export function upgradeLegacyTemplate(input: unknown, options: { now?: Date } = 
       }
     }
   }
+  /*
+   * Old records stored a shell line in a `command` check. Such a check can never be executed, so it
+   * is dropped during the upgrade with a named loss instead of being carried forward as a check that
+   * only looks verifiable. A `semantic` check keeps its text: a person still reads it.
+   */
+  const upgradedChecks = Array.isArray(input.checks) ? input.checks.filter(check => {
+    if (!isObject(check) || check.kind !== "command") return true;
+    const admitted = parseCommandSpec(check.definition, { position: "checks" });
+    if (admitted.ok) return true;
+    notes.push(`旧版命令检查「${typeof check.id === "string" ? check.id : "check"}」不是可执行的 CommandSpec（${admitted.rejection.code}），升级时已丢弃；需要真实执行请重新写成五字段 JSON。`);
+    return false;
+  }) : [];
   const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : null;
   if (model) notes.push("旧版只保存了模型名，缺少执行器/连接/提供方，升级后不生成执行选择建议，请重新选择。");
   if (typeof input.workspacePath === "string" && input.workspacePath) notes.push("旧版工作区路径已丢弃：工作区必须在派工时由用户重新选定。");
@@ -370,7 +395,7 @@ export function upgradeLegacyTemplate(input: unknown, options: { now?: Date } = 
       titleTemplate: typeof input.title === "string" && input.title.trim() ? input.title : nameParsed.value,
       objectiveTemplate: typeof input.objective === "string" && input.objective.trim() ? input.objective : `按模板「${nameParsed.value}」推进项目。`,
       scope: { allowedChanges: scopePaths, permittedMetadata: [] },
-      requiredChecks: Array.isArray(input.checks) ? input.checks : [],
+      requiredChecks: upgradedChecks,
       timeoutSeconds: typeof input.timeoutSeconds === "number" ? input.timeoutSeconds : 3600,
       maxAttempts: typeof input.maxAttempts === "number" ? input.maxAttempts : 3,
     },
@@ -593,6 +618,38 @@ export class ProjectTemplateStore {
     this.cache = next;
     this.persist();
     return { ok: true, template: validated.template, created: previous === null };
+  }
+
+  /**
+   * Validate a template without minting an identity or writing anything.
+   *
+   * The window calls this before it asks a person to confirm a save: a template
+   * the gateway would reject should never reach the dialog, because the tick
+   * records that someone approved something that then fails.
+   */
+  check(input: unknown): { ok: true } | { ok: false; rejection: ProjectTemplateRejection } {
+    const parsedId = isObject(input) && typeof input.templateId === "string" ? input.templateId : null;
+    const previous = parsedId ? this.get(parsedId) : null;
+    if (parsedId && previous === null) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists; omit templateId to create one.") };
+    const validated = validateProjectTemplate(input, {
+      now: this.now(),
+      templateId: previous?.templateId,
+      templateVersion: previous ? previous.templateVersion + 1 : 1,
+      createdAt: previous?.createdAt,
+      archivedAt: null,
+    });
+    return validated.ok ? { ok: true } : { ok: false, rejection: validated.rejection };
+  }
+
+  /**
+   * Read-only twin of archive(): says whether the archive would be refused,
+   * without bumping the version or writing the file. Archiving an already
+   * archived template is a no-op that succeeds, so it passes here too.
+   */
+  checkArchive(templateId: string): { ok: true; template: ProjectTemplate } | { ok: false; rejection: ProjectTemplateRejection } {
+    const previous = this.get(templateId);
+    if (!previous) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists.") };
+    return { ok: true, template: previous };
   }
 
   archive(templateId: string, now: Date = this.now()): TemplateSaveResult {

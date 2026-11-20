@@ -78,13 +78,20 @@ internal sealed class DesktopCommandChannel : IDisposable
 
 internal static class DesktopDispatchConfirmation
 {
-    public static bool Show(IWin32Window owner, JsonElement draft)
+    public static DialogAnswer Show(IWin32Window owner, JsonElement draft, ConfirmationTicket ticket)
     {
         JsonElement contract = draft.GetProperty("contract"), execution = contract.GetProperty("execution"), quote = draft.GetProperty("quote"), scope = contract.GetProperty("scope");
         string S(JsonElement value, string name) => value.GetProperty(name).ValueKind == JsonValueKind.Null ? "未提供" : value.GetProperty(name).ToString();
         string Items(JsonElement value) => string.Join(Environment.NewLine, value.EnumerateArray().Select(p => "  " + p.ToString()));
+        // A command check is executed by the review path, so the confirmation window
+        // says so before the user agrees. Semantic rows stay visibly manual.
+        string Checks(JsonElement value) => string.Join("\r\n", value.EnumerateArray().Select(check =>
+            ((check.TryGetProperty("kind", out JsonElement kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "command") ? "[命令·审查时将真实执行] " : "[语义·由你人工核对] ") + S(check, "definition")));
         var unknown = !quote.GetProperty("pricingVerified").GetBoolean() || quote.GetProperty("credits").ValueKind == JsonValueKind.Null;
-        var summary = $"{S(contract,"title")}\r\n\r\n项目\r\n{S(draft.GetProperty("workspace"),"realPath")}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒；时限不是费用上限。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{string.Join("\r\n",contract.GetProperty("requiredChecks").EnumerateArray().Select(check=>S(check,"definition")))}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n约定指纹：{S(draft,"digest")}";
+        var summary = $"{S(contract,"title")}\r\n\r\n项目\r\n{S(draft.GetProperty("workspace"),"realPath")}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒；时限不是费用上限。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{Checks(contract.GetProperty("requiredChecks"))}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n约定指纹：{S(draft,"digest")}";
+        // The confirmation identity travels with the summary so the person can match the window
+        // with the request that opened it, and so the audit line names the same identity.
+        summary += $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
         using var dialog = new Form { Text = "确认派工", Width = 760, Height = 720, MinimumSize = new Size(600, 500), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false, BackColor = Color.FromArgb(243,246,248), Font = new Font("Microsoft YaHei UI", 10) };
         var text = new TextBox { Text = summary, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Color.White };
         var consent = new CheckBox { Text = unknown ? "我了解费率未知，可能产生费用" : "我已核对模型、费用信息与任务范围", AutoSize = true, Margin = new Padding(8) };
@@ -97,13 +104,13 @@ internal static class DesktopDispatchConfirmation
         dialog.Controls.Add(content); dialog.Controls.Add(footer); dialog.CancelButton = cancel;
         dialog.Shown += (_, _) => { text.SelectionStart = 0; text.SelectionLength = 0; consent.Focus(); };
         // No default AcceptButton: Enter does not accidentally authorize cost.
-        return dialog.ShowDialog(owner) == DialogResult.OK;
+        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
     }
 }
 
 internal static class DesktopControlConfirmation
 {
-    public static bool Show(IWin32Window owner, JsonElement preview)
+    public static DialogAnswer Show(IWin32Window owner, JsonElement preview, ConfirmationTicket ticket)
     {
         var draft=preview.GetProperty("draft"); var snapshot=preview.GetProperty("snapshot");
         var parameters=draft.GetProperty("parameters"); var kind=draft.GetProperty("kind").GetString();
@@ -119,7 +126,7 @@ internal static class DesktopControlConfirmation
             "accept"=>$"将验收当前已保存的独立审查记录。\r\n审查编号：{S(parameters,"reviewId")}\r\n系统会再次核对原生停止、检查与当前文件证据。",
             _=>throw new ArgumentException("Unsupported control.")
         };
-        var summary=$"{S(snapshot,"title")}\r\n\r\n项目\r\n{S(snapshot,"workspace")}\r\n\r\n{details}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n当前轮次：{S(draft,"attemptId")}";
+        var summary=$"{S(snapshot,"title")}\r\n\r\n项目\r\n{S(snapshot,"workspace")}\r\n\r\n{details}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n当前轮次：{S(draft,"attemptId")}\r\n\r\n确认编号：{ticket.ConfirmationId}";
         using var dialog=new Form {Text=title,Width=720,Height=610,MinimumSize=new Size(560,440),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=Color.FromArgb(243,246,248),Font=new Font("Microsoft YaHei UI",10)};
         var text=new TextBox {Text=summary,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=Color.White};
         var consent=new CheckBox {Text=kind switch {"cancel"=>"我了解取消将结束此任务","rework"=>"我已核对来源、模型与费率信息","review"=>"我已独立检查所列文件并确认逐项判断",_=>"我已核对当前独立审查结果"},AutoSize=true,Margin=new Padding(8)};
@@ -131,6 +138,27 @@ internal static class DesktopControlConfirmation
         var content=new Panel {Dock=DockStyle.Fill,Padding=new Padding(20)};content.Controls.Add(text);
         dialog.Controls.Add(content);dialog.Controls.Add(footer);dialog.CancelButton=cancel;
         dialog.Shown+=(_,_)=>{text.SelectionStart=0;text.SelectionLength=0;consent.Focus();};
-        return dialog.ShowDialog(owner)==DialogResult.OK;
+        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
+    }
+}
+
+/// <summary>
+/// The one place a confirmation window is shown. Both dialogs hand their controls here so the
+/// answer records what the user actually did: the checkbox never starts checked, the button never
+/// starts enabled, and the closing reason names whether the box was returned or dismissed.
+/// </summary>
+internal static class ConfirmationDialogs
+{
+    public static DialogAnswer Answer(Form dialog, IWin32Window owner, CheckBox consent, Button confirm, Button cancel)
+    {
+        var consentInitial = consent.Checked;
+        var confirmInitial = confirm.Enabled;
+        var closedBy = "none";
+        dialog.FormClosing += (_, e) => closedBy = e.CloseReason.ToString();
+        var closedFromButton = false;
+        confirm.Click += (_, _) => closedFromButton = true;
+        var result = dialog.ShowDialog(owner);
+        // The window is closed but not yet disposed, so the final control state is still readable.
+        return new DialogAnswer(result == DialogResult.OK, consentInitial, consent.Checked, confirmInitial, confirm.Enabled, closedFromButton ? "Confirmed" : closedBy);
     }
 }

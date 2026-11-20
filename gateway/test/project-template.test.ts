@@ -44,6 +44,18 @@ function tempDir(t: { after(callback: () => void): void }): string {
 
 const FIXED_NOW = new Date("2026-11-05T12:00:00.000Z");
 
+/** A real CommandSpec: a template must never store a shell line in a command check. */
+function commandSpec(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    executable: process.execPath,
+    args: ["--version"],
+    cwd: process.cwd(),
+    timeoutSeconds: 60,
+    inputs: ["package.json"],
+    ...overrides,
+  });
+}
+
 function templateInput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: "前端小修",
@@ -53,7 +65,7 @@ function templateInput(overrides: Record<string, unknown> = {}): Record<string, 
       titleTemplate: "修一处前端文案",
       objectiveTemplate: "把示例页面的标题改成分成两行。",
       scope: { allowedChanges: ["src/app.ts"], permittedMetadata: ["package.json"] },
-      requiredChecks: [{ id: "typecheck", kind: "command", definition: "npm run typecheck" }],
+      requiredChecks: [{ id: "typecheck", kind: "command", definition: commandSpec() }],
       timeoutSeconds: 900,
       maxAttempts: 2,
     },
@@ -299,6 +311,8 @@ test("template: a legacy record upgrades with named losses and never resurrects 
   const template = list[0]!;
   assert.equal(template.schemaVersion, PROJECT_TEMPLATE_SCHEMA);
   assert.equal(template.selectionSuggestion, null, "a bare model name is not invented into a full selection");
+  assert.ok(template.migration?.notes.some(note => note.includes("CommandSpec")), "a shell-line command check is dropped with a named loss instead of looking runnable");
+  assert.equal(template.project.requiredChecks.length, 0, "a text command check is never carried forward as if it could execute");
   assert.ok(template.migration?.notes.some(note => note.includes("工作区路径")));
   assert.ok(template.migration?.notes.some(note => note.includes("模型")));
   assert.equal(JSON.stringify(template).includes("C:\\\\Users"), false, "the old machine path is not carried into the template");
@@ -340,4 +354,55 @@ test("template: a corrupt file is explained, treated as empty, and new saves sti
   const partial = new ProjectTemplateStore({ file: partiallyCorrupt, now: () => FIXED_NOW });
   assert.equal(partial.list().length, 0);
   assert.ok(partial.issues().some(issue => issue.includes("无法解释")));
+});
+
+test("template: a command check must be a CommandSpec, and a real one survives instantiation", () => {
+  const freeText = validateProjectTemplate({
+    ...templateInput(),
+    project: {
+      ...(templateInput().project as Record<string, unknown>),
+      requiredChecks: [{ id: "typecheck", kind: "command", definition: "npm run typecheck" }],
+    },
+  }, { now: FIXED_NOW });
+  assert.equal(freeText.ok, false);
+  if (!freeText.ok) {
+    assert.equal(freeText.rejection.code, "invalid_value");
+    assert.equal(freeText.rejection.field, "project.requiredChecks[0]");
+    assert.match(freeText.rejection.message, /COMMAND_SPEC_REQUIRED/);
+  }
+
+  const missingField = validateProjectTemplate({
+    ...templateInput(),
+    project: {
+      ...(templateInput().project as Record<string, unknown>),
+      requiredChecks: [{ id: "typecheck", kind: "command", definition: commandSpec({ inputs: undefined }) }],
+    },
+  }, { now: FIXED_NOW });
+  assert.equal(missingField.ok, false);
+  if (!missingField.ok) assert.match(missingField.rejection.message, /COMMAND_SPEC_(MISSING_FIELD|INVALID_VALUE)/);
+
+  const semantic = validateProjectTemplate({
+    ...templateInput(),
+    project: {
+      ...(templateInput().project as Record<string, unknown>),
+      requiredChecks: [{ id: "copy", kind: "semantic", definition: "读一遍新标题，确认没有断行。" }],
+    },
+  }, { now: FIXED_NOW });
+  assert.equal(semantic.ok, true, "a semantic check stays plain text for a human to read");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "l06-command-template-"));
+  try {
+    const store = new ProjectTemplateStore({ file: path.join(dir, "templates.json"), now: () => FIXED_NOW });
+    const result = store.save(templateInput());
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const instantiated = instantiateTemplate(result.template, { workspaceId: "ws-1", policyMaxAttempts: 3, now: FIXED_NOW });
+    assert.equal(instantiated.ok, true);
+    if (!instantiated.ok) return;
+    const check = instantiated.draft.contract.requiredChecks[0];
+    assert.equal(check?.kind, "command", "the executed-on-review kind survives the template round trip");
+    assert.equal(check?.definition, commandSpec());
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });

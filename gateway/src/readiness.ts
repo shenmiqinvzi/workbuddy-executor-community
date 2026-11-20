@@ -219,6 +219,16 @@ export function readRuntimeSummary(projectDir: string): { found: boolean; summar
   };
 }
 
+/**
+ * A recorded pid that no longer exists cannot be serving the installed bytes. A
+ * summary outliving its process is a stale fact, not proof of deployment.
+ * EPERM means the process exists but belongs to someone else, so it counts alive.
+ */
+export function processAlive(pid: number | undefined): boolean {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException)?.code === "EPERM"; }
+}
+
 export function isFresh(summary: RuntimeSummary | undefined, now: Date, intervalMs = 1500): boolean {
   if (!summary?.updatedAt) return false;
   const written = Date.parse(summary.updatedAt);
@@ -484,6 +494,8 @@ export async function observeReadiness(options: ReadinessOptions = {}): Promise<
   const candidate = options.candidate;
   const deployedFacts: ReadinessLayer["facts"] = {
     runtimeSummary: summaryRead.found ? "present" : "missing",
+    runtimePid: typeof summaryRead.summary?.pid === "number" ? summaryRead.summary.pid : null,
+    runtimePidAlive: summaryRead.found ? processAlive(summaryRead.summary?.pid) : false,
     runtimeCodeHash: summaryRead.summary?.codeHash ?? null,
     runtimeDataRoot: summaryRead.summary?.dataRoot ?? null,
     observedDataRoot: observer.dataRoot,
@@ -500,6 +512,9 @@ export async function observeReadiness(options: ReadinessOptions = {}): Promise<
   if (summaryRead.found && !summaryRead.summary?.dataRoot) deployedMissing.push("runtime_data_root");
   if (!installedCodeHash) deployedMissing.push("installed_dist");
   if (candidate && !candidate.codeHash) deployedMissing.push("candidate_code_hash");
+  const summaryPid = summaryRead.summary?.pid;
+  const runtimePidAlive = summaryRead.found ? processAlive(summaryPid) : false;
+  if (summaryRead.found && !runtimePidAlive) deployedMissing.push("runtime_pid");
   const comparable = Boolean(summaryRead.summary?.codeHash && installedCodeHash);
   const matches = comparable && summaryRead.summary!.codeHash === installedCodeHash;
   const candidateMatches = !candidate || (candidate.codeHash ? candidate.codeHash === installedCodeHash : true);
@@ -512,7 +527,9 @@ export async function observeReadiness(options: ReadinessOptions = {}): Promise<
     : !summaryRead.found || !summaryRead.summary?.codeHash ? "unknown"
       : unboundSummary ? "unverified"
         : !installedCodeHash ? "unknown"
-          : matches && candidateMatches ? "ready" : "blocked";
+          : !matches || !candidateMatches ? "blocked"
+            : !runtimePidAlive ? "unknown"
+              : "ready";
   const deployedReason = foreignDataRoot
     ? "the runtime summary belongs to another data directory; it cannot prove this install is running"
     : deployedState === "blocked"
@@ -520,7 +537,10 @@ export async function observeReadiness(options: ReadinessOptions = {}): Promise<
       : deployedState === "unverified"
         ? "the runtime summary predates dataRoot/startedAt binding; restart the service once to write them"
         : deployedState === "unknown"
-          ? summaryRead.found ? "the runtime summary carries no code hash; the disk version is not a substitute" : summaryRead.reason
+          ? !summaryRead.found ? summaryRead.reason
+            : !summaryRead.summary?.codeHash ? "the runtime summary carries no code hash; the disk version is not a substitute"
+              : !installedCodeHash ? "the installed dist could not be hashed; nothing to compare the running code with"
+                : `the runtime summary was written by pid ${String(summaryPid)}, which is not running; the files on disk are not proof of what serves now`
           : undefined;
   const deployedLayer = layer("candidateDeployed", deployedState, observedAt, deployedFacts, deployedMissing, deployedReason);
 

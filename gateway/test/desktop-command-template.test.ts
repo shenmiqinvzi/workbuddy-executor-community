@@ -14,7 +14,7 @@ function templateInput(): Record<string, unknown> {
       titleTemplate: "rewrite one heading",
       objectiveTemplate: "Split the sample page heading into two lines.",
       scope: { allowedChanges: ["src/app.ts"], permittedMetadata: ["package.json"] },
-      requiredChecks: [{ id: "typecheck", kind: "command", definition: "npm run typecheck" }],
+      requiredChecks: [{ id: "typecheck", kind: "command", definition: JSON.stringify({ executable: process.execPath, args: ["--version"], cwd: process.cwd(), timeoutSeconds: 60, inputs: ["package.json"] }) }],
       timeoutSeconds: 900,
       maxAttempts: 2,
     },

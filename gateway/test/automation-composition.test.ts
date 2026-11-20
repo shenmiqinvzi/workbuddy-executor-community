@@ -90,6 +90,7 @@ function compositionEnvironment(t: { after(fn: () => void): void }): Composition
   });
 
   const runtime: AutomationCliRuntime = {
+    operatorClaim: { interactive: true, account: "synthetic-operator" },
     client,
     catalog,
     resolveWorkspace: async () => ({ workspace, sessionId: "session" }),
@@ -176,7 +177,9 @@ test("the real read-only probe carries a decision through to one guarded dispatc
   assert.equal(enabled.ok, true);
 
   const operationId = "0b1e2d3c-4b5a-4968-8776-655443322110";
-  const executed = await runCli(["execute", decision.decisionId, "--operation-id", operationId, "--enable-dispatch", ...SOURCE], env.runtime);
+  const ticketForComposition = (decided as { confirmationId: string | null }).confirmationId;
+  assert.ok(ticketForComposition, "decide prints the per-task ticket execute needs");
+  const executed = await runCli(["execute", decision.decisionId, "--operation-id", operationId, "--confirmation", ticketForComposition!, "--enable-dispatch", ...SOURCE], env.runtime);
   assert.equal(executed.ok, true, JSON.stringify(executed));
   assert.equal(executed.status, "dispatched");
   assert.equal(env.client.sent.length, 1);
@@ -223,7 +226,9 @@ test("the window budget survives a restart and a new operation key does not buy 
   const first = await runCli(["decide", "--contract", contractFor(env, "auto-budget-a"), "--policy-id", policy.policyId, ...SOURCE], env.runtime);
   const firstDecision = (first as { decision: { decisionId: string; status: string } }).decision;
   assert.equal(firstDecision.status, "pending", JSON.stringify(first));
-  const dispatched = await runCli(["execute", firstDecision.decisionId, "--operation-id", "2b1e2d3c-4b5a-4968-8776-655443322110", "--enable-dispatch", ...SOURCE], env.runtime);
+  const firstTicket = (first as { confirmationId: string | null }).confirmationId;
+  assert.ok(firstTicket, "decide prints the per-task ticket execute needs");
+  const dispatched = await runCli(["execute", firstDecision.decisionId, "--operation-id", "2b1e2d3c-4b5a-4968-8776-655443322110", "--confirmation", firstTicket!, "--enable-dispatch", ...SOURCE], env.runtime);
   assert.equal(dispatched.ok, true, JSON.stringify(dispatched));
   assert.equal(env.client.sent.length, 1);
 

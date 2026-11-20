@@ -39,7 +39,8 @@
     "deepseek:plugin:install": "node scripts/install-deepseek-plugin.mjs",
     "deepseek:plugin:test": "node --test deepseek-plugin/test/*.test.mjs",
     "setup": "node scripts/setup.mjs",
-    "deployment:check": "node scripts/deployment-check.mjs"
+    "deployment:check": "node scripts/deployment-check.mjs",
+    "schema:report": "node scripts/schema-report.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.21.0",

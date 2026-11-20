@@ -79,6 +79,7 @@ function cliEnvironment(t: { after(fn: () => void): void }): CliEnv {
   registered.collaboration.registerWorkspace("project", workspace, "Synthetic CLI project");
   registered.close();
   const runtime: AutomationCliRuntime = {
+    operatorClaim: { interactive: true, account: "synthetic-operator" },
     client,
     resolveWorkspace: async () => ({ workspace, sessionId: "session" }),
     observeModel: async (_config, sessionId, model) => ({ sessionId, modelId: model, selectedModel: model, credits: null, observedAt: new Date().toISOString(), level: "selected" }),
@@ -141,6 +142,8 @@ test("a saved policy decision reaches the guarded dispatcher through the real CL
   const decision = (decided as { decision: { decisionId: string; status: string; evaluation: { decision: string } } }).decision;
   assert.equal(decision.status, "pending", `expected a delegable decision, got ${JSON.stringify(decision.evaluation)}`);
   assert.equal(decision.evaluation.decision, "delegate");
+  const confirmationId = (decided as { confirmationId: string | null }).confirmationId;
+  assert.ok(confirmationId, "decide prints the per-task ticket execute needs");
 
   const operationId = "0f1e2d3c-4b5a-4968-8776-655443322110";
   const unarmed = await runCli(["execute", decision.decisionId, "--operation-id", operationId, "--probe", env.probe, "--source", "user:synthetic-operator"], env.runtime);
@@ -157,7 +160,7 @@ test("a saved policy decision reaches the guarded dispatcher through the real CL
   assert.equal(enabled.ok, true);
   assert.equal((enabled as { enabled: boolean }).enabled, true);
 
-  const executed = await runCli(["execute", decision.decisionId, "--operation-id", operationId, "--enable-dispatch", "--probe", env.probe, "--source", "user:synthetic-operator"], env.runtime);
+  const executed = await runCli(["execute", decision.decisionId, "--operation-id", operationId, "--confirmation", confirmationId!, "--enable-dispatch", "--probe", env.probe, "--source", "user:synthetic-operator"], env.runtime);
   assert.equal(executed.ok, true, JSON.stringify(executed));
   assert.equal(executed.replay, false);
   assert.equal(executed.status, "dispatched");

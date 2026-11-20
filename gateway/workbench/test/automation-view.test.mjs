@@ -199,6 +199,14 @@ test('the six layers are shown as six separate facts, never folded into one swit
     assert.equal(layerLine({ layer: 'unknown_layer' }), 'unknown_layer');
 });
 
+test('a paused installation says so where the switch is shown, and says what it keeps', () => {
+    const paused = layerLine({ layer: 'installation_enabled', enabled: true, paused: true, source: 'automation_meta.enabled' });
+    assert.match(paused, /暂停 是（自动派工已停止；政策与有效期不变）/);
+    const ready = layerLine({ layer: 'installation_enabled', enabled: true, paused: false, source: 'automation_meta.enabled' });
+    assert.match(ready, /暂停 否/);
+    assert.doesNotMatch(ready, /已停止/);
+});
+
 test('a waiting condition names what the decision is waiting for, not just a code', () => {
     assert.match(waitingLine({ blocks: [{ code: 'QUOTA_UNAVAILABLE', field: 'cost' }] }), /等新的额度观测/);
     assert.match(waitingLine({ evaluation: { blocks: [{ code: 'EXECUTOR_BUSY' }] } }), /等唯一容量位释放/);

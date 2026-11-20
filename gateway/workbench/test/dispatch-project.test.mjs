@@ -24,7 +24,10 @@ const catalog=()=>({catalogId:'catalog-1',models:[wb,dsh],sessions:[{hostId:'syn
     {sourceId:sourceKey(wb.execution),executorId:'workbuddy',connectionId:'local-workbuddy',providerId:'workbuddy-native',label:'WorkBuddy · 本机原生来源',state:'online',stateReason:null,dispatchable:true,stoppable:'unknown',models:[wb]},
     {sourceId:sourceKey(dsh.execution),executorId:'dsh',connectionId:'synthetic-host',providerId:'synthetic-provider',label:'DSH · synthetic-provider · synthetic-host',state:'disabled',stateReason:'DSH 来源未启用；如需使用，请检查现有连接配置。',dispatchable:false,stoppable:'unknown',models:[dsh]}],
   projects:[{projectId,realPath:projectPath,displayName:'project',state:'unverified',observedAt:'2026-11-05T00:00:00.000Z'}],projectIssues:[]});
-const draft=(revision,warnings=[])=>({draftId:'draft-1',taskId:'desktop-task-1',operationId:'desktop-send-1',revision,projectId,workspace:{realPath:projectPath,device:'1',inode:'2'},sessionId:null,digest:'digest-'+revision,quote:{credits:'x0.00',pricingVerified:true,observedAt:'2026-11-05T00:00:00.000Z'},policyVersion:'policy-1',expiresAt:'2026-11-05T23:59:59.000Z',warnings,
+// A draft is only revisable while it is alive, so the fixture carries a live
+// expiry; `draftExpiresIn` lets one test move it into the past on purpose.
+let draftExpiresIn=300000;
+const draft=(revision,warnings=[])=>({draftId:'draft-1',taskId:'desktop-task-1',operationId:'desktop-send-1',revision,projectId,workspace:{realPath:projectPath,device:'1',inode:'2'},sessionId:null,digest:'digest-'+revision,quote:{credits:'x0.00',pricingVerified:true,observedAt:'2026-11-05T00:00:00.000Z'},policyVersion:'policy-1',expiresAt:new Date(Date.now()+draftExpiresIn).toISOString(),warnings,
   contract:{schemaVersion:'workbuddy-executor/vnext-2',taskId:'desktop-task-1',workspaceId:'desktop-1',title:'Synthetic scoped task',objective:'Update only the allowed files',execution:wb.execution,collaboration:{planId:'pending',expectedPlanRevision:'pending'},timeoutSeconds:600,maxAttempts:1,scope:{allowedChanges:['src/**'],permittedMetadata:[]},requiredChecks:[{id:'check-1',kind:'semantic',definition:'Independent check'}]}});
 function setup(){body.replaceChildren();const sheet=document.createElement('div');sheet.className='sheet';const heading=document.createElement('div');heading.className='page-heading';const tools=document.createElement('div');tools.className='heading-tools';const title=document.createElement('h1');title.id='page-title';const intro=document.createElement('p');intro.className='page-intro';heading.append(title,intro,tools);sheet.append(heading);body.append(sheet);const source=document.createElement('input');source.id='data-source';source.value='live';body.append(source);}
 const byText=(tag,text)=>body.descendants().filter(node=>node.tagName===tag&&node.textContent.trim()===text);
@@ -92,6 +95,23 @@ test('going back keeps the task identity and the next review is a new revision',
     assert.equal(previews[1].parameters.digest,'digest-1');
     assert.match(q('revision-note').textContent,/第 2 版/);
     assert.match(body.textContent,/desktop-task-1/);
+});
+
+test('an expired draft is described as a new identity, never as the next revision',async()=>{
+    draftExpiresIn=-60000;
+    try{
+        await openEditor();
+        q('compose-workspace').value=projectPath;q('compose-workspace').dispatch('input');
+        q('compose-source').value=sourceKey(wb.execution);q('compose-source').dispatch('change');
+        q('compose-model').value='synthetic-model';q('compose-model').dispatch('change');
+        q('compose-effort').value='__none__';q('compose-effort').dispatch('change');
+        q('compose-title').value='Synthetic scoped task';q('compose-objective').value='Update only the allowed files';q('compose-checks').value='Independent check';
+        await submit();await until(()=>q('confirm-task'));
+        byText('BUTTON','返回修改')[0].click();
+        await until(()=>q('preview-task'));
+        assert.match(body.textContent,/已过期：再次核对会建立新的任务身份/);
+        assert.doesNotMatch(body.textContent,/已保留原任务身份/);
+    } finally { draftExpiresIn=300000; }
 });
 
 test('one agreement is confirmed once, and a refusal keeps the exact identity',async()=>{

@@ -9,7 +9,7 @@ namespace WorkBuddy.Workbench;
 /// </summary>
 internal static class DesktopProductivityConfirmation
 {
-    public static bool Show(IWin32Window owner, string title, string summary, string consentText, string confirmText)
+    public static DialogAnswer Show(IWin32Window owner, string title, string summary, string consentText, string confirmText)
     {
         using var dialog = new Form
         {
@@ -40,10 +40,10 @@ internal static class DesktopProductivityConfirmation
         dialog.CancelButton = cancel;
         // No default AcceptButton: Enter must not save anything by accident.
         dialog.Shown += (_, _) => { text.SelectionStart = 0; text.SelectionLength = 0; consent.Focus(); };
-        return dialog.ShowDialog(owner) == DialogResult.OK;
+        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
     }
 
-    public static bool ShowExportSave(IWin32Window owner, JsonElement parameters, string directory)
+    public static DialogAnswer ShowExportSave(IWin32Window owner, JsonElement parameters, string directory)
     {
         var taskId = parameters.GetProperty("taskId").GetString();
         var digest = parameters.GetProperty("digest").GetString();
@@ -56,7 +56,25 @@ internal static class DesktopProductivityConfirmation
         return Show(owner, "保存脱敏导出", summary, "我已核对文件夹与预览指纹", "保存导出");
     }
 
-    public static bool ShowTemplateSave(IWin32Window owner, JsonElement parameters)
+    public static DialogAnswer ShowTemplateArchive(IWin32Window owner, JsonElement parameters, JsonElement checkedTemplate)
+    {
+        var templateId = parameters.GetProperty("templateId").GetString();
+        var summary = checkedTemplate.TryGetProperty("template", out var template) && template.ValueKind == JsonValueKind.Object
+            ? template
+            : default;
+        string Text(string name) => summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "未提供" : "未提供";
+        string Number(string name) => summary.ValueKind == JsonValueKind.Object && summary.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : "未提供";
+        var body = $"模板编号：{templateId}\r\n\r\n"
+            + $"名称\r\n{Text("name")}\r\n\r\n"
+            + $"当前版本：第 {Number("templateVersion")} 版\r\n"
+            + $"检查定义：{Number("checks")} 项\r\n"
+            + $"允许修改范围：{Number("scopeItems")} 项\r\n\r\n"
+            + "归档只把模板标记为不再出现在默认列表里，并把版本推进一版；已归档的模板再归档不会改任何东西。"
+            + "它不动任务、不动授权、不动证据，也不会删除文件。";
+        return Show(owner, "归档项目模板", body, "我已核对要归档的模板", "归档模板");
+    }
+
+    public static DialogAnswer ShowTemplateSave(IWin32Window owner, JsonElement parameters)
     {
         var template = parameters.GetProperty("template");
         string Text(string name) => template.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "未提供" : "未提供";

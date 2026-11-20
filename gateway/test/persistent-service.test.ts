@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { loadConfig, type Config } from "../src/config.js";
-import { TaskStore } from "../src/task-store.js";
+import { TaskStore, type TaskState } from "../src/task-store.js";
+import { TaskConvergence } from "../src/task-convergence.js";
 import { TaskCoordinator } from "../src/coordinator.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
 import { DesktopQueue } from "../src/desktop-queue.js";
@@ -57,6 +58,40 @@ test("the supervisor keeps a reported turn busy until native idle and preserves 
   assert.equal(journal.snapshot()?.text, text);
   assert.equal(journal.events(0, Infinity).filter(event => event.type === "result").length, initialEvents);
   assert.equal(f.trigger.wakes.length, 1);
+});
+
+test("the unattended convergence pass moves a finished attempt into review with no reader attached", async t => {
+  const f = fixture(t); const journal = await f.send(); await f.service().pump();
+  const claim = await f.queue.claim(f.registration.sessionId, 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  f.queue.report({ ...claim, status: "completed", text: "TASK_STATUS: completed\nTEST_RESULT: unattended convergence", artifacts: [] });
+  f.trigger.state = "idle";
+  assert.equal((await f.service().pump()).status, "stop_confirmed");
+  assert.equal(hasNativeStopEvidence(journal.snapshot()), true, "the journal already holds the finished turn");
+  assert.notEqual(f.store.get(claim.taskId)?.state, "needs_review", "no reader has folded the journal in yet, which is exactly the A10 delay");
+  const pump = new TaskConvergence(
+    async (taskId) => { await f.coordinator.sync(taskId); },
+    ({ states, limit }) => f.store.listConvergenceCandidates(states as TaskState[], limit),
+  );
+  const pass = await pump.pumpOnce();
+  assert.deepEqual(pass.converged, [claim.taskId]);
+  assert.equal(f.store.get(claim.taskId)?.state, "needs_review");
+  assert.equal(f.coordinator.executionStatus(claim.taskId).remoteStopped, true);
+  const revision = f.store.get(claim.taskId)!.revision;
+  await pump.pumpOnce();
+  assert.equal(f.store.get(claim.taskId)!.revision, revision, "a second pass reads the same journal and changes nothing");
+});
+
+test("the convergence listing serves only non-terminal records, oldest first", async t => {
+  const f = fixture(t);
+  await f.coordinator.send({ model: "synthetic-user-choice", taskId: "live", objective: "Convergence listing fixture", sessionId: f.registration.sessionId, workspace: f.dir, timeoutSeconds: 600 });
+  const open = f.store.listConvergenceCandidates(["queued", "working", "needs_review", "blocked"], 10);
+  assert.deepEqual(open.map((task) => task.taskId), ["live"], "a live attempt is the only record the pump may visit");
+  assert.equal(open[0]!.state, "queued", "a sent task waits as queued until the pump claims it");
+  assert.ok(open[0]!.attemptId, "a record without an attempt is skipped by the caller, not by SQL");
+  await f.coordinator.cancel("live", "listed terminal fixture");
+  const closed = f.store.listConvergenceCandidates(["queued", "working", "needs_review", "blocked"], 10);
+  assert.deepEqual(closed, [], "a terminal record never re-enters the pump");
 });
 
 test("a claimed turn's native 500 becomes blocked promptly, without resending or fabricating a result", async t => {

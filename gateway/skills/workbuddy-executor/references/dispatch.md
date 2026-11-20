@@ -145,10 +145,13 @@ node scripts/plan.mjs authorize <返回的 planId> <返回的 revision> --source
 ```powershell
 node scripts/automation.mjs evaluate --contract tasks/guard.json --policy-id auto-gate --probe probe.json
 node scripts/automation.mjs decide --contract tasks/guard.json --policy-id auto-gate --probe probe.json
-node scripts/automation.mjs execute <决定编号> --operation-id <UUID> --enable-dispatch
+node scripts/automation.mjs execute <决定编号> --operation-id <UUID> --confirmation <票据> --enable-dispatch
 node scripts/automation.mjs decisions --limit 20
 node scripts/automation.mjs recover
 ```
+
+
+`decide` 会打印一张一次性票据 `confirmationId`：`execute` 少了它，或拿别的决定的票，都只会得到 `CONFIRMATION_REQUIRED`，不会创建派工计划。票据写在库里，所以可以在另一个进程里使用；用掉一次即作废。已保存的政策只收窄可能，它本身永远不是某一次派工的授权。
 
 `evaluate` 只读：它把政策、任务约定、当前模型政策与 `--probe` 提供的只读目录/额度快照放在一起解释，输出 `decision=delegate|wait`、`candidates`、`blocks`、`limits`、`cost`、`rounds` 与 `history`，不写决定行。`decide` 记录一条决定（`pending`）并返回它的编号，同一任务重放返回原记录；同一 `taskId` 已被别的决定占用时报 `TASK_CONFLICT`。`execute` 用决定编号在派工前于同一事务里重验政策版本与撤回、到期、范围、历史模型政策、费用与容量，成功才写 `dispatched`。
 
@@ -157,8 +160,18 @@ node scripts/automation.mjs recover
 - `blocks` 非空就是没派工，`blockedCode` 是第一条。`MODEL_POLICY_BLOCKED`（该模型被当前政策挡住）、`QUOTA_UNAVAILABLE`/`QUOTA_EXHAUSTED`（额度未知或已耗尽）、`COST_CONTROL_UNAVAILABLE`（要硬上限但来源不保证）、`EXECUTOR_BUSY`（共享容量被占）、`POLICY_REVOKED`/`POLICY_EXPIRED`/`SCOPE_VIOLATION`（政策不再覆盖这个任务）都不能靠重试变成可派。
 - `evaluation.cost.mode` 决定费用语义：`free_only` 只看新鲜的 x0.00 证据；`known_cost` 只认真实可用的硬上限；`unknown_allowed` 允许未知价格，但 `limits` 里会写它不是硬上限，不能据此宣称省钱或封顶。
 - `dispatched` 只说明派工意图已提交，不等于执行成功；后续照常监督与独立验收。
+- 暂停用 `node scripts/automation.mjs pause --source user:<你的名字>`，恢复用 `resume`：暂停期间任何自动派工都报 `AUTOMATION_PAUSED`，而政策、决定、有效期和审计一条都不动，也不会自己恢复。`disable` 是另一回事（它连手动派工一起关）。
 - `outcome_unknown` 表示原操作结果不明：只观察原 `operationId`，不新建任务、不换执行器、不按超时释放占用。重启后停在 `executing` 的决定由 `recover` 标成同一状态，也不重派。
 - 撤回、到期或修订只影响之后符合条件的任务；已在执行的任务保留原操作与证据。
+
+## 桌面面板与原生确认
+
+面板（`node scripts/open-workbench.mjs`）把「验收要求」逐行变成约定的检查项，一行一项：
+
+- 普通文字 → `kind:"semantic"`，审查时由你人工核对。
+- 单行 JSON（`{"executable":…,"args":[…],"cwd":…,"timeoutSeconds":…,"inputs":[…]}`）→ `kind:"command"`，审查时**真实执行**，并记录退出码、输入哈希、stdout/stderr 与清理结果。五个键缺一不可，`cwd` 必须在项目内、路径用正斜杠；不合规的 spec 在**预览期**就被拒（`COMMAND_SPEC_PATH`/`COMMAND_SPEC_INVALID_VALUE`/`COMMAND_SPEC_UNKNOWN_FIELD`），不会等到原生确认之后才失败。多行美化 JSON 会被判为含控制字符，必须写成一行。
+
+确认窗口里勾选默认为关、勾选前确认按钮不可用、没有默认 Enter 批准；窗口顶部会标出这条约定是「命令·审查时将真实执行」还是「语义·由你人工核对」。窗口显示时会拿到一个确认编号（`confirmationId`），派工或控制操作必须带这个编号提交：它绑定 `draftId`+`digest`+动作，只能用一次，缺失时提交被拒（`CONFIRMATION_REQUIRED`）且不会产生任何原生准备。审计写在 `<LOCALAPPDATA>\WorkBuddyWorkbench\<InstanceKey>\confirmations.jsonl`（`schema:"desktop-confirmation/1"`），记录窗口与进程、勾选初值和终值、确认按钮前后状态、关闭原因。这些字段证明「这次弹窗被谁看过、勾选怎么变」，不证明操作者是人还是脚本——不要在记录里替操作者下结论。
 
 ## 等待与验收
 

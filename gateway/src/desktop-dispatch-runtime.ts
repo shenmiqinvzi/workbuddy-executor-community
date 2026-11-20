@@ -122,7 +122,7 @@ export function desktopProjects(config: Config, env: NodeJS.ProcessEnv = process
 }
 export function createDesktopDispatchSession(config: Config, env: NodeJS.ProcessEnv=process.env) {
   const journal=desktopJournal(config,env),projects=desktopProjects(config,env);
-  return new DesktopDispatchSession({catalog:()=>desktopModelCatalog(config,env),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
+  return new DesktopDispatchSession({requireConfirmation:true,catalog:()=>desktopModelCatalog(config,env),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
     assertDesktopDispatchDatabase(config);
     const draft=journal.request(id);if(!draft||journal.receipt(id)?.state!=="submitted")throw new AdmissionError("OPERATION_PENDING","请先核对原派工回执。");
     const store=new TaskStore(config.dbFile);

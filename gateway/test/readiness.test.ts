@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
 import { codeHashOf, desktopInstanceKey, observeDesktopWindow, observeReadiness, readRuntimeSummary, describeReadiness, type DesktopWindowObservation, type ReadinessReport } from "../src/readiness.js";
 import { createReadinessProbes } from "../src/readiness-probes.js";
 import type { Config } from "../src/config.js";
@@ -134,6 +135,30 @@ test("a hash mismatch blocks instead of claiming the candidate runs", async t =>
   const deployed = fx.layer(await fx.report(), "candidateDeployed");
   assert.equal(deployed.state, "blocked");
   assert.match(deployed.reason!, /differ/);
+});
+
+test("a runtime summary that outlived its process is unknown, not deployed", async t => {
+  const fx = fixture(t);
+  // A pid that was real and is gone: the summary cannot prove what serves now.
+  const gone = spawnSync(process.execPath, ["-e", "process.exit(0)"]).pid ?? 4_000_000;
+  fx.writeSummary({ codeHash: hashOfDist(path.join(fx.root, "dist")) });
+  const file = path.join(fx.root, "data", "persistent-service-status.json");
+  const summary = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...summary, pid: gone }));
+  const deployed = fx.layer(await fx.report(), "candidateDeployed");
+  assert.equal(deployed.state, "unknown");
+  assert.ok(deployed.missing.includes("runtime_pid"));
+  assert.match(deployed.reason!, /not running/);
+  assert.equal(deployed.facts.runtimePidAlive, false);
+  assert.equal(deployed.facts.runtimePid, gone);
+});
+
+test("a live process still reports the matching candidate as deployed", async t => {
+  const fx = fixture(t); fx.writeSummary({ codeHash: hashOfDist(path.join(fx.root, "dist")) });
+  const deployed = fx.layer(await fx.report(), "candidateDeployed");
+  assert.equal(deployed.state, "ready");
+  assert.equal(deployed.facts.runtimePidAlive, true);
+  assert.equal(deployed.facts.runtimePid, process.pid);
 });
 
 test("an occupied shared slot blocks dispatch and names the occupant", async t => {

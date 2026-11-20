@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError, enforceModelPolicy, type ModelPolicy } from "./collaboration.js";
-import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2 } from "./task-contract.js";
+import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2, type TaskContractCheck } from "./task-contract.js";
+import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
+import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
 import {
   DesktopProjectStore, desktopProjectId, matchDesktopProject, resolveDesktopProject, verifyDesktopProject,
   type DesktopProject, type DesktopProjectCandidate, type DesktopProjectIdentity, type DesktopProjectMatch,
@@ -93,6 +95,8 @@ export interface DesktopDispatchDependencies {
   observe?(requestId: string): Promise<{taskId: string; observedAt: string}>;
   /** Unset means the composer runs without a remembered project list. */
   projects?: DesktopProjectRegistry;
+  /** Production sessions set this: a commit without a native confirmation is refused. */
+  requireConfirmation?: boolean;
   now?: () => number;
 }
 export function normalizedDesktopCatalog(source: DesktopCatalogSource): DesktopCatalogSource {
@@ -103,6 +107,24 @@ export function normalizedDesktopCatalog(source: DesktopCatalogSource): DesktopC
 }
 const hash = (value: unknown) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function fail(code: string, message: string): never { throw new AdmissionError(code, message); }
+/**
+ * A panel row is a command check only when the row itself is a CommandSpec
+ * object with an `executable` member. Prose stays semantic — "npm test" typed in
+ * the same box must not become an executable contract, because nothing in the
+ * text can prove the user agreed to run a program. Before this mapping existed
+ * every row was hardcoded to `kind: "semantic"` (desktop-dispatch.ts:324), so the
+ * panel could never produce the command check the review path already executes.
+ */
+export function panelChecks(checks: readonly string[]): TaskContractCheck[] {
+  return checks.map((definition, index) => {
+    let kind: TaskContractCheck["kind"] = "semantic";
+    try {
+      const parsed: unknown = JSON.parse(definition);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.hasOwn(parsed, "executable")) kind = "command";
+    } catch { /* not JSON: it is a prose check, which is the legacy shape */ }
+    return { id: "check-" + (index + 1), kind, definition };
+  });
+}
 const zero = (rate: string | null) => rate !== null && /^x0(?:\.0+)?(?: credits)?$/i.test(rate.trim());
 export function desktopExact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key)) || keys.some(key => !Object.hasOwn(value, key))) fail("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
@@ -222,7 +244,10 @@ export class DesktopDispatchSession {
    */
   private readonly failures = new Map<string, { taskId: string; operationId: string; code: string; message: string; at: number }>();
   private readonly now: () => number;
-  constructor(private readonly dependencies: DesktopDispatchDependencies) { this.now = dependencies.now ?? Date.now; }
+  /** Every identity a confirmation window displayed, and whether it was spent. */
+  private readonly confirmations: ConfirmationLedger;
+  constructor(private readonly dependencies: DesktopDispatchDependencies) { this.now = dependencies.now ?? Date.now; this.confirmations = new ConfirmationLedger(this.now); }
+  private get requireConfirmation(): boolean { return this.dependencies.requireConfirmation === true; }
   async catalog(): Promise<DesktopCatalog> {
     const source = normalizedDesktopCatalog(await this.dependencies.catalog());
     if (source.models.length > 1000 || source.sessions.length > 200) fail("CATALOG_TOO_LARGE", "模型或会话目录过大，请检查来源配置。");
@@ -271,7 +296,10 @@ export class DesktopDispatchSession {
     const original = this.drafts.get(identity.draftId);
     if (!original) fail("DRAFT_CHANGED", "任务约定已失效，请重新核对。");
     if (this.superseded.get(identity.draftId)?.has(identity.digest) || original.digest !== identity.digest) fail("DRAFT_CHANGED", "该版本的任务约定已被新版本取代，请核对当前版本。");
-    if (Date.parse(original.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", "确认时间已过，请重新生成任务约定。");
+    // The expiry is part of the message: "expired" alone leaves the operator
+    // guessing whether the draft is still alive, and the panel has to explain
+    // why the next preview becomes a new task identity.
+    if (Date.parse(original.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", `确认时间已过（有效至 ${new Date(original.expiresAt).toISOString()}），请重新生成任务约定。`);
     if (this.inFlight.has(identity.draftId) || this.commits.has(identity.draftId)) fail("DRAFT_CONSUMED", "该任务约定已提交派工，不能再修改。");
     if (patch.modelKey !== undefined && patch.modelKey !== hash(original.contract.execution)) fail("MODEL_SWITCH_REQUIRES_PREVIEW", "更换模型或档位需要重新读取目录并重新核对费用，不能在原方案上直接替换。");
     // A project is selected exactly one way: the remembered identity wins over
@@ -319,9 +347,16 @@ export class DesktopDispatchSession {
     if (!Number.isInteger(input.maxAttempts) || Number(input.maxAttempts) < 1 || Number(input.maxAttempts) > catalog.policy.maxAttempts || !Number.isInteger(input.timeoutSeconds) || Number(input.timeoutSeconds) < 1 || Number(input.timeoutSeconds) > catalog.policy.maxTimeoutSeconds) fail("BUDGET_EXCEEDED", "轮次或执行时限超过当前部署的上限。");
     const checks = lines(input.checks, 20, 2000);
     if (!checks.length) fail("INVALID_REQUEST", "请至少填写一项独立验收要求。");
+    // Admit the command rows here, at preview time. Without this the first
+    // rejection happened at send — after the native confirmation, inside the
+    // dispatch worker — so the user had already agreed to a contract the gate
+    // would never accept.
+    const requiredChecks = panelChecks(checks);
+    const commandAdmission = admitContractCommandChecks(requiredChecks, project.realPath);
+    if (commandAdmission) fail(commandAdmission.code, commandSpecAdmissionMessage(commandAdmission));
     const valid = validateSupportedTaskContract({ schemaVersion: "workbuddy-executor/vnext-2", taskId: identity.taskId, workspaceId: "desktop-" + hash(project.realPath).slice(0,32), title: text(input.title, 200), objective: text(input.objective, 8000),
       execution: model.execution, collaboration: { planId: "pending", expectedPlanRevision: "pending" }, timeoutSeconds: input.timeoutSeconds, maxAttempts: input.maxAttempts,
-      scope: { allowedChanges: lines(input.allowedChanges, 100, 500), permittedMetadata: lines(input.permittedMetadata, 100, 500) }, requiredChecks: checks.map((definition,index) => ({ id: "check-" + (index+1), kind: "semantic", definition })) });
+      scope: { allowedChanges: lines(input.allowedChanges, 100, 500), permittedMetadata: lines(input.permittedMetadata, 100, 500) }, requiredChecks });
     if (!valid.ok || !("execution" in valid.contract)) fail("INVALID_CONTRACT", "任务约定未通过校验，请检查允许修改范围和验收条目。");
     // Remembering the identity is local bookkeeping only; the next selection
     // still re-reads the directory before anything is dispatched.
@@ -359,25 +394,48 @@ export class DesktopDispatchSession {
     const set = this.superseded.get(draftId) ?? new Set<string>();
     set.add(digest); this.superseded.set(draftId, set);
   }
-  review(draftId: string, digest: string): DesktopDraft {
+  /**
+   * Reading the agreement the confirmation window is about to show. The reply
+   * carries the identity of that one window; commit must echo it back, so an
+   * agreement nobody was shown cannot be dispatched.
+   */
+  review(draftId: string, digest: string): DesktopDraft & { confirmationId: string } {
+    const draft = this.checked(draftId, digest);
+    const confirmation = this.confirmations.issue({ action: "dispatch", subject: draftId, digest, taskId: draft.taskId, revision: String(draft.revision) });
+    return { ...structuredClone(draft), confirmationId: confirmation.confirmationId };
+  }
+  /** The read-only half of `review`, used before the window exists. */
+  private checked(draftId: string, digest: string): DesktopDraft {
     const draft = this.drafts.get(draftId);
     if (!draft || this.superseded.get(draftId)?.has(digest)) fail("DRAFT_CHANGED", "任务约定已失效，请核对当前版本后重新确认。");
     if (draft.digest !== digest) fail("DRAFT_CHANGED", "任务约定已失效，请核对当前版本后重新确认。");
     if (Date.parse(draft.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", "确认时间已过，请重新生成任务约定。");
     return structuredClone(draft);
   }
+  /** The confirmation the window displayed, and whether it was spent. */
+  confirmation(confirmationId: string): DesktopConfirmation | null { return this.confirmations.read(confirmationId); }
   /** Only the trusted native confirmation handler invokes this operation. */
-  commit(draftId: string, digest: string): Promise<DesktopReceipt> {
+  commit(draftId: string, digest: string, confirmationId?: string): Promise<DesktopReceipt> {
     const original = this.drafts.get(draftId);
     if (!original || original.digest !== digest) return Promise.reject(new AdmissionError("DRAFT_CHANGED", "任务约定已失效。"));
     if (this.commits.has(draftId)) return this.commits.get(draftId)!;
-    const reviewed = this.review(draftId, digest);
+    // Checked before the ticket is claimed: a draft that has already expired
+    // must not spend the operator's confirmation. Without this the window asks
+    // them to approve a decision the gateway has already refused.
+    if (Date.parse(original.expiresAt) <= this.now()) return Promise.reject(new AdmissionError("DRAFT_EXPIRED", `确认时间已过（有效至 ${new Date(original.expiresAt).toISOString()}），请重新生成任务约定。`));
+    // The window's identity is checked before anything is claimed: a refusal here
+    // leaves the task identity, the plan and the executor untouched.
+    try { this.confirmations.claim(confirmationId, { action: "dispatch", subject: draftId, digest, required: this.requireConfirmation }); }
+    catch (error) { return Promise.reject(error); }
+    let reviewed: DesktopDraft;
+    try { reviewed = this.checked(draftId, digest); } catch (error) { return Promise.reject(error); }
     const planKey = this.planKey(reviewed);
     const consumed = this.consumedPlans.get(planKey);
     if (consumed && consumed.draftId !== draftId) return Promise.reject(new AdmissionError("PLAN_ALREADY_CONSUMED", `同一份任务约定已在任务 ${consumed.taskId} 上派工，不能换一个任务身份重复提交。请修改任务内容后重新核对。`));
     // Claimed before the first asynchronous observation can complete, so two
     // confirmations of the same plan cannot both reach an executor.
     this.consumedPlans.set(planKey, { draftId, taskId: original.taskId });
+    this.confirmations.consume(draftId);
     const operation = this.commitOnce(reviewed, planKey);
     // Any unknown outcome remains bound to this original identity; it is never auto-retried.
     this.commits.set(draftId, operation);

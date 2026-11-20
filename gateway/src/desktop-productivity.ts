@@ -93,6 +93,22 @@ export function runProductivityCommand(
     return { handled: true, value: detail };
   }
 
+  if (method === "productivity_template_check") {
+    const parsed = fields(parameters, ["template"], ["templateId"]);
+    if (!parsed) return failure("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
+    let templateId: string | undefined;
+    if (parsed.templateId !== undefined) {
+      const value = boundedText(parsed.templateId, 8, 80);
+      if (!value || !TEMPLATE_ID.test(value)) return failure("INVALID_REQUEST", "模板编号格式不正确。");
+      templateId = value;
+    }
+    // Read-only: the same rules save() applies, with nothing minted and nothing written.
+    const body = parsed.template;
+    const checked = sources.templates.check(templateId === undefined ? body : { ...(body as Record<string, unknown>), templateId });
+    if (!checked.ok) return failure(checked.rejection.code, checked.rejection.message);
+    return { handled: true, value: { ok: true } };
+  }
+
   if (method === "productivity_template_save") {
     const parsed = fields(parameters, ["template"], ["templateId"]);
     if (!parsed) return failure("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
@@ -109,6 +125,17 @@ export function runProductivityCommand(
     const saved = sources.templates.save(templateId === undefined ? body : { ...(body as Record<string, unknown>), templateId });
     if (!saved.ok) return failure(saved.rejection.code, saved.rejection.message);
     return { handled: true, value: { template: templateSummary(saved.template), created: saved.created } };
+  }
+
+  if (method === "productivity_template_archive_check") {
+    const parsed = fields(parameters, ["templateId"]);
+    if (!parsed) return failure("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
+    const templateId = boundedText(parsed.templateId, 8, 80);
+    if (!templateId || !TEMPLATE_ID.test(templateId)) return failure("INVALID_REQUEST", "模板编号格式不正确。");
+    // Read-only: the same refusal archive() would give, with nothing written.
+    const checked = sources.templates.checkArchive(templateId);
+    if (!checked.ok) return failure(checked.rejection.code, checked.rejection.message);
+    return { handled: true, value: { ok: true, template: templateSummary(checked.template) } };
   }
 
   if (method === "productivity_template_archive") {
@@ -147,6 +174,21 @@ export function runProductivityCommand(
     const preview = previewDeliveryExport(sources, taskId, now);
     if (!preview.ok) return failure(preview.code, preview.message);
     return { handled: true, value: preview.preview };
+  }
+
+  if (method === "productivity_export_check") {
+    const parsed = fields(parameters, ["taskId", "digest"]);
+    if (!parsed) return failure("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
+    const taskId = boundedText(parsed.taskId, 1, 200);
+    if (!taskId) return failure("INVALID_REQUEST", "任务编号格式不正确。");
+    const digest = typeof parsed.digest === "string" && DIGEST.test(parsed.digest) ? parsed.digest : null;
+    if (!digest) return failure("INVALID_REQUEST", "请先预览导出，再按同一份内容保存。");
+    // Read-only: rebuilds the export in memory and compares the fingerprints.
+    // Nothing is written, and the folder is not touched on this path.
+    const preview = previewDeliveryExport(sources, taskId, now);
+    if (!preview.ok) return failure(preview.code, preview.message);
+    if (preview.preview.digest !== digest) return failure("export_stale", "The task changed since the preview; review the new export before saving.");
+    return { handled: true, value: { ok: true, digest: preview.preview.digest } };
   }
 
   if (method === "productivity_export_save") {

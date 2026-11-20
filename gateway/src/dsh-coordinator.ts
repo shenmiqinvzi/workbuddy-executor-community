@@ -167,12 +167,20 @@ export class DshTaskCoordinator {
       // turn an accepted dispatch into an uncertain one, so it is contained
       // here and stays visible as a coverage gap rather than a silent success.
       try {
+        // A rework is a second request against the same task, so the ledger has
+        // to say which request it retries. `task` is the snapshot taken before
+        // this attempt was reserved: its attempt id names the previous request,
+        // and only a DSH binding can supply a request id the ledger already
+        // holds. A first attempt states `null` rather than pointing at itself.
+        const previous = task.attemptId ? this.store.dshBindings.get(task.attemptId) : undefined;
         recordRequestObservation(this.store.usage, {
           requestId: binding.requestId, taskId: task.taskId, attemptId: binding.attemptId,
           sessionId: binding.sessionId, executorId: "dsh", runtimeSource: "dsh",
           connectionId: binding.execution.connectionId ?? null, providerId: binding.execution.providerId ?? null,
           modelId: binding.execution.modelId ?? null, reasoningEffort: binding.execution.reasoningEffort ?? null,
           role: "worker", occurredAt: new Date().toISOString(), scopeKind: "unverified",
+          retryOf: previous && previous.requestId !== binding.requestId ? previous.requestId : null,
+          retryIndex: previous && previous.requestId !== binding.requestId ? (task.attempt ?? 1) : 0,
         }, "dsh", new Date());
       } catch { /* keep the accepted dispatch; the missing row shows up as unrecorded coverage */ }
       this.store.atomic(() => {

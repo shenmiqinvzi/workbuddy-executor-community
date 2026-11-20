@@ -59,7 +59,7 @@ function templateBody(name = "前端小修") {
       titleTemplate: "前端小修：{{范围}}",
       objectiveTemplate: "在既定范围内完成前端小修，并运行检查。",
       scope: { allowedChanges: ["src/ui/**"], permittedMetadata: [] },
-      requiredChecks: [{ id: "build", kind: "command", definition: "npm run build" }],
+      requiredChecks: [{ id: "build", kind: "command", definition: JSON.stringify({ executable: process.execPath, args: ["--version"], cwd: process.cwd(), timeoutSeconds: 60, inputs: ["package.json"] }) }],
       timeoutSeconds: 1800,
       maxAttempts: 2,
     },

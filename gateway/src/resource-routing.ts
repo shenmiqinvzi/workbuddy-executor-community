@@ -2,6 +2,7 @@ import type { readQuotaResources } from "./quota-observation.js";
 import type { readCreditBalances } from "./credit-balance.js";
 import { diagnoseResourceConnections, readResourceConnections, type ResourceConnectionDocument } from "./resource-connections.js";
 import { buildRequestAttribution, type RequestAttributionGap } from "./resource-attribution.js";
+import type { SelectionObservation } from "./task-store.js";
 
 /**
  * Routing evidence is its own versioned document.
@@ -214,6 +215,13 @@ function sourceOf(entry: RoutingConnection | undefined, connectionId: string): R
 export interface RoutingEvidenceContext {
   connections?: ResourceConnectionDocument;
   attribution?: RequestAttributionGap;
+  /**
+   * The per-attempt model declarations already stored in the task database.
+   * Supplied by the service that owns the store; when omitted the selection
+   * layer says "not read here" instead of inventing a count.
+   */
+  selections?: readonly SelectionObservation[];
+  selectionsSkipped?: number;
 }
 
 /**
@@ -414,6 +422,31 @@ export function buildRoutingEvidence(quota: QuotaView, credit: CreditView, now: 
   const registry = context.connections ?? readResourceConnections(process.env);
   const attribution = context.attribution ?? buildRequestAttribution();
   const diagnostics = diagnoseResourceConnections(registry, quota, credit);
+  // The selection layer is the only one that can be counted from stored rows.
+  // It stays a declaration: an attempt said which model it was admitted for,
+  // which is not the same as an upstream call having used it.
+  const selections = context.selections ?? null;
+  const selectedModels = selections === null ? [] : [...new Set(selections.map(item => item.modelId))].sort();
+  const selectionEvidence = selections === null
+    ? {
+      code: "execution_selection_declaration" as const, source: "task_attempt_admissions" as const,
+      status: "unread" as const, verified: false as const, level: "declaration_only" as const,
+      reason: "no_selection_reader_attached" as const,
+    }
+    : {
+      code: "execution_selection_declaration" as const, source: "task_attempt_admissions" as const,
+      status: selections.length === 0 ? "unobserved" as const : "observed" as const,
+      verified: false as const, level: "gateway_observation_only" as const,
+      observed: {
+        attempts: selections.length,
+        tasks: new Set(selections.map(item => item.taskId)).size,
+        models: selectedModels,
+        latestObservedAt: selections.map(item => item.observedAt).sort().at(-1) ?? null,
+        skipped: context.selectionsSkipped ?? 0,
+      },
+      ...(selections.length === 0 ? { reason: "no_attempt_declaration_recorded" as const } : {}),
+      note: "Each entry is what an executor declared when its attempt was admitted. It is not evidence that an upstream call used that model; that stays unknown until a payload names the request.",
+    };
 
   return {
     schemaVersion: ROUTING_EVIDENCE_SCHEMA,
@@ -443,10 +476,7 @@ export function buildRoutingEvidence(quota: QuotaView, credit: CreditView, now: 
         code: "connection_pool_model" as const, source: "WORKBUDDY_RESOURCE_CONNECTIONS_FILE" as const,
         status: registry.status, verified: false as const, level: "gateway_observation_only" as const,
       },
-      executionSelection: {
-        code: "execution_selection_declaration" as const, source: "WORKBUDDY_RESOURCE_LINKS_FILE" as const,
-        verified: false as const, level: "declaration_only" as const,
-      },
+      executionSelection: selectionEvidence,
       requestRouting: {
         code: "actual_request_routing" as const, source: "upstream_usage_payload" as const,
         verified: false as const, level: "unavailable" as const, reason: "upstream_payload_lacks_request_identity" as const,

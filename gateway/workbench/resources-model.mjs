@@ -814,6 +814,11 @@ function requireBoolean(value, path) {
     return value;
 }
 
+function requireCount(value, path) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw new ResourceSchemaError(path, '必须是非负整数');
+    return value;
+}
+
 /** 只校验本页真正会读的字段；缺失即整份文档不受支持，绝不补默认值。 */
 export function parseRoutingDocument(raw) {
     const document = requireObject(raw, 'routing');
@@ -835,6 +840,19 @@ export function parseRoutingDocument(raw) {
         if (!Object.hasOwn(TRUST_LEVEL_LABELS, layer.level)) throw new ResourceSchemaError('routing.layers.' + id + '.level', '未知层级 ' + String(layer.level));
         requireBoolean(layer.verified, 'routing.layers.' + id + '.verified');
         if (layer.verified !== false) throw new ResourceSchemaError('routing.layers.' + id + '.verified', '三层证据都不允许标记为已验证');
+        if (layer.observed !== undefined) {
+            // A count is only shown when it is a count. A malformed summary is
+            // refused here instead of being rendered as NaN on the page.
+            const observed = requireObject(layer.observed, 'routing.layers.' + id + '.observed');
+            requireCount(observed.attempts, 'routing.layers.' + id + '.observed.attempts');
+            requireCount(observed.tasks, 'routing.layers.' + id + '.observed.tasks');
+            requireCount(observed.skipped, 'routing.layers.' + id + '.observed.skipped');
+            requireArray(observed.models, 'routing.layers.' + id + '.observed.models');
+            if (!observed.models.every(model => typeof model === 'string'))
+                throw new ResourceSchemaError('routing.layers.' + id + '.observed.models', '必须是字符串数组');
+            if (observed.latestObservedAt !== null && typeof observed.latestObservedAt !== 'string')
+                throw new ResourceSchemaError('routing.layers.' + id + '.observed.latestObservedAt', '必须是时间字符串或 null');
+        }
     }
     const registry = requireObject(document.connectionRegistry, 'routing.connectionRegistry');
     if (!Object.hasOwn(REGISTRY_STATUS_LABELS, registry.status)) throw new ResourceSchemaError('routing.connectionRegistry.status', '未知状态 ' + String(registry.status));
@@ -864,7 +882,14 @@ function layerFact(id, layer) {
         fact.summary = '声明文件只说明“想怎么连”，不说明请求实际走了哪条路。';
     }
     else if (id === 'executionSelection') {
-        fact.summary = '执行选择来自本机关联文件；关联匹配不等于请求命中，也不给出额度保证。';
+        // When the gateway counted real admissions, the page says the number
+        // and what it is not. A layer with no count keeps the older sentence.
+        const observed = layer.observed;
+        fact.summary = observed && typeof observed.attempts === 'number'
+            ? `本库记录了 ${observed.attempts} 条执行选择声明（${observed.tasks} 个任务、${observed.models.length} 个模型）：这是执行方的声明，不等于上游调用用过它。`
+            : '执行选择来自本机尝试准入记录；关联匹配不等于请求命中，也不给出额度保证。';
+        if (observed && typeof observed.skipped === 'number' && observed.skipped > 0)
+            fact.summary += `另有 ${observed.skipped} 条因摘要不符被跳过。`;
     }
     else {
         fact.summary = '上游用量载荷没有请求标识，无法把任何一次调用归因到任务、会话或具体模型。';

@@ -252,3 +252,27 @@ test("notification: a corrupt ledger is explained and never touches the task sto
   assert.equal(fs.readFileSync(ledgerFile, "utf8").startsWith("{"), true);
   assert.equal(store.get("task-1")?.state, "blocked");
 });
+
+test("notification: a center with no presenter reports it and never claims a balloon", (t) => {
+  const dir = tempDir(t);
+  const store = new FakeStore([taskFixture({ state: "blocked", blockingReason: "waiting" })], { "task-1": [inputEpisode()] });
+  let now = T0 + 60_000;
+  const silent = new NotificationCenter({ store, ...files(dir), now: () => new Date(now) });
+  const first = silent.poll();
+  assert.equal(first.delivered.length, 0, "nothing was shown, so nothing is reported as delivered");
+  assert.equal(first.noPresenter, 1);
+  assert.equal(first.deferred, 1, "the episode stays owed until a presenter exists");
+
+  const ledger = JSON.parse(fs.readFileSync(files(dir).ledgerFile, "utf8")) as { episodes: Record<string, unknown>; deferred: Record<string, unknown> };
+  assert.deepEqual(Object.keys(ledger.episodes), [], "a missing balloon is never written down as an episode");
+  assert.equal(Object.keys(ledger.deferred).length, 1);
+
+  const delivered: DesktopNotification[] = [];
+  now += 60_000;
+  const presenter = new NotificationCenter({ store, ...files(dir), deliver: item => delivered.push(item), now: () => new Date(now) });
+  const second = presenter.poll();
+  assert.equal(second.noPresenter, 0);
+  assert.equal(second.delivered.length, 1, "the owed episode is delivered once a presenter is attached");
+  assert.equal(delivered.length, 1);
+  assert.equal(presenter.poll().delivered.length, 0, "and only once");
+});

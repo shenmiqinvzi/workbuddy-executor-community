@@ -138,7 +138,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), el('button', { class: 'text-button', id: 'refresh-models', type: 'button', onclick: loadCatalog }, '刷新来源与费率'), el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
             el('fieldset', {}, el('legend', {}, '修改范围与验收'),
                 field('allowedChanges', '允许修改的文件或目录（每行一项）', el('textarea', { rows: 3, placeholder: 'src/example.ts\nsrc/components/**' }), '留空表示只读。填写精确文件或 directory/**，不自动扩大范围。'),
-                field('checks', '独立验收要求（每行一项）', el('textarea', { required: true, rows: 4, placeholder: '用户输入无效值时显示明确提示\n现有功能继续可用' }), '保存为语义检查约定；报告收到后仍需独立验收。'),
+                field('checks', '独立验收要求（每行一项；命令检查写单行 JSON）', el('textarea', { required: true, rows: 4, placeholder: '用户输入无效值时显示明确提示\n{"executable":"<node.exe 的绝对路径>","args":["--test"],"cwd":"<项目绝对路径>","timeoutSeconds":300,"inputs":["package.json"]}' }), '纯文本保存为语义检查，由你人工核对；含 "executable" 的单行 JSON 保存为命令检查：可执行文件与 cwd 必须是绝对路径、cwd 必须在项目内、inputs 至少列出一个命令实际读取的文件。审查时它会真实执行并记录退出码、输入哈希与清理结果。'),
                 el('details', { class: 'dispatch-advanced' }, el('summary', {}, '项目元数据范围（可选）'), field('permittedMetadata', '允许修改的元数据（每行一项）', el('textarea', { rows: 2 }), '仅在任务确需修改时声明，不默认授予 .git 写权限。'))));
         const aside = el('aside', { class: 'dispatch-summary', 'aria-label': '费用与执行预算' }, el('h2', {}, '执行预算'),
             el('p', { id: 'compose-rate', class: 'dispatch-rate', 'aria-live': 'polite' }, '请选择完整模型'),
@@ -159,9 +159,20 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 // A response for a closed or replaced editor never rewrites what
                 // the user is looking at now.
                 if (generation !== editorGeneration || panel.hidden) return;
-                draft = result; revising = null; renderReview(); showNotice('');
+                // The backend keeps task identity only while the draft is alive.
+                // A preview that answers with another task or revision restarted
+                // the contract, so the page must say that instead of showing the
+                // old agreement renumbered.
+                const reissued = !!revisingThis && (result.taskId !== revisingThis.taskId || result.revision !== revisingThis.revision + 1);
+                draft = result; revising = null; renderReview();
+                showNotice(reissued ? `原约定已过期，已建立新的任务身份（${revisingThis.taskId} → ${result.taskId}）。请重新核对这份第 ${result.revision} 版约定。` : '');
             } catch (error) {
-                if (['DRAFT_CHANGED', 'DRAFT_EXPIRED', 'DRAFT_CONSUMED'].includes(error.code)) revising = null;
+                if (['DRAFT_CHANGED', 'DRAFT_CONSUMED'].includes(error.code)) revising = null;
+                if (error.code === 'DRAFT_EXPIRED' && revisingThis) {
+                    revising = null;
+                    if (generation === editorGeneration && !panel.hidden) showNotice(`${revisingThis.taskId} 的约定有效期已过，再次核对待确认时会建立新的任务身份。`, true);
+                    return;
+                }
                 if (generation === editorGeneration && !panel.hidden) showNotice(error.message, true);
             } finally { busy = false; sourceChanged(); if (stage === 'edit') updateChoice(); }
         } }, main, aside, el('div', { class: 'dispatch-actions' }, el('span', { class: 'dispatch-hint' }, '任务完成后不会自动标记为已验收。'), submit));
@@ -398,7 +409,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             el('p',{class:'dispatch-hint',id:'revision-note'},`第 ${draft.revision} 版任务约定 · 确认时会重新核验项目身份、费率与政策；失败会明确提示，不会静默替换。`),
             ...(Array.isArray(draft.warnings)&&draft.warnings.length?[el('section',{class:'dispatch-review-section',id:'review-warnings'},el('h3',{},'正文与允许范围不一致'),el('ul',{},draft.warnings.map(warning=>el('li',{},warning.message))),el('p',{class:'dispatch-hint'},'这些提示不会扩大范围：写在正文里的路径不构成写权限，需要改动请在允许修改范围里显式填写。'))]:[]),
             el('dl',{class:'dispatch-facts'},el('dt',{},'项目'),el('dd',{},draft.workspace.realPath),el('dt',{},'执行来源'),el('dd',{},`${e.executorId} / ${e.connectionId} / ${e.providerId}`),el('dt',{},'精确模型'),el('dd',{},e.modelId),el('dt',{},'推理档位'),el('dd',{},e.reasoningEffort??'未提供'),...(draft.sessionId?[el('dt',{},'原会话'),el('dd',{},draft.sessionId)]:[])),
-            list('允许修改范围',c.scope.allowedChanges,'只读，不授予文件写权限。'),list('允许的元数据',c.scope.permittedMetadata,'无额外元数据写权限。'),list('独立验收要求',c.requiredChecks.map(check=>check.definition),''),
+            list('允许修改范围',c.scope.allowedChanges,'只读，不授予文件写权限。'),list('允许的元数据',c.scope.permittedMetadata,'无额外元数据写权限。'),list('独立验收要求',c.requiredChecks.map(check=>check.kind==='command'?`【命令·审查时真实执行】${check.definition}`:`【语义·人工核对】${check.definition}`),''),
             el('details', {class:'dispatch-advanced'},el('summary',{},'任务标识'),el('p',{class:'technical'},draft.taskId),el('p',{class:'technical'},draft.operationId),el('p',{class:'technical'},draft.digest))),el('div',{class:'dispatch-resource-slot',id:'plan-resource-slot'}),
             el('aside',{class:'dispatch-summary'},el('h2',{},'确认前核对'),el('p',{class:'dispatch-rate'},rateText(draft.quote)),el('p',{},`最多 ${c.maxAttempts} 轮 · 时限 ${c.timeoutSeconds} 秒`),el('p',{class:'dispatch-hint'},'时限不是费用上限。费率为读取时的信息，未知费率可能产生费用。'),el('p',{class:'dispatch-hint'},'将在本机确认窗口显示完整约定。勾选同意并确认后才开始派工。'),el('p',{class:'dispatch-hint'},`本约定有效至 ${new Date(draft.expiresAt).toLocaleTimeString()}`)),
             el('div',{class:'dispatch-actions'},el('button',{class:'button',type:'button',onclick:()=>{
@@ -410,8 +421,9 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 // The task identity and its revision chain survive going back:
                 // the next review is the same task, quoted again for its new scope.
                 revising={draftId:previous.draftId,digest:previous.digest,revision:previous.revision,execution:previous.contract.execution};
+                const stillValid=Date.parse(previous.expiresAt)>Date.now();
                 const submit=document.getElementById('preview-task');if(submit)submit.textContent=`核对第 ${previous.revision+1} 版`;
-                showNotice(`已保留原任务身份；再次核对会生成第 ${previous.revision+1} 版，确认前会重新核验费率与政策。`);
+                showNotice(stillValid?`已保留原任务身份；再次核对会生成第 ${previous.revision+1} 版，确认前会重新核验费率与政策。`:`该约定有效至 ${new Date(previous.expiresAt).toLocaleTimeString()}，已过期：再次核对会建立新的任务身份，而不是第 ${previous.revision+1} 版。`);
             }},'返回修改'),el('button',{class:'button dispatch-primary',id:'confirm-task',type:'button',disabled:!catalog.dispatchEnabled||consumedDraftId===draft.draftId,onclick:confirm},'打开派工确认')));
         content.replaceChildren(grid); content.querySelector('h2').setAttribute('tabindex','-1');content.querySelector('h2').focus();
         const slot=document.getElementById('plan-resource-slot');

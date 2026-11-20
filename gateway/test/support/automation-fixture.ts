@@ -38,7 +38,11 @@ export interface AutomationFixture {
   probe(overrides?: Partial<AutomationProbeResult> & { model?: Record<string, unknown>; executor?: Record<string, unknown> }): AutomationProbeResult;
   proposal(taskId?: string, overrides?: { execution?: unknown; scope?: unknown; timeoutSeconds?: number; maxAttempts?: number; workspaceId?: string }): Record<string, unknown>;
   automation(options?: AutomationServiceOptions): AutomationService;
-  armed(options?: { send?: AutomationServiceOptions["send"]; probe?: AutomationServiceOptions["probe"] }): AutomationService;
+  armed(options?: {
+    send?: AutomationServiceOptions["send"];
+    probe?: AutomationServiceOptions["probe"];
+    requirePerTaskConfirmation?: boolean;
+  }): AutomationService;
   policy(overrides?: Partial<AutomationPolicyInput>, context?: { actor: string; source: string }): AutomationPolicyRecord;
   savePolicy(service: AutomationService, overrides?: Partial<AutomationPolicyInput>): AutomationPolicyRecord;
   raw(sql: string, ...params: unknown[]): void;
@@ -171,6 +175,7 @@ export function automationFixture(t: { after(fn: () => void): void }, options: {
       now: () => new Date(clock.now), armed: true,
       send: options2.send ?? ((input) => service.send(input)),
       probe: options2.probe ?? (() => probe()),
+      requirePerTaskConfirmation: options2.requirePerTaskConfirmation,
     }),
     policy: (overrides = {}, ctx = context) => {
       const target = new AutomationService(store);

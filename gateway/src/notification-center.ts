@@ -219,6 +219,8 @@ export interface NotificationPollResult {
   /** Episodes whose delivery attempt threw; each carries its own reason. */
   deliveryFailures: number;
   failures: Array<{ episodeKey: string; taskId: string; reason: NotificationReason; message: string; attempts: number }>;
+  /** Episodes that were due but had no presenter attached in this process. */
+  noPresenter: number;
   tasksRead: number;
   eventsRead: number;
   unreadableTasks: number;
@@ -282,7 +284,7 @@ export class NotificationCenter {
     const ledger = this.loadLedger();
     const now = this.now();
     const nowMs = now.getTime();
-    const result: NotificationPollResult = { delivered: [], deferred: 0, suppressedByReasonOff: 0, deliveryFailures: 0, failures: [], tasksRead: scan.tasksRead, eventsRead: scan.eventsRead, unreadableTasks: scan.unreadableTasks, truncated: scan.truncated };
+    const result: NotificationPollResult = { delivered: [], deferred: 0, suppressedByReasonOff: 0, deliveryFailures: 0, noPresenter: 0, failures: [], tasksRead: scan.tasksRead, eventsRead: scan.eventsRead, unreadableTasks: scan.unreadableTasks, truncated: scan.truncated };
 
     for (const candidate of this.candidatesFor(scan.candidates, ledger)) {
       const key = episodeKey(candidate.taskId, candidate.reason, candidate.anchor);
@@ -314,8 +316,17 @@ export class NotificationCenter {
         occurredAt: candidate.occurredAt,
         message: reasonMessage(candidate.reason, candidate.taskTitle),
       };
+      // Nothing was shown in this process: the gateway that owns this center has no presenter
+      // attached. Consuming the episode here would record a balloon that never appeared, so the
+      // episode stays deferred and the fact is reported instead.
+      if (typeof this.options.deliver !== "function") {
+        ledger.deferred[key] = { ...candidate, readyAt: new Date(nowMs).toISOString() };
+        result.deferred++;
+        result.noPresenter++;
+        continue;
+      }
       try {
-        this.options.deliver?.(notification);
+        this.options.deliver(notification);
       }
       catch (error) {
         // A failing presenter must not consume the episode. It stays deferred

@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { LocalStatisticsClient, StatisticsSourceError, type StatisticsErrorCode } from "./local-statistics-client.js";
+import { checkPayloadConformance, checkSourceConfiguration, sourceFreshness } from "./resource-source-capability.js";
+import type { SourceEvidenceEntry } from "./resource-source-evidence.js";
 
 /** quota-2 adds each source's own reading to a merged pool row, so a caller can
  *  see whether the sources agreed instead of trusting the winner. */
@@ -183,6 +185,8 @@ export class WorkBuddyQuotaCollector {
   private timer?:ReturnType<typeof setTimeout>;
   private stopped=false;
   private failures=0;
+  /** What the last poll of /usage/remaining actually saw; null before the first one. */
+  private evidenceEntry: SourceEvidenceEntry | null = null;
   private nextDue=0;
   constructor(private readonly store:QuotaStore,source:WorkBuddyQuotaConnection) {
     this.statistics=new LocalStatisticsClient(source);
@@ -203,6 +207,11 @@ export class WorkBuddyQuotaCollector {
     this.timer=setTimeout(tick,0);this.timer.unref();
   }
   async stop():Promise<void> {this.stopped=true;if(this.timer)clearTimeout(this.timer);this.controller?.abort();await this.flight;}
+  /** The connection this collector reads, for the evidence document. */
+  get connectionId():string { return this.source.id; }
+  /** The last poll's evidence; a reader never triggers a poll to get one. */
+  get evidence():SourceEvidenceEntry | null { return this.evidenceEntry; }
+
   private async poll():Promise<void> {
     const generation=this.store.beginPoll(this.source.id,this.epoch);
     if(generation===null){this.stopped=true;return;}
@@ -214,11 +223,25 @@ export class WorkBuddyQuotaCollector {
       code="source_invalid";
       const snapshot=this.normalize(payload);
       if(!this.stopped)this.store.publish(this.source.id,this.epoch,generation,snapshot);
+      this.evidenceEntry={endpoint:"usage_remaining",collection:"collected",code:null,
+        configuration:checkSourceConfiguration(this.source),
+        conformance:checkPayloadConformance("usage_remaining",payload),
+        freshness:sourceFreshness({collectedAt:snapshot.collectedAt,sourceObservedAt:snapshot.sourceObservedAt,maxAgeMs:this.source.maxAgeMs??90000,now:new Date()}),
+        collectedAt:snapshot.collectedAt,sourceObservedAt:snapshot.sourceObservedAt,expiresAt:snapshot.expiresAt,
+        limitations:["routing_unverified","shared_pool","budget_estimated","gateway_observed_usage_only","task_attribution_unavailable"]};
       this.failures=0;this.nextDue=Date.now()+(this.source.intervalMs??30000);
     }catch(error) {
       if(error instanceof StatisticsSourceError)code=error.code;
       if(controller.signal.aborted)code="source_timeout";
-      if(!this.stopped){this.failures++;this.nextDue=Date.now()+Math.min(300000,(this.source.intervalMs??30000)*2**Math.min(this.failures-1,8));this.store.failed(this.source.id,this.epoch,generation,code);}
+      if(!this.stopped){this.failures++;this.nextDue=Date.now()+Math.min(300000,(this.source.intervalMs??30000)*2**Math.min(this.failures-1,8));this.store.failed(this.source.id,this.epoch,generation,code);
+        // A failed poll keeps the capability statement but publishes no reading: the
+        // freshness is unavailable, never the previous success dressed up as current.
+        this.evidenceEntry={endpoint:"usage_remaining",collection:"failed",code,
+          configuration:checkSourceConfiguration(this.source),
+          conformance:this.evidenceEntry?.conformance??null,
+          freshness:{status:"unavailable",ageSeconds:null,sourceSkewSeconds:null,reason:"not_collected"},
+          collectedAt:null,sourceObservedAt:null,expiresAt:null,
+          limitations:["routing_unverified","shared_pool","budget_estimated","gateway_observed_usage_only","task_attribution_unavailable"]};}
     }finally{clearTimeout(timeout);if(this.controller===controller)this.controller=undefined;}
   }
   private normalize(payload:{rows?:unknown;generated_at?:unknown}):QuotaSnapshot {

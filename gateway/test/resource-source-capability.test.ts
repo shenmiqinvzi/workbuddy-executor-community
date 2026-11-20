@@ -103,13 +103,31 @@ test("credit payloads are credit-only and never money", () => {
   assert.deepEqual(money.missingFields, ["updated_at"]);
 });
 
-test("the model list carries identities only; pricing is a stated gap", () => {
+test("the model list carries identities and credits; currency and breakdown are the stated gap", () => {
   const models = checkPayloadConformance("models", { data: [{ id: "model-a" }, { name: "model-b" }] });
   assert.equal(models.conformance, "partial");
   assert.equal(models.rowsRead, 1);
   assert.equal(models.rowsRejected, 1);
   assert.deepEqual(models.missingFields, []);
-  assert.ok(sourceCapability("models").notProvided.includes("model_price"));
+  const capability = sourceCapability("models");
+  assert.ok(capability.modelFields.includes("credits"), "the rate verifier reads credits from this endpoint, so the table must say so");
+  assert.ok(!capability.notProvided.includes("model_price"), "a credit-denominated price is published; calling it absent contradicts the collector");
+  assert.ok(capability.notProvided.includes("currency_amount"));
+  assert.ok(capability.notProvided.includes("price_breakdown"));
+  assert.deepEqual(unprovidedFacts().filter(fact => fact === "model_price"), []);
+});
+
+test("a fact one endpoint lacks but another publishes is not reported as unprovided", () => {
+  const models = new Set(sourceCapability("models").modelFields);
+  const facts = unprovidedFacts();
+  assert.ok(!facts.includes("model_price"));
+  assert.ok(facts.includes("per_request_identity"), "no endpoint names a request, so it stays a gap everywhere");
+  for (const fact of facts) {
+    for (const capability of listSourceCapabilities()) {
+      assert.ok(capability.notProvided.includes(fact), `${fact} is reported as unprovided but ${capability.endpoint} does not declare it missing`);
+    }
+  }
+  assert.ok(models.has("id"));
 });
 
 test("stale data stays usable and labelled; it is not refreshed to fresh and not zeroed", () => {

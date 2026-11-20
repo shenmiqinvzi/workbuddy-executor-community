@@ -2,7 +2,7 @@
 
 正常任务以 claim 返回的绝对路径和原样命令为准，不自行猜租约或会话。规范随每轮 prompt 重新给出，返工保留 taskId/sessionId 和原失败历史。
 
-文件范围按派工前冻结的基线与scope检查，原有用户改动、Git控制状态和链接别名不能修改。停止后的一次显式get_task/wait同步会保存程序范围检查，纯get_task_projection/HTTP GET只读已存workspaceScope。检查为failed/checker_error、缺失原基线或来源不匹配时不可凭人工note绕过验收；先核对实际问题，保留原失败，不回填白名单。库存不覆盖完整进程文件系统，未知shell外写不能宣称已全面阻止。
+文件范围按派工前冻结的基线与scope检查，原有用户改动、Git控制状态和链接别名不能修改。停止后的一次显式get_task/wait同步会保存程序范围检查，纯get_task_projection/HTTP GET只读已存workspaceScope。检查为failed/checker_error、缺失原基线或来源不匹配时不可凭人工note绕过验收；先核对实际问题，保留原失败，不回填白名单。库存不覆盖完整进程文件系统，未知shell外写不能宣称已全面阻止；这类检查是约定加外部哈希，不是操作系统沙箱。
 
 ## Worker 执行约定
 

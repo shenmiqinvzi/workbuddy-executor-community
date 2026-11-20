@@ -222,6 +222,13 @@ export class CollaborationRegistry {
     const row = this.db.prepare("SELECT body_json,digest FROM task_attempt_admissions WHERE attempt_id=?").get(attemptId);
     return row ? this.read<AttemptAdmission>(row) : null;
   }
+  /** Every attempt this task already admitted, oldest first. Each record keeps
+   * the model observation that attempt's executor reported; a record whose
+   * digest no longer matches is refused by read(), never shown as current. */
+  listAttemptAdmissions(taskId: string): AttemptAdmission[] {
+    const rows = this.db.prepare("SELECT body_json,digest FROM task_attempt_admissions WHERE task_id=? ORDER BY rowid").all(taskId) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.read<AttemptAdmission>(row));
+  }
 
   private checkPlan(plan: CollaborationPlan, revision: string, policy: ModelPolicy): void {
     if (plan.revision !== revision || Date.parse(plan.expiresAt) <= Date.now()) fail("PLAN_STALE", "The collaboration plan is outdated or expired.");

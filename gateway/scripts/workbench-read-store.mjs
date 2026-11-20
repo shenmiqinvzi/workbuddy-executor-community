@@ -9,6 +9,7 @@ import { readCreditBalances } from '../dist/credit-balance.js';
 import { settleDispatch } from '../dist/dispatch-settlement.js';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const sha256File = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 /** Liveness is evidence, not permission: a dead owner never revives a row and
  * a live pid still has to show a fresh heartbeat. */
 function aliveCheck(pid) { try { process.kill(pid, 0); return true; } catch (error) { return error && error.code === 'ESRCH' ? false : null; } }
@@ -50,9 +51,24 @@ export function openWorkbenchReadStore(file, options = {}) {
             if (digest(value) !== row.digest) throw new Error('Stored admission integrity failure.');
             return value;
         },
+        /** One row per attempt: the model the executor reported for that try.
+         * A missing table or a missing row is an absence, never a guess from
+         * another attempt or from the session-level read. */
+        listAttemptAdmissions(taskId) {
+            if (!has('task_attempt_admissions')) return [];
+            return db.prepare('SELECT body_json,digest FROM task_attempt_admissions WHERE task_id=? ORDER BY rowid').all(taskId).map(row => {
+                const value = JSON.parse(row.body_json);
+                if (digest(value) !== row.digest) throw new Error('Stored admission integrity failure.');
+                return value;
+            });
+        },
     } };
     const store = { file, close: () => db.close() };
-    for (const name of ['get', 'listAttempts', 'listTasksByCreatedCursor', 'hasTaskAfterCursor', 'listTaskEvents'])
+    /** The panel reads per-attempt admissions through `store.collaboration`,
+     * exactly like the gateway does. Without this binding the projection threw
+     * and every honest answer became null. */
+    store.collaboration = context.collaboration;
+    for (const name of ['get', 'listAttempts', 'listTaskEvents', 'listSelectionObservations', 'listTasksByCreatedCursor', 'hasTaskAfterCursor'])
         store[name] = (...args) => TaskStore.prototype[name].apply(context, args);
     /** Saved resource views, computed by the same validated queries the gateway
      * serves. Nothing here constructs a store: no table, salt, connection or
@@ -77,6 +93,34 @@ export function openWorkbenchReadStore(file, options = {}) {
             const value = JSON.parse(row.body);
             if (operationDigest(value) !== row.digest) throw new Error('Stored review integrity failure.');
             return value;
+        });
+    }, /** Command evidence for this task, read the same way the gateway reads
+        * it: the record's own digest decides whether it is still evidence, and
+        * a file that cannot be read is reported as unreadable rather than as a
+        * passing check. Nothing here starts, replays or cleans up a command. */
+    commands(taskId) {
+        if (!has('task_review_records')) return [];
+        return db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='command' ORDER BY rowid").all(taskId).map(row => {
+            const stored = db.prepare('SELECT digest,body FROM task_review_records WHERE id=?').get(String(row.id));
+            if (!stored) throw new Error('Stored review integrity failure.');
+            const record = JSON.parse(stored.body);
+            if (operationDigest(record) !== stored.digest) throw new Error('Stored review integrity failure.');
+            if (record.taskId !== taskId) throw new Error('Stored review integrity failure.');
+            let current = true;
+            try { current = sha256File(String(record.path)) === record.sha256; } catch { current = false; }
+            let detail = {}, readable = true;
+            try { detail = JSON.parse(fs.readFileSync(String(record.path), 'utf8')); } catch { readable = false; }
+            return {
+                recordId: record.id, checkId: record.checkId, attemptId: record.attemptId, status: record.status ?? null,
+                recordPath: record.path, evidenceCurrent: current, readable,
+                exitCode: typeof detail.exitCode === 'number' ? detail.exitCode : null,
+                reason: typeof detail.reason === 'string' ? detail.reason : null,
+                cleanupConfirmed: typeof detail.cleanupConfirmed === 'boolean' ? detail.cleanupConfirmed : null,
+                processStarted: typeof detail.processStarted === 'boolean' ? detail.processStarted : null,
+                stdoutRef: typeof detail.stdout === 'string' ? detail.stdout : null,
+                stderrRef: typeof detail.stderr === 'string' ? detail.stderr : null,
+                inputCount: detail.after && typeof detail.after === 'object' ? Object.keys(detail.after).length : 0,
+            };
         });
     } };
     store.workspaceProtection = { readView(taskId, attemptId) {

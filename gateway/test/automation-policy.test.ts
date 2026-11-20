@@ -6,7 +6,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { AdmissionError, defaultModelPolicy } from "../src/collaboration.js";
 import { TaskStore } from "../src/task-store.js";
-import { AutomationService, ensureAutomationSchema } from "../src/automation.js";
+import { AUTOMATION_SCHEMA_VERSION, AutomationService, ensureAutomationSchema } from "../src/automation.js";
 import { automationFixture } from "./support/automation-fixture.js";
 
 const code = (error: unknown) => (error instanceof AdmissionError ? error.code : String(error));
@@ -286,7 +286,7 @@ test("an old database gains empty automation tables and never an implicit author
     const service = new AutomationService(store);
     assert.deepEqual(service.listPolicies(), []);
     assert.deepEqual(service.listDecisions(), []);
-    assert.equal(service.describe().schemaVersion, 1);
+    assert.equal(service.describe().schemaVersion, AUTOMATION_SCHEMA_VERSION);
     assert.equal(service.describe().enabled, false);
     await assert.rejects(() => service.evaluate({ proposal: { schemaVersion: "workbuddy-executor/vnext-2" } }), (error: unknown) => code(error) === "PLAN_STALE");
     store.database.prepare("UPDATE automation_meta SET schema_version=99 WHERE id=1").run();
@@ -353,7 +353,7 @@ test("a newer automation schema is refused before this build creates any table",
     fs.rmSync(dir, { recursive: true, force: true });
   });
   db.exec("CREATE TABLE automation_meta (id INTEGER PRIMARY KEY CHECK (id=1), schema_version INTEGER NOT NULL, enabled INTEGER NOT NULL, updated_at TEXT NOT NULL)");
-  db.prepare("INSERT INTO automation_meta (id, schema_version, enabled, updated_at) VALUES (1, 2, 0, ?)").run(new Date().toISOString());
+  db.prepare("INSERT INTO automation_meta (id, schema_version, enabled, updated_at) VALUES (1, ?, 0, ?)").run(AUTOMATION_SCHEMA_VERSION + 1, new Date().toISOString());
   assert.throws(() => ensureAutomationSchema(db), (error: unknown) => code(error) === "AUTOMATION_SCHEMA_UNSUPPORTED");
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'automation_%' ORDER BY name")
@@ -366,6 +366,6 @@ test("ensureAutomationSchema is idempotent on the same connection", (t) => {
   const fixture = automationFixture(t);
   ensureAutomationSchema(fixture.store.database);
   ensureAutomationSchema(fixture.store.database);
-  assert.equal(Number(fixture.row<{ schema_version: number }>("SELECT schema_version FROM automation_meta WHERE id=1")?.schema_version), 1);
+  assert.equal(Number(fixture.row<{ schema_version: number }>("SELECT schema_version FROM automation_meta WHERE id=1")?.schema_version), AUTOMATION_SCHEMA_VERSION);
   fixture.close();
 });

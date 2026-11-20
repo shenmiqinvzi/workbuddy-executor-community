@@ -38,13 +38,15 @@ function withCliEnvironment(t: { after(fn: () => void): void }) {
   return { dir };
 }
 
+const OPERATOR_RUNTIME = { operatorClaim: { interactive: true, account: "synthetic-operator" } };
+
 async function runCli(argv: string[]): Promise<Record<string, unknown>> {
   const { runAutomationCli } = await import("../src/automation-cli.js");
   const lines: string[] = [];
   const original = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: unknown) => { lines.push(String(chunk)); return true; }) as typeof process.stdout.write;
   try {
-    await runAutomationCli(argv);
+    await runAutomationCli(argv, OPERATOR_RUNTIME);
   } finally {
     process.stdout.write = original;
     process.exitCode = 0;

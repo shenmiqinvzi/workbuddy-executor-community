@@ -88,11 +88,21 @@ Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":{\"name\":\"draft\"},\"activate\":true}}"), "template save cannot ask for activation");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":\"not an object\"}}"), "template save needs an object body");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":{\"name\":\"draft\"},\"templateId\":\"tmpl-short\"}}"), "template save refuses a malformed identity");
+Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_check\",\"parameters\":{\"template\":{\"name\":\"draft\"}}}").Action=="productivity_template_check", "the window may validate a template before it asks for a tick");
+                Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_check\",\"parameters\":{\"template\":{\"name\":\"draft\"},\"directory\":\"C:\\\\tmp\"}}"), "a template check cannot carry an extra parameter");
+            Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_archive_check\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\"}}").Action=="productivity_template_archive_check", "the window may validate an archive before it asks for a tick");
+            Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_archive_check\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\",\"force\":true}}"), "an archive check cannot carry an extra parameter");
+                Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_instantiate\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\",\"workspaceId\":\"project\"}}").Action=="productivity_template_instantiate", "template instantiation carries a template and a workspace only");
+Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_instantiate\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\"}}"), "template instantiation needs a workspace");
+Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_instantiate\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\",\"workspaceId\":\"project\",\"maxTimeoutSeconds\":86400}}"), "a template cannot raise its own budget from the page");
+Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_instantiate\",\"parameters\":{\"templateId\":\"../../etc/passwd\",\"workspaceId\":\"project\"}}"), "template instantiation cannot read a path");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_export_preview\",\"parameters\":{\"taskId\":\"task-1\"}}").Action=="productivity_export_preview", "export preview binds a task identity");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_export_preview\",\"parameters\":{\"taskId\":\"bad\\nline\"}}"), "export preview refuses control characters");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_export_save\",\"parameters\":{\"taskId\":\"task-1\",\"digest\":\""+new string('b',64)+"\"}}").Action=="productivity_export_save", "export save requires the preview digest");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_export_save\",\"parameters\":{\"taskId\":\"task-1\",\"digest\":\"short\"}}"), "export save refuses a short digest");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_export_save\",\"parameters\":{\"taskId\":\"task-1\",\"digest\":\""+new string('b',64)+"\",\"path\":\"C:\\\\Windows\"}}"), "export save takes a folder, never a file path");
+            Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_export_check\",\"parameters\":{\"taskId\":\"task-1\",\"digest\":\""+new string('b',64)+"\"}}").Action=="productivity_export_check", "the window may check an export fingerprint before it asks for a tick");
+            Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_export_check\",\"parameters\":{\"taskId\":\"task-1\",\"digest\":\""+new string('b',64)+"\",\"directory\":\"C:\\\\tmp\"}}"), "an export check never carries a folder");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_notification_config\",\"parameters\":{\"config\":{\"enabled\":false}}}").Action=="productivity_notification_config", "notification switches are explicit fields");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_notification_config\",\"parameters\":{\"config\":\"off\"}}"), "notification switches need an object");
 Check(DesktopControlPolicy.Decode("{\"action\":\"recommend\",\"parameters\":{\"intent\":{\"title\":\"t\"},\"constraints\":{\"freeOnly\":true},\"resources\":[{\"sourceId\":\"s\"}],\"previous\":{\"digest\":\"d\"},\"statistics\":{}}}").Action=="recommend", "a recommendation reads the catalog with a bounded request shape");
@@ -231,6 +241,57 @@ Directory.CreateDirectory(incompleteGateway);
 var incomplete = GatewayDependencies.Inspect(incompleteGateway);
 Check(!incomplete.Installed && incomplete.Problem is not null, "a gateway without package.json is reported as incomplete");
 Directory.Delete(dependencyRoot, true);
+
+// P02: a confirmation belongs to the window that showed it, and the record says what the person did.
+// The audit root lives under the test output directory: a confined runner may refuse %TEMP%.
+var profileRoot = Path.Combine(AppContext.BaseDirectory, ".wb-confirmation-" + Guid.NewGuid().ToString("N")[..8]);
+Environment.SetEnvironmentVariable("WORKBUDDY_WORKBENCH_PROFILE_ROOT", profileRoot);
+try
+{
+    var scoped = DesktopOptions.Parse(Args());
+    var controller = new ConfirmationController(scoped);
+    Check(controller.AuditPath == Path.Combine(profileRoot, scoped.InstanceKey, "confirmations.jsonl"), "the confirmation record sits beside the window profile");
+    var reply = System.Text.Json.JsonDocument.Parse("{\"taskId\":\"desktop-1\",\"revision\":2,\"digest\":\"" + new string('a', 64) + "\",\"confirmationId\":\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"}").RootElement;
+    var ticket = ConfirmationTicket.Read("dispatch", reply, "dispatch");
+    Check(ticket.Revision == "2" && ticket.TaskId == "desktop-1", "the ticket keeps the identity it was shown for");
+    Reject(() => ConfirmationTicket.Read("dispatch", System.Text.Json.JsonDocument.Parse("{\"taskId\":\"t\"}").RootElement, "dispatch"), "a reply without a confirmation identity stops the action");
+    Check(!controller.Ask(null!, ticket, _ => new DialogAnswer(true, false, false, false, false, "Confirmed")).Confirmed, "a pressed button with the box off authorizes nothing");
+    Check(!controller.Ask(null!, ticket, _ => new DialogAnswer(false, false, true, false, true, "UserClosing")).Confirmed, "closing the window authorizes nothing");
+    var on = controller.Ask(null!, ticket, _ => new DialogAnswer(true, false, true, false, true, "Confirmed"));
+    Check(on.Confirmed && !on.ConsentInitial && on.ConsentFinal && on.ConfirmEnabledFinal, "only a checked box at close confirms");
+    DesktopCommandError? busy = null;
+    _ = controller.Ask(null!, ticket, _ =>
+    {
+        try { controller.Ask(null!, ticket, _ => new DialogAnswer(false, false, false, false, false, "none")); }
+        catch (DesktopCommandError error) { busy = error; }
+        return new DialogAnswer(false, false, false, false, false, "none");
+    });
+    Check(busy?.Code == "CONFIRMATION_BUSY", "a second confirmation cannot open on top of the first");
+    var audit = File.ReadAllLines(controller.AuditPath);
+    Check(audit.Length == 8 && audit.Count(line => line.Contains("\"event\":\"shown\"")) == 4, "every window shown leaves the state it ended in");
+    Check(audit.All(line => line.Contains("\"schema\":\"desktop-confirmation/1\"")), "record lines declare their schema");
+    Check(audit.Count(line => line.Contains("\"event\":\"committed\"")) == 1, "only the confirmed window records a commit");
+    var recorded = audit.Single(line => line.Contains("\"event\":\"committed\""));
+    Check(recorded.Contains("\"confirmationId\":\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"") && recorded.Contains("\"consent\":{\"initial\":false,\"final\":true}"), "the record names the identity and the checkbox states");
+    Check(recorded.Contains("\"authority\":\"service\""), "a gateway-issued identity is recorded as the service's");
+
+    // P02: the two local writes are confirmed by the window itself. They get an audit line too, and
+    // that line says the identity came from the window, never from the gateway.
+    var localParameters = System.Text.Json.JsonDocument.Parse("{\"taskId\":\"template-1\",\"template\":{\"name\":\"draft\"}}").RootElement;
+    var local = ConfirmationTicket.Local("productivity_template_save", localParameters, "template");
+    Check(local.Authority == "window" && local.ConfirmationId.StartsWith("window-") && local.TaskId == "template-1", "a window-minted ticket says where it came from and keeps the task it names");
+    Check(local.Digest.Length == 64 && local.Digest != new string('0', 64), "the window ticket still pins the parameters it showed");
+    var before = File.ReadAllLines(controller.AuditPath).Length;
+    var localOutcome = controller.Ask(null!, local, _ => new DialogAnswer(true, false, true, false, true, "Confirmed"));
+    var after = File.ReadAllLines(controller.AuditPath);
+    Check(localOutcome.Confirmed && after.Length == before + 2, "a window-minted confirmation leaves a shown line and its ending");
+    Check(after.Last().Contains("\"authority\":\"window\"") && after.Last().Contains("\"event\":\"committed\""), "the local row says the window minted the identity and that it was committed");
+}
+finally
+{
+    Environment.SetEnvironmentVariable("WORKBUDDY_WORKBENCH_PROFILE_ROOT", null);
+    try { Directory.Delete(profileRoot, true); } catch { }
+}
 
 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { passed, failed = 0 }));
 

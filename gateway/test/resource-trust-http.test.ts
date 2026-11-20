@@ -151,9 +151,10 @@ test("one routing read carries three separate layers and writes no task row", as
   assert.equal(body.layers.configuration.status, "declared");
   assert.equal(body.layers.configuration.verified, false);
   assert.equal(body.layers.configuration.level, "gateway_observation_only");
-  // Layer 2: an execution's declaration is not evidence about an upstream call.
+  // Layer 2: counted from stored admissions, still only a declaration.
   assert.equal(body.layers.executionSelection.verified, false);
-  assert.equal(body.layers.executionSelection.level, "declaration_only");
+  assert.equal(body.layers.executionSelection.level, "gateway_observation_only");
+  assert.equal(body.layers.executionSelection.status, "unobserved");
   // Layer 3: actual routing is a stated gap, not a guess.
   assert.equal(body.layers.requestRouting.verified, false);
   assert.equal(body.layers.requestRouting.level, "unavailable");

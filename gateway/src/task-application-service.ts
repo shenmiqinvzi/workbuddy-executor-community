@@ -165,7 +165,16 @@ export class TaskApplicationService {
    * here, so a read failure throws and the HTTP layer answers 503 rather than
    * implying a verified mapping.
    */
-  readRoutingEvidence() { return buildRoutingEvidence(this.coordinator.store.quotas.read(), this.coordinator.store.creditBalances.read()); }
+  readRoutingEvidence() {
+    // The selection layer is counted from the admissions the coordinator wrote.
+    // It is still a declaration, so routingVerified stays false: nothing here
+    // proves which upstream handled a call.
+    const selections = this.coordinator.store.listSelectionObservations(50);
+    return buildRoutingEvidence(this.coordinator.store.quotas.read(), this.coordinator.store.creditBalances.read(), new Date(), {
+      selections: selections.observations,
+      selectionsSkipped: selections.skipped,
+    });
+  }
 
   /**
    * Resource reference for one prepared execution selection.

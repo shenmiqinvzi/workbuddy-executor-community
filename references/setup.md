@@ -24,6 +24,8 @@ node scripts/doctor.mjs
 
 网关在原生模型配置确认后授权本轮领取，再发唤醒；立即领取的 helper 不必等唤醒回执。默认未接单窗口180秒、总期限1800秒、最多三轮；以已有配置和返回的 claimDeadline/deadline 为准。技能文字不能修复正在运行的旧网关。
 
+会话里读到的模型是**会话级回读**：它说明这个会话现在配的是什么，用来核验准入，不是"每一轮都用这个模型"的证明。真正按轮记录的是每次尝试随契约落下的模型观测（执行器、连接、provider、model、推理档位，30 秒内有效，超出即 `MODEL_UNVERIFIED`）；会话换了就 `MODEL_BINDING_CHANGED`，不沿用旧观测。操作端没有报告模型时，界面显示未知，不拿会话里的值顶替，也不猜。
+
 ## 自动政策（默认关闭）
 
 自动派工默认不启用。保存、修订、撤回与武装只用本机命令行；来源必须是 `user:`、`local-operator:` 或 `desktop:`。agent、MCP 工具、HTTP 路由和模型输出都不能代为保存或确认，面板的「自动政策」页只读。
@@ -75,6 +77,12 @@ node ./scripts/workbuddy-inspect.mjs '@C:/absolute/task-arguments.json'
 主机休眠不会自动延长绝对期限。启动期限到而未领取，说明启动阻塞，不等完整业务预算。时间到期或连续确定拒绝唤醒时保留成果、确认停止；已投递但不明确接收时尤其不能重发。
 
 默认最多三轮（首次加两轮返工）。正常返工保留 taskId/sessionId，只有原生确认停止后才继续。更换模型、新任务或新会话不能绕过旧执行未停止及次数限制。
+
+## 任务状态自动收敛
+
+常驻服务（`dist/service-cli.js run --config …`）现在自己把 run journal 折进任务库：每 3 秒一轮，先看 `queued`/`working`，再用剩余名额看 `needs_review`/`blocked`，按 `updated_at` 最旧的先走。所以任务从 working 走到 needs_review 不再依赖外部 `workbuddy_wait`/`get_task`；面板只是读库，也会随之更新。间隔用环境变量 `WORKBUDDY_CONVERGENCE_INTERVAL_MS` 调整（毫秒，缺省 3000，`0` 停用），收敛只读 journal 再写库，不启动模型、不派工、不新增进程。
+
+要看它有没有在跑：读 `data/persistent-service-status.json` 的 `convergence` 字段（`enabled`/`intervalMs`/`lastPassAt`/`scanned`/`converged`/`failed`/`lastError`）。状态仍是旧的时，先确认 `enabled=true` 且 `lastPassAt` 在走；`lastError` 非空说明某一轮失败过（单个任务失败不会冻住其他任务），stderr 的 `task_convergence_failed` / `task_convergence_pass` 是同一事实的日志副本。三个读入口自己的 `sync` 保留，所以外部调用仍立刻看到最新状态——收敛泵是额外路径，不是替换。
 
 ## 版本与停止证据
 

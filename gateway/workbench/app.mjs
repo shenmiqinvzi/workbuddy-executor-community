@@ -1,7 +1,7 @@
 import { HttpSource } from './http-source.mjs';
 import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
-import { mountDesktopDispatch } from './dispatch.mjs';
+import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
 import { renderControlUnavailable, renderDesktopControls } from './controls.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
@@ -113,7 +113,7 @@ function navStatistics() {
 }
 // 模板、通知与导出预览也只读；保存与投递只在受控桌面壳内发生。
 function navProductivity() {
-    return h('button', { class: 'nav-button', type: 'button', id: 'nav-productivity', 'data-view': 'productivity', onclick: () => setView(state.view === 'productivity' ? 'tasks' : 'productivity') }, icon('mark'), '模板与交付', h('span', { class: 'nav-hint' }, '只读预览'));
+    return h('button', { class: 'nav-button', type: 'button', id: 'nav-productivity', 'data-view': 'productivity', onclick: () => setView(state.view === 'productivity' ? 'tasks' : 'productivity') }, icon('mark'), '模板与交付', h('span', { class: 'nav-hint' }, '只读·保存交桌面壳'));
 }
 // 自动政策、决定与审计也只读；保存、修订、撤回与派工只在本机命令行发生。
 function navAutomation() {
@@ -201,7 +201,14 @@ function setView(view) {
         closeMenu();
         resourcesView?.setVisible(false);
         if (!productivityView && productivityHost)
-            productivityView = mountProductivity({ root: productivityHost, fetchJson: statisticsFetch });
+            productivityView = mountProductivity({
+      root: productivityHost,
+      fetchJson: statisticsFetch,
+      desktop: {
+        get available() { return desktopControlsAvailable && state.source.kind === 'live'; },
+        request: desktopRequest,
+      },
+    });
         if (intro) {
             if (savedIntroText === null)
                 savedIntroText = intro.textContent;
@@ -393,6 +400,19 @@ function renderChecks(panel, record) {
     const passed = review.checks.filter(c => c.status === 'passed').length;
     panel.append(h('p', { class: 'review-summary' }, `本轮最近一份审查：${passed} / ${review.checks.length} 项通过。`, h('br'), '这是保存的证据快照，未在页面打开时重跑检查。'));
     review.checks.forEach(check => panel.append(h('details', { class: 'check' }, h('summary', {}, h('span', { class: 'check-name' }, icon('chevron'), ({ '$provenance': '执行来源与停止证明', '$scope': '文件范围与原有改动', 'clamp-tests': '原约定测试命令', 'behavior-and-scope': '行为与交付范围' })[check.checkId] || check.checkId), h('span', { class: 'check-actor' }, ACTORS[check.actor] || '未知来源'), h('span', { class: 'check-status ' + (Object.hasOwn(CHECKS, check.status) ? check.status : 'unknown') }, CHECKS[check.status] || '未知')), h('div', { class: 'check-note' }, check.note || '没有检查说明。', h('br'), (ACTORS[check.actor] || '未知来源') + ' · ' + formatTime(check.checkedAt), h('span', { class: 'check-evidence' }, '证据引用：' + (check.evidenceRefs?.join(' · ') || '未提供'))))));
+    const attempts = record.attemptModels;
+    if (Array.isArray(attempts) && attempts.length) panel.append(h('details', { class: 'review-history' }, h('summary', {}, `逐尝试模型观测（${attempts.length}）`),
+        h('p', { class: 'dispatch-hint' }, '每一轮显示的是该轮派工时执行器实际报回的模型，有效期 30 秒。它是按轮记录，不是“会话里读到的模型”。'),
+        attempts.map(item => h('article', { class: 'review-record' }, h('div', { class: 'review-record-title' }, h('span', { class: 'mono' }, `第 ${item.attempt} 轮`), h('span', { class: 'muted' }, item.state)),
+            item.model
+                ? h('p', {}, `${item.model.modelId}${item.model.reasoningEffort ? ` · 推理档位 ${item.model.reasoningEffort}` : ''} · ${item.model.providerId || '未报 provider'} / ${item.model.connectionId || '未报连接'}`, h('br'), `会话 ${item.model.sessionId} · 观测于 ${item.model.observedAt} · 来源 selected`)
+                : h('p', {}, '这一轮没有落库的模型观测：界面显示未知，不拿会话里的值或别轮的观测顶替。')))));
+    const commands = record.commandChecks;
+    if (Array.isArray(commands) && commands.length) panel.append(h('details', { class: 'review-history' }, h('summary', {}, `命令检查记录（${commands.length}）`),
+        commands.map(item => h('article', { class: 'review-record' }, h('div', { class: 'review-record-title' }, h('span', { class: 'mono' }, item.checkId), h('span', { class: 'muted' }, item.status || '未定论')),
+            h('p', {}, `退出码 ${item.exitCode === null ? '未记录' : item.exitCode} · 清理${item.cleanupConfirmed === true ? '已确认' : item.cleanupConfirmed === false ? '未确认' : '未记录'} · 进程${item.processStarted === true ? '已启动' : item.processStarted === false ? '未启动' : '未记录'} · 输入 ${item.inputCount} 项`),
+            h('p', { class: 'dispatch-hint' }, item.evidenceCurrent ? '记录文件与保存时的摘要一致。' : '记录文件已改变或不可读：这不是有效证据。'),
+            h('p', { class: 'mono' }, item.reason || '未记录原因')))));
     panel.append(h('details', { class: 'review-history' }, h('summary', {}, `全部审查记录（${record.reviews.length}${record.reviewsTruncated ? '，仅最近 50 份' : ''}）`), record.reviews.slice().reverse().map(r => h('article', { class: 'review-record' }, h('div', { class: 'review-record-title' }, h('span', { class: 'mono' }, r.reviewId), h('span', { class: 'muted' }, formatTime(r.createdAt))), h('p', {}, r.note || '没有补充说明。'), h('p', {}, r.supersedesReviewId ? '更正先前审查：' + r.supersedesReviewId : '独立保存，旧记录保留。'), h('p', { class: 'mono' }, 'basis ' + r.basisRevision + ' → committed ' + r.committedRevision)))));
 }
 function renderFiles(panel, record) {

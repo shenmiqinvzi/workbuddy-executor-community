@@ -266,3 +266,33 @@ test("a blocked decision reports its original reason and never dispatches", asyn
   assert.equal(fixture.store.listTasks().length, 0);
   fixture.close();
 });
+
+test("a disable that commits during the probe still stops the dispatch", async (t) => {
+  const fixture = automationFixture(t);
+  let disarm = false;
+  const other = fixture.automation();
+  const service = fixture.armed({
+    probe: () => {
+      // A competing `automation disable` lands after execute() re-read the switch and while the
+      // probe is still in flight; the pre-effect transaction must notice it.
+      if (disarm) other.setEnabled(false, operator);
+      return fixture.probe();
+    },
+  });
+  service.setEnabled(true, operator);
+  const saved = fixture.savePolicy(service);
+  const decision = await service.decide({ proposal: fixture.proposal("auto-14"), policyId: saved.policy.policyId }, "codex");
+  assert.equal(decision.status, "pending");
+
+  disarm = true;
+  await rejects(service.execute(decision.decisionId, { operationId: randomUUID() }), "AUTOMATION_NOT_ENABLED");
+
+  const after = service.getDecision(decision.decisionId);
+  assert.equal(after.status, "pending");
+  assert.equal(after.planId, null);
+  assert.equal(after.operationId, null);
+  assert.equal(fixture.row<{ count: number }>("SELECT COUNT(*) AS count FROM collaboration_plans")!.count, 0);
+  assert.equal(fixture.store.listTasks().length, 0);
+  assert.equal(service.audit(20).filter((entry) => entry.action === "decision_dispatch_intent").length, 0);
+  fixture.close();
+});

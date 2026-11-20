@@ -106,7 +106,7 @@ const CAPABILITIES: Readonly<Record<ResourceSourceEndpoint, SourceCapability>> =
     rowIdentity: ["realm"],
     sourceTime: { field: "updated_at", precision: "second" },
     readTime: "collector_clock",
-    balanceFields: ["balance", "accounts_enabled", "accounts_with_data", "updated_at"],
+    balanceFields: ["balance", "accounts_enabled", "accounts_with_credit_data", "updated_at"],
     usageFields: [],
     modelFields: [],
     pagination: { mode: "none", maxRows: 1 },
@@ -132,7 +132,7 @@ const CAPABILITIES: Readonly<Record<ResourceSourceEndpoint, SourceCapability>> =
     readTime: "collector_clock",
     balanceFields: [],
     usageFields: [],
-    modelFields: ["id"],
+    modelFields: ["id", "credits"],
     pagination: { mode: "none", maxRows: 500 },
     errors: [
       { status: 401, code: "source_unauthorized" },
@@ -141,7 +141,7 @@ const CAPABILITIES: Readonly<Record<ResourceSourceEndpoint, SourceCapability>> =
       { status: 501, code: "source_unsupported" },
     ],
     requestIdField: null,
-    notProvided: ["model_price", "context_window", "reasoning_effort_support", "availability_window"],
+    notProvided: [...SHARED_NOT_PROVIDED, "currency_amount", "price_breakdown", "context_window", "reasoning_effort_support", "availability_window"],
   } as const),
 });
 
@@ -164,11 +164,19 @@ export function listSourceCapabilities(): readonly SourceCapability[] {
   return [CAPABILITIES.usage_remaining, CAPABILITIES.balance_summary, CAPABILITIES.models];
 }
 
-/** Every fact no configured source publishes, stated once for the receipt. */
+/**
+ * Every fact no configured source publishes, stated once for the receipt.
+ *
+ * The list is the intersection, not the union: a fact one endpoint lacks but
+ * another one publishes (a model price, say) is published, and calling it a gap
+ * would overstate what the sources refuse to say.
+ */
 export function unprovidedFacts(): readonly string[] {
-  const all = new Set<string>();
-  for (const capability of listSourceCapabilities()) for (const fact of capability.notProvided) all.add(fact);
-  return [...all].sort();
+  const capabilities = listSourceCapabilities();
+  const [first, ...rest] = capabilities.map(capability => new Set(capability.notProvided));
+  if (!first) return [];
+  const missingEverywhere = [...first].filter(fact => rest.every(set => set.has(fact)));
+  return missingEverywhere.sort();
 }
 
 export interface SourceConfiguration {

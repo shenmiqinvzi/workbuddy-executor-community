@@ -34,12 +34,22 @@ function sourceFiles(directory: string): string[] {
 
 test("the running service reports the per-task mode and never claims the second layer", (t) => {
   const fixture = automationFixture(t);
-  const service = fixture.armed();
+  // The CLI (the place a human stands) always runs with the ticket requirement
+  // on; the label below is read from the service, so a service that skipped the
+  // requirement must not be able to call itself per-task confirmed.
+  const service = fixture.armed({ requirePerTaskConfirmation: true });
   const described = service.describe() as Record<string, unknown>;
   const layers = described.layers as Record<string, Record<string, unknown>>;
 
   assert.equal(layers.taskSelection.mode, "per_task_confirmed");
-  assert.match(String(layers.taskSelection.note), /never chooses a model for a future task/);
+  assert.match(String(layers.taskSelection.note), /needs its own ticket/);
+  assert.match(String(layers.taskSelection.note), /never authorizes a task on its own/);
+
+  const withoutTickets = fixture.automation();
+  const unconfirmed = withoutTickets.describe() as Record<string, unknown>;
+  const unconfirmedLayers = unconfirmed.layers as Record<string, Record<string, unknown>>;
+  assert.equal(unconfirmedLayers.taskSelection.mode, "policy_only", "without the ticket requirement the mode never claims per-task confirmation");
+  assert.match(String(unconfirmedLayers.taskSelection.note), /does not require a per-task ticket/);
 
   // enabled/armed/authorized are separate facts; none of them may be read as "a model was chosen".
   assert.equal(layers.installation.layer, "installation_enabled");

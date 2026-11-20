@@ -1,8 +1,16 @@
 {
-  "generatedAt": "2026-11-11T07:35:27.316Z",
+  "generatedAt": "2026-11-14T13:43:31.206Z",
   "source": "gateway/package-lock.json",
   "lockfileVersion": 3,
-  "scope": "runtime (npm ci --omit=dev)",
+  "scope": "runtime (npm ci --omit=dev): the production closure of dependencies and optionalDependencies",
+  "countingRule": {
+    "production": 91,
+    "declaredDependencies": 2,
+    "optionalDependencies": 0,
+    "devOnly": 32,
+    "allLockEntries": 126,
+    "note": "Quoted package counts differ only because of the set chosen: production closure ships, dev-only entries do not, and allLockEntries counts every node_modules entry including copies hoisted for dev tooling."
+  },
   "count": 91,
   "licenses": {
     "MIT": 81,

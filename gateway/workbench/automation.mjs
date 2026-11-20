@@ -122,7 +122,7 @@ export function layerLine(layer) {
   const off = (value) => (value === true ? "是" : "否");
   switch (layer.layer) {
     case "installation_enabled":
-      return `${label}：${off(layer.enabled)}（来源 ${layer.source ?? NA}）`;
+      return `${label}：${off(layer.enabled)}（来源 ${layer.source ?? NA}）· 暂停 ${layer.paused === true ? "是（自动派工已停止；政策与有效期不变）" : "否"}`;
     case "process_armed":
       return `${label}：武装 ${off(layer.armed)} · 派工器已接 ${off(layer.dispatcherWired)} · 观测 ${layer.probeKind ?? NA}`;
     case "policy_authorization": {
@@ -267,6 +267,8 @@ export function mountAutomation({ root, fetchJson }) {
         h("dd", { text: body?.httpWrites === true ? "未知" : "没有；此页只读" }),
         h("dt", { text: "政策已启用" }),
         h("dd", { text: body?.enabled === true ? "已启用" : "未启用（默认）" }),
+        h("dt", { text: "自动派工暂停" }),
+        h("dd", { text: body?.paused === true ? "已暂停：不会派工；政策、有效期与审计都保留，恢复要本机命令行再执行一次" : "未暂停" }),
         h("dt", { text: "派工闸门" }),
         h("dd", { text: body?.armed === true ? "运行进程已武装" : "未武装：即使有政策也不会派工" }),
         h("dt", { text: "观测方式" }),

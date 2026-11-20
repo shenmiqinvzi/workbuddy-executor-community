@@ -235,3 +235,29 @@ test('切换演示数据后仍显示三层证据，且页面整体标注演示',
     assert.equal(scene.host.querySelectorAll('.resource-layer').length, 3);
     assert.match(text, /上游未提供请求归因/);
 });
+
+test('执行选择层的计数写进句子，层本身仍不算验证', () => {
+    const document = structuredClone(demoRouting());
+    document.layers.executionSelection.observed = { attempts: 3, tasks: 2, models: ['m-a', 'm-b'], latestObservedAt: ISO_1, skipped: 1 };
+    const view = buildTrustView(parseRoutingDocument(document));
+    const layer = view.layers.find(item => item.id === 'executionSelection');
+    assert.match(layer.summary, /3 条执行选择声明/);
+    assert.match(layer.summary, /2 个任务/);
+    assert.match(layer.summary, /1 条因摘要不符被跳过/);
+    assert.equal(layer.verified, false);
+    assert.equal(layer.verifiedText, '未核验');
+});
+
+test('计数形状不对时整份文档拒收，不在页面上渲染 NaN', () => {
+    const negative = structuredClone(demoRouting());
+    negative.layers.executionSelection.observed = { attempts: -1, tasks: 0, models: [], latestObservedAt: null, skipped: 0 };
+    assert.throws(() => parseRoutingDocument(negative), /observed\.attempts/);
+
+    const badModel = structuredClone(demoRouting());
+    badModel.layers.executionSelection.observed = { attempts: 1, tasks: 1, models: [1], latestObservedAt: null, skipped: 0 };
+    assert.throws(() => parseRoutingDocument(badModel), /observed\.models/);
+
+    const badTime = structuredClone(demoRouting());
+    badTime.layers.executionSelection.observed = { attempts: 1, tasks: 1, models: [], latestObservedAt: 7, skipped: 0 };
+    assert.throws(() => parseRoutingDocument(badTime), /observed\.latestObservedAt/);
+});

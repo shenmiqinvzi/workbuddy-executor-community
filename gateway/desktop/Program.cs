@@ -101,6 +101,9 @@ internal sealed class WorkbenchWindow : Form
     // authority; this set only prevents repainting the same id inside one window session.
     private readonly HashSet<string> notifiedEpisodes = new(StringComparer.Ordinal);
     private bool confirming;
+    // Every confirmation window is recorded here: which window, which agreement, which checkbox
+    // state, which button. The gateway only accepts a commit that echoes the issued identity.
+    private readonly ConfirmationController confirmations;
     private Uri? origin;
     private string? currentTask;
     private bool ready, closing;
@@ -108,6 +111,7 @@ internal sealed class WorkbenchWindow : Form
     public WorkbenchWindow(DesktopOptions options)
     {
         this.options = options; currentTask = options.TaskId;
+        confirmations = new ConfirmationController(options);
         Text = "WorkBuddy · 任务工作台";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
@@ -118,6 +122,17 @@ internal sealed class WorkbenchWindow : Form
         failureBar.Resize += (_, _) => CenterRetry();
         Shown += async (_, _) => { _ = ListenAsync(); await StartAsync(); };
         FormClosing += (_, _) => { closing = true; lifetime.Cancel(); tray?.Dispose(); tray = null; StopHost(); };
+    }
+
+    // The commit carries the identity of the window that agreed. Everything else the page sent is
+    // copied verbatim, so the gateway still validates the draft and its digest exactly as before.
+    private static string WithConfirmationId(JsonElement parameters, string confirmationId)
+    {
+        var body = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in parameters.EnumerateObject()) body[property.Name] = property.Value.Clone();
+        using var value = JsonDocument.Parse(JsonSerializer.Serialize(confirmationId));
+        body["confirmationId"] = value.RootElement.Clone();
+        return JsonSerializer.Serialize(body);
     }
 
     private async Task StartAsync()
@@ -310,8 +325,13 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("review", request.Parameters);
-                        if (!DesktopDispatchConfirmation.Show(this, draft)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
-                        result = await commands.CallAsync("commit", request.Parameters);
+                        var ticket = ConfirmationTicket.Read("dispatch", draft, "dispatch");
+                        var answer = confirmations.Ask(this, ticket, value => DesktopDispatchConfirmation.Show(this, draft, value));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
+                        // The identity the window just showed travels back with the commit, so the
+                        // gateway binds this dispatch to this confirmation instead of to the digest.
+                        using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
+                        result = await commands.CallAsync("commit", committed.RootElement);
                     }
                     finally { confirming = false; }
                 }
@@ -322,8 +342,11 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("control_review", request.Parameters);
-                        if (!DesktopControlConfirmation.Show(this, draft)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
-                        result = await commands.CallAsync("control_commit", request.Parameters);
+                        var ticket = ConfirmationTicket.Read("control", draft, "control");
+                        var answer = confirmations.Ask(this, ticket, value => DesktopControlConfirmation.Show(this, draft, value));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
+                        using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
+                        result = await commands.CallAsync("control_commit", committed.RootElement);
                     }
                     finally { confirming = false; }
                 }
@@ -340,9 +363,32 @@ internal sealed class WorkbenchWindow : Form
                             if (picker.ShowDialog(this) != DialogResult.OK) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存导出，可以重新选择文件夹。");
                             directory = picker.SelectedPath;
                         }
-                        if (!DesktopProductivityConfirmation.ShowExportSave(this, request.Parameters, directory)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存导出，可以返回继续核对预览。");
+                        // The gateway does not gate this write on an identity, so the ticket is minted by
+                        // the window and the audit row says authority=window: what was shown and how it
+                        // ended, without pretending a server issued it.
+                        // Validate first: a stale fingerprint would only fail after the tick.
+                    await commands.CallAsync("productivity_export_check", request.Parameters);
+                    var ticket = ConfirmationTicket.Local("productivity_export_save", request.Parameters, "export");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowExportSave(this, request.Parameters, directory));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存导出，可以返回继续核对预览。");
                         var parameters = JsonSerializer.SerializeToElement(new { taskId = request.Parameters.GetProperty("taskId").GetString(), digest = request.Parameters.GetProperty("digest").GetString(), directory });
                         result = await commands.CallAsync("productivity_export_save", parameters);
+                    }
+                    finally { confirming = false; }
+                }
+                else if (request.Action == "productivity_template_archive")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    confirming = true;
+                    try
+                    {
+                        // Archiving bumps the template version and writes the file, so it asks
+                        // the person the same way saving does. The check runs first.
+                        var checkedArchive = await commands.CallAsync("productivity_template_archive_check", request.Parameters);
+                        var ticket = ConfirmationTicket.Local("productivity_template_archive", request.Parameters, "template");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowTemplateArchive(this, request.Parameters, checkedArchive));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未归档，模板保持原样。");
+                        result = await commands.CallAsync("productivity_template_archive", request.Parameters);
                     }
                     finally { confirming = false; }
                 }
@@ -352,7 +398,12 @@ internal sealed class WorkbenchWindow : Form
                     confirming = true;
                     try
                     {
-                        if (!DesktopProductivityConfirmation.ShowTemplateSave(this, request.Parameters)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存模板，可以返回继续修改。");
+                        // Validate first: a tick on a template the gateway will refuse is a
+                        // signal about nothing, and it still writes a committed audit row.
+                        await commands.CallAsync("productivity_template_check", request.Parameters);
+                        var ticket = ConfirmationTicket.Local("productivity_template_save", request.Parameters, "template");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowTemplateSave(this, request.Parameters));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存模板，可以返回继续修改。");
                         result = await commands.CallAsync("productivity_template_save", request.Parameters);
                     }
                     finally { confirming = false; }

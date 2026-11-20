@@ -15,10 +15,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  LAYER_LABELS,
   REASON_LABELS,
   exportSummaryLines,
   formatBytes,
   limitationLines,
+  nextActionLine,
+  readinessLines,
   reasonLabel,
   templateKindLabel,
   templateLine,
@@ -92,4 +95,55 @@ test("productivity page: rendering never builds markup from user text", () => {
   assert.equal(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(source), false);
   // The one HTML sink a page could use is `text`, which sets textContent.
   assert.match(source, /node\.textContent = String\(value\)/);
+});
+
+
+test("productivity page: every readiness layer is printed with its own state, never collapsed", () => {
+  const report = {
+    layers: [
+      { layer: "toolResponsive", state: "ready", observedAt: "2026-11-15T00:00:00.000Z", facts: {}, missing: [] },
+      { layer: "nativeOnline", state: "blocked", observedAt: "2026-11-15T00:00:00.000Z", facts: {}, missing: [], reason: "the native bridge is offline" },
+      { layer: "projectSessionDispatchable", state: "unknown", observedAt: "2026-11-15T00:00:00.000Z", facts: {}, missing: ["desktop app"] },
+      { layer: "candidateDeployed", state: "absent", observedAt: "2026-11-15T00:00:00.000Z", facts: {}, missing: [] },
+      { layer: "desktopPageReady", state: "ready", observedAt: "2026-11-15T00:00:00.000Z", facts: {}, missing: [] },
+    ],
+    nextAction: { layer: "nativeOnline", action: "start the native bridge" },
+  };
+  const lines = readinessLines(report);
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /工具通道：就绪/);
+  assert.match(lines[1], /原生在线：受阻：the native bridge is offline/);
+  assert.match(lines[2], /项目会话可派工：未知；缺 desktop app/);
+  assert.match(lines[3], /候选已部署：不存在/);
+  assert.equal(Object.keys(LAYER_LABELS).length, 5);
+  assert.equal(nextActionLine(report), "下一步（原生在线）：start the native bridge");
+  assert.equal(nextActionLine({ layers: [], nextAction: null }), "没有需要先处理的层。");
+  assert.deepEqual(readinessLines(null), ["NA"]);
+});
+
+test("productivity page: saving an export is handed to the desktop shell and the page never writes a file", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const source = fs.readFileSync(path.join(here, "..", "workbench", "productivity.mjs"), "utf8");
+  assert.match(source, /desktop\.request\("productivity_export_save", \{ taskId: previewBody\.taskId, digest: previewBody\.digest \}\)/);
+  assert.match(source, /页面不写文件|页面不会自己写文件/);
+  assert.equal(/fetch\([^)]*method:\s*["']POST/.test(source), false, "the page keeps its GET-only surface");
+});
+
+test("productivity page: template saving, archiving and the notification switch are handed to the desktop shell", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const source = fs.readFileSync(path.join(here, "..", "workbench", "productivity.mjs"), "utf8");
+  // Three write-shaped actions exist on the host; the page only forwards them.
+  assert.match(source, /desktop\.request\("productivity_template_save", templateId \? \{ template: body, templateId \} : \{ template: body \}\)/);
+  assert.match(source, /desktop\.request\("productivity_template_archive", \{ templateId \}\)/);
+  assert.match(source, /desktop\.request\("productivity_notification_config", \{ config: next \}\)/);
+  // Archiving takes two deliberate clicks; the page never archives on one.
+  assert.match(source, /button\.textContent = "确认归档"/);
+  assert.match(source, /再点一次「确认归档」/);
+  // Without a desktop shell the buttons say so instead of writing locally.
+  assert.match(source, /保存模板只能在桌面窗口里做/);
+  assert.match(source, /通知开关只能在桌面窗口里改/);
+  // The template body is parsed, never evaluated, and nothing is written here.
+  assert.match(source, /body = JSON\.parse\(text\)/);
+  assert.equal(/eval\(|new Function\(/.test(source), false, "a pasted template is parsed, never executed");
+  assert.equal(/writeFile|appendFile|createWriteStream/.test(source), false, "the page has no file writer");
 });

@@ -196,6 +196,12 @@ interface WorkbenchAdapterOptions {
    */
   readiness?: { observe: () => Promise<unknown> };
   /**
+   * Read-only source evidence: what the collectors' last polls of the fixed
+   * loopback endpoints actually saw. Absent means the route does not exist, and a
+   * GET here never starts a poll or opens a connection.
+   */
+  sourceEvidence?: { observe: () => unknown };
+  /**
    * Set when this process could not open its stores. Health, embed and readiness
    * still answer 鈥?they need no database 鈥?and every other route answers 503 with
    * this reason instead of pretending to read an unopened store.
@@ -379,6 +385,7 @@ export class WorkbenchHttpServer {
           || pathname === "/workbench/v1/resources/credit-balances"
           || pathname === "/workbench/v1/resources/capacity"
         || pathname === "/workbench/v1/resources/routing"
+          || pathname === "/workbench/v1/resources/source-evidence"
           || pathname === "/workbench/v1/resources/plan-reference"
           || pathname === TASKS_PREFIX
           || pathname === "/workbench/v1/statistics"
@@ -504,6 +511,14 @@ export class WorkbenchHttpServer {
         }
         try {this.send(response,200,this.options.service.readRoutingEvidence());}
         catch {this.refuse(response,503,"RESOURCE_STORE_UNAVAILABLE","The routing evidence could not be read; no mapping is reported as verified.");}
+        return;
+      }
+      if (pathname === "/workbench/v1/resources/source-evidence") {
+        if ([...url.searchParams.keys()].length) {
+          this.refuse(response,400,"INVALID_RESOURCE_QUERY","The source evidence resource takes no query parameters.");return;
+        }
+        try {this.send(response,200,this.options.sourceEvidence?.observe() ?? null);}
+        catch {this.refuse(response,503,"SOURCE_EVIDENCE_UNAVAILABLE","The source evidence could not be read; no reading is reported as current.");}
         return;
       }
       if (pathname === "/workbench/v1/resources/plan-reference") {

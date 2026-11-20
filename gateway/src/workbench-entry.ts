@@ -9,6 +9,11 @@
  * quota collector writes only independent resource observations. HTTP GETs
  * read saved task/resource facts and never start collection.
  *
+ * P01: this entry also runs the task convergence pump, so a desktop attempt's
+ * journal reaches the task record on a timer instead of only when an external
+ * workbuddy_get_task / workbuddy_wait_task / workbuddy_get_messages call
+ * happens to arrive. The pump calls the same sync seam those reads call; it
+ * never dispatches, selects a model, cancels or retries.
  * A process that cannot resolve its configuration — two WorkBuddy data
  * directories on one machine, for example — still binds its port and answers:
  * health says ready:false with the reason, `/workbench/v1/readiness` reports the
@@ -18,8 +23,9 @@
  */
 
 import { loadConfig, type Config } from "./config.js";
-import { TaskStore } from "./task-store.js";
+import { TaskStore, type TaskState } from "./task-store.js";
 import { TaskCoordinator } from "./coordinator.js";
+import { TaskConvergence, convergenceIntervalFromEnv } from "./task-convergence.js";
 import { TaskApplicationService } from "./task-application-service.js";
 import { WorkBuddyClient } from "./workbuddy-client.js";
 import { runtimeVersion } from "./runtime-version.js";
@@ -39,6 +45,7 @@ import { configuredDshCoordinator } from "./dsh-runtime.js";
 import { desktopJournal } from "./desktop-dispatch-runtime.js";
 import { observeReadiness } from "./readiness.js";
 import { createReadinessProbes } from "./readiness-probes.js";
+import { buildSourceEvidenceDocument } from "./resource-source-evidence.js";
 
 const runtime = { release: runtimeVersion.release, packageVersion: runtimeVersion.packageVersion, startedAt: runtimeVersion.startedAt };
 
@@ -106,6 +113,19 @@ async function serveFull(config: Config): Promise<void> {
   // configuration is resolved, so the child inspects *this* instance instead of
   // whatever a parent shell or a .env file would have selected.
   const readinessProbes = createReadinessProbes({ moduleUrl: import.meta.url, config });
+  // P01: a desktop attempt must converge without an external wait/get. The pump
+  // calls the same sync seam a reader would call, on a timer, for in-flight
+  // attempts only. It never dispatches, selects a model, cancels or retries.
+  const convergence = new TaskConvergence(
+    async (taskId) => { await coordinator.sync(taskId); },
+    ({ states, limit }) => store.listConvergenceCandidates(states as TaskState[], limit),
+    { intervalMs: convergenceIntervalFromEnv() },
+  );
+  // Declared before the server so the evidence route can read whichever
+  // collectors the environment later creates; both stay undefined when no source
+  // is configured, and the route says so instead of inventing a reading.
+  let quota: WorkBuddyQuotaCollector | undefined;
+  let credit: WorkBuddyCreditBalanceCollector | undefined;
   const server = new WorkbenchHttpServer({
     service,
     statistics,
@@ -121,12 +141,27 @@ async function serveFull(config: Config): Promise<void> {
     // calls workbuddy_health; the answer is memoized for a few seconds so the
     // page polling this route does not spawn a process per request.
     readiness: { observe: () => observeReadiness({ config, origin: "workbench-entry", probes: readinessProbes }) },
+    // C01: the capability statement is checked against the last payload each
+    // collector actually read. Nothing here polls: a reader that arrives before the
+    // first poll is told there is no evidence yet, endpoint by endpoint.
+    sourceEvidence: {
+      observe: () => buildSourceEvidenceDocument({
+        now: new Date(),
+        collectors: [
+          quota
+            ? { connectionId: quota.connectionId, endpoint: "usage_remaining" as const, status: quota.evidence ? "ready" as const : "unknown" as const, evidence: quota.evidence, reason: quota.evidence ? null : "no poll has finished in this process yet" }
+            : { connectionId: "quota-source", endpoint: "usage_remaining" as const, status: "unknown" as const, evidence: null, reason: "no usage source is configured for this process" },
+          credit
+            ? { connectionId: credit.connectionId, endpoint: "balance_summary" as const, status: "unknown" as const, evidence: null, reason: "the balance collector keeps no payload-level evidence yet; its snapshot is the only record" }
+            : { connectionId: "credit-source", endpoint: "balance_summary" as const, status: "unknown" as const, evidence: null, reason: "no credit source is configured for this process" },
+          { connectionId: "models", endpoint: "models" as const, status: "unknown" as const, evidence: null, reason: "the model list is read by the admission-time rate verifier, not by a collector in this process" },
+        ],
+      }),
+    },
     health: () => workbenchHealth({ runtime }),
   });
 
   const port = workbenchPortFromEnv();
-  let quota: WorkBuddyQuotaCollector | undefined;
-  let credit: WorkBuddyCreditBalanceCollector | undefined;
   try {
     if (process.env.WORKBUDDY_QUOTA_SOURCE_URL) {
       try {
@@ -156,7 +191,8 @@ async function serveFull(config: Config): Promise<void> {
     const bound = await server.listen(port);
     quota?.start();
     credit?.start();
-    console.log(JSON.stringify({ ok: true, event: "workbench_http_listening", port: bound, backend: config.backend, readOnly: true }));
+    convergence.start();
+    console.log(JSON.stringify({ ok: true, event: "workbench_http_listening", port: bound, backend: config.backend, readOnly: true, convergence: convergenceIntervalFromEnv() > 0 }));
   } catch (error) {
     console.error(JSON.stringify({ ok: false, event: "workbench_http_bind_failed", message: error instanceof Error ? error.message : String(error) }));
     store.close();
@@ -164,7 +200,7 @@ async function serveFull(config: Config): Promise<void> {
   }
 
   let closing: Promise<void> | undefined;
-  const close = () => closing ??= (async () => { await Promise.all([quota?.stop(), credit?.stop()]); await server.close(); store.close(); })();
+  const close = () => closing ??= (async () => { await Promise.all([convergence.stop(), quota?.stop(), credit?.stop()]); await server.close(); store.close(); })();
   process.once("SIGINT", () => { void close().then(() => process.exit(0)); });
   process.once("SIGTERM", () => { void close().then(() => process.exit(0)); });
 }

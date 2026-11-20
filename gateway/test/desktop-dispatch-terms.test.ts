@@ -181,3 +181,22 @@ test("a direct task never carries a DSH session or an attempt identity", async t
   assert.equal("attemptId" in receipt, false);
   assert.equal(receipt.taskId, value.taskId);
 });
+
+test("an expired draft is refused before the window confirmation is spent", async t => {
+  const f = fixture(t);
+  const draft = await f.draft();
+  const reviewed = f.session.review(draft.draftId, draft.digest);
+  const fresh = f.session.confirmation(reviewed.confirmationId);
+  assert.ok(fresh);
+  assert.equal(fresh!.consumedAt ?? null, null);
+  f.advance();
+  await assert.rejects(() => f.session.commit(draft.draftId, draft.digest, reviewed.confirmationId), (error: unknown) => {
+    const value = error as { code?: string; message?: string };
+    return value.code === "DRAFT_EXPIRED" && typeof value.message === "string" && value.message.includes(draft.expiresAt);
+  });
+  const after = f.session.confirmation(reviewed.confirmationId);
+  assert.ok(after);
+  assert.equal(after!.consumedAt ?? null, null, "the operator's tick must survive a refusal");
+  assert.equal(f.enqueued, 0);
+  assert.equal(f.session.receipt(draft.draftId), null);
+});

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { readZip } from "./support/read-zip.mjs";
 import { MIRRORED_DOCS, assertBuildIsFresh, assertSafeContent, collectReleaseFiles, createPackage, createSkillPackage } from "../scripts/package.mjs";
 import { createDesktopPackage } from "../scripts/package-desktop.mjs";
@@ -236,6 +237,28 @@ test("standalone Harness skill archive includes instructions only and refuses un
     assert.equal(result.sha256, crypto.createHash("sha256").update(await fs.readFile(result.archive)).digest("hex"));
     await assert.rejects(createSkillPackage(value.source, value.output, "0.5.0", "unrelated"), /Unknown distributable skill/);
   } finally { await fs.rm(value.root, { recursive: true, force: true }); }
+});
+
+test("every fixture a shipped test imports travels with it", async () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const gateway = path.dirname(here);
+  const selected = new Set(await collectReleaseFiles(gateway));
+  const tests = (await fs.readdir(here)).filter(name => name.endsWith(".test.ts"));
+  assert.ok(tests.length > 50, "the suite is larger than a handful of files");
+  const missing: string[] = [];
+  for (const name of tests) {
+    if (!selected.has(`test/${name}`)) continue; // this file is not shipped either
+    const body = await fs.readFile(path.join(here, name), "utf8");
+    for (const match of body.matchAll(/from "\.\/support\/([A-Za-z0-9._-]+)"/g)) {
+      // TypeScript sources import the emitted name; the file on disk carries the source
+      // extension, so both spellings count as the same fixture.
+      const specifier = match[1] ?? "";
+      const head = specifier.replace(/\.(?:js|mjs|ts)$/, "");
+      const candidates = [`test/support/${head}.ts`, `test/support/${head}.mjs`, `test/support/${specifier}`];
+      if (!candidates.some(candidate => selected.has(candidate))) missing.push(`${name} -> test/support/${head}`);
+    }
+  }
+  assert.deepEqual(missing, [], "a test that ships must be able to resolve its own fixture");
 });
 
 test("release collection rejects symlinks so files cannot escape the allowlist", async () => {

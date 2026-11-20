@@ -30,11 +30,12 @@ import type { DesktopCatalogSource } from "./desktop-dispatch.js";
  *
  * A policy only narrows dispatch. It never grants commit/push/deploy/native-approval rights.
  */
-export const AUTOMATION_SCHEMA_VERSION = 1;
+export const AUTOMATION_SCHEMA_VERSION = 3;
 
 /** Errors used only by the automation module. They are additive to INTERFACE_CONTRACT §7. */
 export const AUTOMATION_ERRORS = Object.freeze({
   notEnabled: "AUTOMATION_NOT_ENABLED",
+  paused: "AUTOMATION_PAUSED",
   notArmed: "AUTOMATION_NOT_ARMED",
   policyMissing: "POLICY_MISSING",
   policyAmbiguous: "POLICY_AMBIGUOUS",
@@ -274,6 +275,14 @@ export interface AutomationServiceOptions {
   now?: () => Date;
   /** Default false: this line ships an unwired automation path until an operator arms it. */
   armed?: boolean;
+  /**
+   * P16: when true, a saved policy is never the whole authorization for a dispatch. `decide`
+   * writes a one-shot ticket bound to that decision and its contract digest, and the plan is only
+   * created after `execute` claims it. The ticket lives in the database, so the two commands can be
+   * run as two separate processes: "a policy that lasts a year" cannot stand in for a confirmation
+   * nobody gave. The trusted local CLI runs with this on.
+   */
+  requirePerTaskConfirmation?: boolean;
 }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}$/;
@@ -369,6 +378,7 @@ export function ensureAutomationSchema(db: DatabaseSync): void {
     id INTEGER PRIMARY KEY CHECK (id=1),
     schema_version INTEGER NOT NULL,
     enabled INTEGER NOT NULL,
+    paused INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS automation_policies (
@@ -403,7 +413,15 @@ export function ensureAutomationSchema(db: DatabaseSync): void {
     source TEXT NOT NULL,
     detail_json TEXT NOT NULL,
     at TEXT NOT NULL
-  );`);
+  );
+  CREATE TABLE IF NOT EXISTS automation_tickets (
+    confirmation_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    consumed_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS automation_tickets_decision ON automation_tickets (decision_id);`);
   const row = db.prepare("SELECT schema_version FROM automation_meta WHERE id=1").get() as { schema_version?: number } | undefined;
   if (!row) {
     db.prepare("INSERT INTO automation_meta (id,schema_version,enabled,updated_at) VALUES (1,?,0,?)").run(AUTOMATION_SCHEMA_VERSION, iso(new Date()));
@@ -415,7 +433,13 @@ export function ensureAutomationSchema(db: DatabaseSync): void {
       `This build reads automation schema ${AUTOMATION_SCHEMA_VERSION}; the database reports ${String(row.schema_version)}. Upgrade the gateway instead of rolling the database back.`);
   }
   if (version < AUTOMATION_SCHEMA_VERSION) {
-    // Schema 1 is the first version, so this only records the forward migration.
+    // Schema 2 added the pause switch, schema 3 added the per-task confirmation tickets. Both are
+    // additive: a database written by an older build keeps running exactly as before, and a
+    // decision taken before the upgrade simply has no ticket to claim.
+    const columns = db.prepare("PRAGMA table_info(automation_meta)").all() as Array<{ name?: string }>;
+    if (!columns.some(column => column.name === "paused")) {
+      db.exec("ALTER TABLE automation_meta ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
+    }
     db.prepare("UPDATE automation_meta SET schema_version=?, updated_at=? WHERE id=1").run(AUTOMATION_SCHEMA_VERSION, iso(new Date()));
   }
 }
@@ -425,6 +449,19 @@ export class AutomationService {
   private schemaReady = false;
 
   constructor(private readonly store: TaskStore, private readonly options: AutomationServiceOptions = {}) {}
+
+  /** P16: a policy is not the authorization; this says whether a per-task ticket is required. */
+  private get requirePerTaskConfirmation(): boolean {
+    return this.options.requirePerTaskConfirmation === true;
+  }
+
+  /** The ticket `decide` wrote for a decision, if it is still unclaimed. */
+  confirmationFor(decisionId: string): string | null {
+    const row = this.database()
+      .prepare("SELECT confirmation_id FROM automation_tickets WHERE decision_id=? AND consumed_at IS NULL ORDER BY issued_at DESC LIMIT 1")
+      .get(decisionId) as { confirmation_id?: string } | undefined;
+    return row?.confirmation_id ?? null;
+  }
 
   /**
    * The raw handle, opened lazily. A read-only composition root (the desktop
@@ -448,6 +485,8 @@ export class AutomationService {
     return {
       schemaVersion: meta.schemaVersion,
       enabled: meta.enabled,
+      paused: meta.paused,
+      perTaskConfirmation: this.requirePerTaskConfirmation,
       armed: this.options.armed === true,
       dispatcherWired: typeof this.options.send === "function",
       probe: this.options.probe ? "injected" : "saved_snapshot_none",
@@ -462,6 +501,8 @@ export class AutomationService {
         "Capacity stays a single shared slot owned by the operation layer.",
         "An enabled policy does not arm dispatch; the running process must also be armed.",
         "A saved policy does not choose a model for a future task: each new real task still needs its own executor/model/reasoning selection confirmed by the user.",
+        "Pausing stops every automatic dispatch and keeps every saved policy and its lifetime untouched; nothing resumes by itself.",
+        "A saved policy is not an authorization: with the local CLI, each dispatch needs its own confirmation, and a policy that lasts a year cannot stand in for one nobody gave.",
       ],
     };
   }
@@ -478,8 +519,9 @@ export class AutomationService {
       installation: {
         layer: "installation_enabled",
         enabled: this.meta().enabled,
+        paused: this.meta().paused,
         source: "automation_meta.enabled",
-        changeEntry: "scripts/automation.mjs enable|disable --source user:NAME",
+        changeEntry: "scripts/automation.mjs enable|disable|pause|resume --source user:NAME",
         httpWrites: false,
       },
       process: {
@@ -502,8 +544,11 @@ export class AutomationService {
       },
       taskSelection: {
         layer: "per_task_selection",
-        mode: "per_task_confirmed",
-        note: "Controlled policy execution: the policy pins one already-chosen executor/model/reasoning, but it never chooses a model for a future task. Every new real task still needs its own selection confirmed by the user.",
+        mode: this.requirePerTaskConfirmation ? "per_task_confirmed" : "policy_only",
+        confirmationSource: this.requirePerTaskConfirmation ? "automation_tickets" : null,
+        note: this.requirePerTaskConfirmation
+          ? "Every automatic dispatch needs its own ticket, written by decide and claimed by execute: a saved policy narrows what may run and never authorizes a task on its own."
+          : "This process does not require a per-task ticket; a saved policy is the only authorization for a dispatch, so only run it where that is acceptable.",
       },
       decision: {
         layer: "recorded_decision",
@@ -524,10 +569,10 @@ export class AutomationService {
     };
   }
 
-  private meta(): { schemaVersion: number; enabled: boolean } {
-    const row = this.database().prepare("SELECT schema_version, enabled FROM automation_meta WHERE id=1").get() as { schema_version?: number; enabled?: number } | undefined;
+  private meta(): { schemaVersion: number; enabled: boolean; paused: boolean } {
+    const row = this.database().prepare("SELECT schema_version, enabled, paused FROM automation_meta WHERE id=1").get() as { schema_version?: number; enabled?: number; paused?: number } | undefined;
     if (!row) fail(AUTOMATION_ERRORS.schemaUnsupported, "The automation schema marker is missing.");
-    return { schemaVersion: Number(row.schema_version), enabled: Number(row.enabled) === 1 };
+    return { schemaVersion: Number(row.schema_version), enabled: Number(row.enabled) === 1, paused: Number(row.paused) === 1 };
   }
 
   setEnabled(enabled: boolean, context: AuditContext): { enabled: boolean } {
@@ -536,6 +581,19 @@ export class AutomationService {
     this.database().prepare("UPDATE automation_meta SET enabled=?, updated_at=? WHERE id=1").run(enabled ? 1 : 0, iso(this.now()));
     this.appendAudit({ action: enabled ? "enabled" : "disabled", actor: context.actor, source: context.source, policyId: null, decisionId: null, detail: { enabled } });
     return { enabled };
+  }
+
+  /**
+   * Pause is a saved, reversible "no dispatch right now" that does not touch any policy,
+   * decision or grant. It is the only stop besides revoking a policy that survives a restart,
+   * and unlike revocation it leaves every policy's own lifetime untouched.
+   */
+  setPaused(paused: boolean, context: AuditContext): { paused: boolean } {
+    this.assertTrusted(context);
+    if (typeof paused !== "boolean") fail(AUTOMATION_ERRORS.invalid, "paused must be a boolean.");
+    this.database().prepare("UPDATE automation_meta SET paused=?, updated_at=? WHERE id=1").run(paused ? 1 : 0, iso(this.now()));
+    this.appendAudit({ action: paused ? "paused" : "resumed", actor: context.actor, source: context.source, policyId: null, decisionId: null, detail: { paused } });
+    return { paused };
   }
 
   // ---------------------------------------------------------------- policies
@@ -771,6 +829,13 @@ export class AutomationService {
       };
       this.database().prepare("INSERT INTO automation_decisions (decision_id,policy_id,policy_revision,status,task_id,plan_id,effect_operation,created_at,updated_at,digest,body_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
         .run(decisionId, policy.policyId, policy.revision, record.status, contract.taskId, null, null, createdAt, createdAt, digestOf(record), JSON.stringify(record));
+      // P16: a pending decision gets exactly one ticket, written in the same transaction that
+      // records the decision, bound to this decision and its contract digest.
+      if (this.requirePerTaskConfirmation && record.status === "pending") {
+        this.database()
+          .prepare("INSERT INTO automation_tickets (confirmation_id, decision_id, digest, issued_at, consumed_at) VALUES (?,?,?,?,NULL)")
+          .run(`ticket-${token()}`, decisionId, contractHash, createdAt);
+      }
       this.appendAudit({
         action: record.status === "pending" ? "decision_pending" : "decision_blocked",
         actor: actor || "agent", source: `automation:${policy.policyId}`, policyId: policy.policyId, decisionId,
@@ -804,9 +869,10 @@ export class AutomationService {
    * identity) is rechecked inside one write transaction; the native send happens after it commits,
    * so two processes or a restart can produce at most one effect per decision.
    */
-  async execute(decisionId: string, input: { operationId: string; actor?: string }): Promise<Record<string, unknown>> {
+  async execute(decisionId: string, input: { operationId: string; actor?: string; confirmationId?: string }): Promise<Record<string, unknown>> {
     if (!this.options.armed) fail(AUTOMATION_ERRORS.notArmed, "Automatic dispatch is not armed in this process; a manual dispatch is still available.");
     if (!this.meta().enabled) fail(AUTOMATION_ERRORS.notEnabled, "Automatic policy use is disabled for this installation.");
+    if (this.meta().paused) fail(AUTOMATION_ERRORS.paused, "Automatic policy use is paused; nothing was dispatched. Resume from scripts/automation.mjs when you want automatic dispatch again.");
     if (typeof this.options.send !== "function") fail(AUTOMATION_ERRORS.notArmed, "No guarded dispatcher is wired into this process.");
     if (!validId(input?.operationId)) fail(AUTOMATION_ERRORS.invalid, "A stable operationId is required for automated dispatch.");
 
@@ -836,12 +902,31 @@ export class AutomationService {
     const intent = this.store.atomic(() => {
       const fresh = this.getDecision(decisionId);
       if (fresh.status !== "pending" || fresh.operationId !== null) fail("OPERATION_CONFLICT", "Another process already claimed this decision.");
+      // Read the installation switch again inside the pre-effect transaction: a disable that commits
+      // between the check above and this transaction must win, or `automation disable` could race a
+      // dispatch and still produce a plan.
+      if (!this.meta().enabled) fail(AUTOMATION_ERRORS.notEnabled, "Automatic policy use was disabled before this decision dispatched.");
+      if (this.meta().paused) fail(AUTOMATION_ERRORS.paused, "Automatic policy use was paused before this decision dispatched.");
       const livePolicy = this.store.collaboration.currentPolicy(defaultModelPolicy(3));
       this.assertPolicyLive(policy);
       this.assertRounds(policy);
       this.assertCapacityFree();
       const existing = this.store.get(decision.proposal.taskId);
       if (existing) fail("TASK_CONFLICT", "A task with this identifier already exists; automation never replaces it.");
+      // P16: the saved policy narrows what may run; it is not the authorization for this task.
+      // The operator's per-task ticket is claimed here, immediately before the plan exists, and
+      // consumed in the same transaction that records the dispatch intent.
+      if (this.requirePerTaskConfirmation) {
+        // The ticket is claimed with an UPDATE that can only match an unclaimed ticket for this
+        // exact decision and contract digest; a ticket from another decision, or one already used,
+        // changes no rows and the plan is never created.
+        const claimed = this.database()
+          .prepare("UPDATE automation_tickets SET consumed_at=? WHERE confirmation_id=? AND decision_id=? AND digest=? AND consumed_at IS NULL")
+          .run(iso(this.now()), String(input.confirmationId ?? ""), decisionId, decision.contractHash);
+        if (Number(claimed.changes) !== 1) {
+          fail("CONFIRMATION_REQUIRED", "Automatic dispatch needs the confirmation this decision printed; without it nothing is prepared.");
+        }
+      }
       const plan = this.store.collaboration.createPlan(decision.proposal, livePolicy, {
         mode: "automatic",
         reason: this.planReason(decision, policy, evaluation),
@@ -1014,7 +1099,7 @@ export class AutomationService {
   snapshot(): Record<string, unknown> {
     const meta = this.meta();
     return {
-      schemaVersion: meta.schemaVersion, enabled: meta.enabled, armed: this.options.armed === true,
+      schemaVersion: meta.schemaVersion, enabled: meta.enabled, paused: meta.paused, armed: this.options.armed === true,
       writeEntry: "local_cli_only", httpWrites: false,
       probeKind: this.options.probeKind ?? (this.options.probe ? "injected" : "none"),
       layers: this.layers(),

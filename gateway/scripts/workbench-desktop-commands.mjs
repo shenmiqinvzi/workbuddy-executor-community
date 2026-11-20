@@ -14,17 +14,29 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (method === 'latest') { desktopExact(parameters, []); return session.latest(); }
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {
-            desktopExact(parameters, ['draftId', 'digest']);
+            // The confirmation window echoes the identity of the agreement it showed.
+            // Review issues it; commit must carry it, so an unseen agreement cannot
+            // be dispatched even from the native channel. A missing one names itself
+            // as CONFIRMATION_REQUIRED rather than as a generic field problem.
+            const allowed = method === 'commit' ? ['draftId', 'digest', 'confirmationId'] : ['draftId', 'digest'];
+            if (method === 'review') desktopExact(parameters, allowed);
+            else if (!parameters || typeof parameters !== 'object' || Object.keys(parameters).some(key => !allowed.includes(key))) throw Error('请求字段不完整或包含未支持的操作。');
             if (typeof parameters.draftId !== 'string' || typeof parameters.digest !== 'string') throw Error('Invalid draft identity.');
-            return method === 'review' ? session.review(parameters.draftId, parameters.digest) : session.commit(parameters.draftId, parameters.digest);
+            if (method === 'review') return session.review(parameters.draftId, parameters.digest);
+            if (typeof parameters.confirmationId !== 'string' || !/^[0-9a-f-]{36}$/.test(parameters.confirmationId)) throw Object.assign(new Error('缺少原生确认：请在确认窗口勾选同意后再提交。'), { name: 'AdmissionError', code: 'CONFIRMATION_REQUIRED' });
+            return session.commit(parameters.draftId, parameters.digest, parameters.confirmationId);
         }
         if (method === 'status' || method === 'observe') { desktopExact(parameters, ['requestId']); if (typeof parameters.requestId !== 'string') throw Error('Invalid receipt identity.'); return method === 'status' ? session.receipt(parameters.requestId) : session.observe(parameters.requestId); }
         if (controls && method === 'control_preview') return controls.preview(parameters);
         if (controls && method === 'control_requirements') return controls.requirements(parameters);
         if (controls && (method === 'control_review' || method === 'control_commit')) {
-            desktopExact(parameters,['requestId','digest']);
+            const allowed=method==='control_commit'?['requestId','digest','confirmationId']:['requestId','digest'];
+            if(method==='control_review')desktopExact(parameters,allowed);
+            else if(!parameters||typeof parameters!=='object'||Object.keys(parameters).some(key=>!allowed.includes(key)))throw Error('请求字段不完整或包含未支持的操作。');
             if(typeof parameters.requestId!=='string'||typeof parameters.digest!=='string')throw Error('Invalid control identity.');
-            return method==='control_review'?controls.review(parameters.requestId,parameters.digest):controls.commit(parameters.requestId,parameters.digest);
+            if(method==='control_review')return controls.review(parameters.requestId,parameters.digest);
+            if(typeof parameters.confirmationId!=='string'||!/^[0-9a-f-]{36}$/.test(parameters.confirmationId))throw Object.assign(new Error('缺少原生确认：请在确认窗口勾选同意后再提交。'),{name:'AdmissionError',code:'CONFIRMATION_REQUIRED'});
+            return controls.commit(parameters.requestId,parameters.digest,parameters.confirmationId);
         }
         if (controls && method === 'control_status') { desktopExact(parameters,['requestId']);if(typeof parameters.requestId!=='string')throw Error('Invalid control identity.');return controls.receipt(parameters.requestId); }
         if (controls && (method === 'control_list' || method === 'control_observe')) { desktopExact(parameters,['taskId','attemptId']);if(typeof parameters.taskId!=='string'||typeof parameters.attemptId!=='string'||parameters.taskId.length>200||parameters.attemptId.length>200)throw Error('Invalid task identity.');return method==='control_list'?controls.forAttempt(parameters.taskId,parameters.attemptId):controls.observe(parameters.taskId,parameters.attemptId); }

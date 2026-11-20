@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { AdmissionError } from "./collaboration.js";
 import { desktopExact } from "./desktop-dispatch.js";
+import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
 import type { DesktopControlDraft, DesktopControlKind, DesktopControlReceipt } from "./desktop-control-journal.js";
 
 export interface DesktopControlSnapshot {
@@ -22,6 +23,8 @@ export interface DesktopControlDependencies {
   receipt(requestId: string): DesktopControlReceipt | null;
   forAttempt(taskId: string, attemptId: string): DesktopControlReceipt[];
   observe?(taskId: string, attemptId: string): Promise<{taskId:string;attemptId:string}>;
+  /** Production sessions set this: a commit without a native confirmation is refused. */
+  requireConfirmation?: boolean;
   now?: () => number;
 }
 const hash=(value: unknown)=>crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -37,7 +40,9 @@ export class DesktopControlSession {
   private readonly previews=new Map<string,DesktopControlPreview>();
   private readonly commits=new Map<string,Promise<DesktopControlReceipt>>();
   private readonly now:()=>number;
-  constructor(private readonly dependencies:DesktopControlDependencies) {this.now=dependencies.now??Date.now;}
+  /** Every identity a control confirmation window displayed, and whether it was spent. */
+  private readonly confirmations:ConfirmationLedger;
+  constructor(private readonly dependencies:DesktopControlDependencies) {this.now=dependencies.now??Date.now;this.confirmations=new ConfirmationLedger(this.now);}
   async preview(input:unknown):Promise<DesktopControlPreview> {
     desktopExact(input,["kind","taskId","attemptId","revision","feedback","reviewId","inspectionFiles","semanticChecks"]);
     const kind=value(input.kind,20) as DesktopControlKind;
@@ -65,15 +70,32 @@ export class DesktopControlSession {
     this.previews.set(draft.requestId,preview);
     return structuredClone(preview);
   }
-  review(requestId:string,digest:string):DesktopControlPreview {
+  /**
+   * Reading the operation the confirmation window is about to show. The reply
+   * carries the identity of that one window; commit must echo it back.
+   */
+  review(requestId:string,digest:string):DesktopControlPreview&{confirmationId:string} {
+    const preview=this.checked(requestId,digest);
+    const confirmation=this.confirmations.issue({action:"control",subject:requestId,digest,taskId:preview.draft.taskId,revision:preview.draft.revision});
+    return {...structuredClone(preview),confirmationId:confirmation.confirmationId};
+  }
+  /** The read-only half of `review`, used before the window exists. */
+  private checked(requestId:string,digest:string):DesktopControlPreview {
     const preview=this.previews.get(requestId);
     if(!preview||preview.digest!==digest)return fail("DRAFT_CHANGED","操作确认已失效，请重新核对。");
     if(Date.parse(preview.expiresAt)<=this.now())return fail("DRAFT_EXPIRED","确认时间已过，请重新核对。");
     return structuredClone(preview);
   }
-  commit(requestId:string,digest:string):Promise<DesktopControlReceipt> {
-    const preview=this.review(requestId,digest);
+  /** The confirmation the window displayed, and whether it was spent. */
+  confirmation(confirmationId:string):DesktopConfirmation|null {return this.confirmations.read(confirmationId);}
+  commit(requestId:string,digest:string,confirmationId?:string):Promise<DesktopControlReceipt> {
     const existing=this.commits.get(requestId);if(existing)return existing;
+    // Checked before anything is queued: a refusal leaves no receipt and no worker.
+    try {this.confirmations.claim(confirmationId,{action:"control",subject:requestId,digest,required:this.dependencies.requireConfirmation===true});}
+    catch(error){return Promise.reject(error);}
+    let preview:DesktopControlPreview;
+    try {preview=this.checked(requestId,digest);} catch(error){return Promise.reject(error);}
+    this.confirmations.consume(requestId);
     const promise=this.commitOnce(preview);this.commits.set(requestId,promise);return promise;
   }
   private async commitOnce(preview:DesktopControlPreview) {

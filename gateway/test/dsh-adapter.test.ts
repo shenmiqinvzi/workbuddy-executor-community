@@ -582,3 +582,34 @@ test("a contract with a valid CommandSpec check still dispatches through the sha
   assert.deepEqual(f.counts(), { prompts: 1, selections: 1 });
   assert.equal(f.store.get("dsh-spec")?.acceptanceCommands?.length, 1);
 });
+
+test("a reworked attempt names the request it retries, and a first attempt names none", async t => {
+  // The ledger only becomes a retry chain if the dispatcher writes it. Attempt
+  // one must stand alone; attempt two must point at the request id attempt one
+  // actually held, which is the only id the upstream ever saw.
+  const f = fixture(t);
+  await f.send(); f.finish(); await f.coordinator.sync("dsh-task");
+  const firstAttempt = f.store.get("dsh-task")!;
+  const firstRequest = f.store.dshBindings.get(firstAttempt.attemptId!)!.requestId;
+  const firstRows = readUsageRecords(f.store.database, { taskId: "dsh-task" });
+  assert.equal(firstRows.present, true);
+  assert.ok(firstRows.records.length > 0, "the first request is recorded");
+  assert.ok(firstRows.records.every(row => row.retryOf === null && row.retryIndex === 0), "a first attempt retries nothing");
+
+  await f.coordinator.continue({ taskId: firstAttempt.taskId, feedback: "Inspect the edge case" });
+  f.events.length = 0; f.finish(); await f.coordinator.sync(firstAttempt.taskId);
+  const secondAttempt = f.store.get(firstAttempt.taskId)!;
+  assert.notEqual(secondAttempt.attemptId, firstAttempt.attemptId, "the rework is a second attempt");
+
+  const rows = readUsageRecords(f.store.database, { taskId: firstAttempt.taskId });
+  assert.equal(rows.present, true);
+  const second = rows.records.filter(row => row.attemptId === secondAttempt.attemptId);
+  const firstPass = rows.records.filter(row => row.attemptId === firstAttempt.attemptId);
+  assert.ok(second.length > 0 && firstPass.length > 0, "both attempts are in the ledger");
+  assert.ok(second.every(row => row.retryOf === firstRequest), "the second attempt names the first request");
+  assert.ok(second.every(row => row.retryIndex === 1), "the second attempt is retry index one");
+  assert.ok(firstPass.every(row => row.retryOf === null), "the first attempt is still not a retry");
+  const units = new Set(second.map(row => row.unit));
+  assert.deepEqual([...units].sort(), ["credits", "tokens"], "both units carry the same retry chain");
+  assert.ok(second.every(row => row.value === null && row.valueKind === "unavailable"), "amounts stay unmeasured");
+});

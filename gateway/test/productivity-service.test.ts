@@ -48,7 +48,7 @@ function templateInput(name = "前端小修"): Record<string, unknown> {
       titleTemplate: "修一处前端文案",
       objectiveTemplate: "把示例页面的标题改成分成两行。",
       scope: { allowedChanges: ["src/app.ts"], permittedMetadata: ["package.json"] },
-      requiredChecks: [{ id: "typecheck", kind: "command", definition: "npm run typecheck" }],
+      requiredChecks: [{ id: "typecheck", kind: "command", definition: JSON.stringify({ executable: process.execPath, args: ["--version"], cwd: process.cwd(), timeoutSeconds: 60, inputs: ["package.json"] }) }],
       timeoutSeconds: 900,
       maxAttempts: 2,
     },
@@ -162,12 +162,10 @@ test("productivity: the notification snapshot lists pending episodes without con
   assert.equal(again.pending.length, 1, "a read does not mark the episode delivered");
   assert.equal(again.pending[0]?.episodeKey, before.pending[0]?.episodeKey, "the same episode keeps its identity");
 
-  const delivered: string[] = [];
-  const center = view.notifications;
-  const polled = center.poll();
-  assert.equal(polled.delivered.length, 1, "only an explicit poll delivers");
-  assert.equal(readNotificationSnapshot(view).pending.length, 0);
-  assert.deepEqual(delivered, []);
+  const silent = view.notifications.poll();
+  assert.equal(silent.delivered.length, 0, "a poll with no presenter shows nothing, so it delivers nothing");
+  assert.equal(silent.noPresenter, 1, "and the missing presenter is reported instead of hidden");
+  assert.equal(readNotificationSnapshot(view).pending.length, 1, "the episode stays owed until a presenter is attached");
 });
 
 test("productivity: the export preview reports digest, size, whitelist and never writes a file", (t) => {

@@ -60,7 +60,7 @@ export async function inspectDesktopControl(config:Config,taskId:string,kind:Des
 }
 export function createDesktopControlSession(config:Config,env:NodeJS.ProcessEnv=process.env) {
   const journal=desktopControlJournal(config,env);
-  return new DesktopControlSession({inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
+  return new DesktopControlSession({requireConfirmation:true,inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
     enabled(config,env);const store=new TaskStore(config.dbFile);
     try {const {service}=serviceFor(config,store,env);if(service.requireTask(taskId).attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");const task=await service.sync(taskId);if(task.attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");return {taskId,attemptId};}
     finally {store.close();}

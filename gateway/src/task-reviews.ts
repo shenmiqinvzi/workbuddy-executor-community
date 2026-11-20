@@ -36,6 +36,17 @@ interface Binding { digest: string; agreement: ReviewRecord["agreement"]; scopeD
 interface Batch { id: string; taskId: string; attemptId: string; runsDir: string; binding: Binding; checks: ReviewCheck[] }
 interface Inspection { id: string; taskId: string; attemptId: string; bindingDigest: string; note: string; files: Record<string, string>; actor: "independent_reviewer"; channel: "trusted_local_coordinator" }
 interface CommandRecord { id: string; taskId: string; attemptId: string; checkId: string; inventoryDigest: string; status: CheckStatus; path: string; sha256: string }
+/** The fields of a saved command record the panel may show. Optional because a
+ * stored record written by an older build may not carry them all. */
+interface CommandRecordBody { exitCode?: number; reason?: string; cleanupConfirmed?: boolean; processStarted?: boolean; stdout?: string; stderr?: string; after?: Record<string, string> }
+/** A command record as the panel reads it: facts plus whether the bytes on disk
+ * still match the digest the record was saved with. */
+export interface CommandEvidenceView {
+  recordId: string; checkId: string; attemptId: string; status: CheckStatus | null;
+  recordPath: string; evidenceCurrent: boolean; readable: boolean;
+  exitCode: number | null; reason: string | null; cleanupConfirmed: boolean | null; processStarted: boolean | null;
+  stdoutRef: string | null; stderrRef: string | null; inputCount: number;
+}
 const fail = (code: string, message: string): never => { throw new AdmissionError(code, message); };
 const id = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 const text = (value: unknown, max = 4000): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -64,6 +75,32 @@ export class TaskReviews {
     return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => this.read<ReviewRecord>(String(row.id), taskId, "review"));
   }
   get(taskId: string, reviewId: string) { return this.read<ReviewRecord>(reviewId, taskId, "review"); }
+  /**
+   * Read-only view of the independent command records saved for a task. Nothing
+   * here verifies or re-runs anything: it reports what a stored record says and
+   * whether its bytes still match, so the panel can show an exit code next to a
+   * machine check instead of only an opaque evidence reference.
+   */
+  commands(taskId: string): CommandEvidenceView[] {
+    return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='command' ORDER BY rowid").all(taskId).map(row => {
+      const record = this.read<CommandRecord>(String(row.id), taskId, "command");
+      let current = true;
+      try { current = this.fileHash(record.path) === record.sha256; } catch { current = false; }
+      let detail: Partial<CommandRecordBody> = {}, readable = true;
+      try { detail = JSON.parse(fs.readFileSync(record.path, "utf8")) as CommandRecordBody; } catch { readable = false; }
+      return {
+        recordId: record.id, checkId: record.checkId, attemptId: record.attemptId, status: record.status ?? null,
+        recordPath: record.path, evidenceCurrent: current, readable,
+        exitCode: typeof detail.exitCode === "number" ? detail.exitCode : null,
+        reason: typeof detail.reason === "string" ? detail.reason : null,
+        cleanupConfirmed: typeof detail.cleanupConfirmed === "boolean" ? detail.cleanupConfirmed : null,
+        processStarted: typeof detail.processStarted === "boolean" ? detail.processStarted : null,
+        stdoutRef: typeof detail.stdout === "string" ? detail.stdout : null,
+        stderrRef: typeof detail.stderr === "string" ? detail.stderr : null,
+        inputCount: detail.after && typeof detail.after === "object" ? Object.keys(detail.after).length : 0,
+      };
+    });
+  }
   /** Advice from stored facts only. Actual accept always rechecks external evidence. */
   storedAcceptanceReady(task: StoredTask): boolean {
     const review = this.list(task.taskId).at(-1);
