@@ -338,7 +338,7 @@ test("the manual service seam refuses to mint an automatic plan", (t) => {
 });
 
 test("the automation module never appears in the MCP tool surface", () => {
-  const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+  const here = import.meta.dirname;
   for (const file of ["server.ts", "deepseek-server.ts"]) {
     const source = fs.readFileSync(path.join(here, "..", "src", file), "utf8");
     assert.equal(/automation/i.test(source), false, `${file} must not expose an automation write tool`);

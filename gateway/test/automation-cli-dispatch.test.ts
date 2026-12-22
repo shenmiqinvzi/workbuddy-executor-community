@@ -5,12 +5,12 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { applyIsolatedEnv } from "./support/isolated-env.js";
 import type { Config } from "../src/config.js";
 import { WorkBuddyClient } from "../src/workbuddy-client.js";
 import { runAutomationCli, type AutomationCliRuntime } from "../src/automation-cli.js";
 import { TaskStore } from "../src/task-store.js";
 
-const KEYS = ["WORKBUDDY_DB_FILE", "WORKBUDDY_RUNS_DIR", "WORKBUDDY_CLI_ELECTRON", "WORKBUDDY_CONFIG_DIR", "WORKBUDDY_BACKEND", "WORKBUDDY_DSH_ENABLED", "NO_PROXY"];
 
 /** A transport that records the guarded dispatch instead of starting a desktop worker. */
 class RecordingClient extends WorkBuddyClient {
@@ -48,19 +48,15 @@ function cliEnvironment(t: { after(fn: () => void): void }): CliEnv {
   native.prepare("INSERT INTO sessions VALUES(?,?,0,NULL)").run("session", workspace);
   native.close();
 
-  const saved = new Map<string, string | undefined>();
-  for (const key of KEYS) saved.set(key, process.env[key]);
   const values: Record<string, string> = {
     WORKBUDDY_DB_FILE: path.join(root, "state", "tasks.sqlite"),
     WORKBUDDY_RUNS_DIR: runs,
     WORKBUDDY_CLI_ELECTRON: path.join(root, "WorkBuddyAI.exe"),
     WORKBUDDY_CONFIG_DIR: root,
     WORKBUDDY_BACKEND: "desktop-queue",
-    WORKBUDDY_DSH_ENABLED: "0",
-    NO_PROXY: "127.0.0.1,localhost",
   };
   fs.writeFileSync(path.join(root, "WorkBuddyAI.exe"), "synthetic\n");
-  for (const [key, value] of Object.entries(values)) process.env[key] = value;
+  applyIsolatedEnv(t, root, values);
 
   const observedAt = new Date().toISOString();
   const probe = path.join(root, "probe.json");
@@ -86,10 +82,6 @@ function cliEnvironment(t: { after(fn: () => void): void }): CliEnv {
   };
 
   t.after(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
   return { root, workspace, runtime, client, probe };

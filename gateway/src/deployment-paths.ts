@@ -63,6 +63,6 @@ export function discoverDesktopPaths(options: DiscoveryOptions = {}) {
 }
 
 export function supportedNode(version = process.versions.node): boolean {
-  const [major = 0, minor = 0] = version.replace(/^v/, "").split(".").map(Number);
-  return major > 22 || (major === 22 && minor >= 13);
+  const major = Number(version.replace(/^v/, "").split(".")[0]);
+  return major >= 24;
 }

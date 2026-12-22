@@ -1,3 +1,5 @@
+import { mountMasterView } from './master-view.mjs';
+import { readRefreshPages } from './auto-refresh.mjs';
 import { HttpSource } from './http-source.mjs';
 import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
@@ -44,7 +46,7 @@ function icon(name, cls = '') { const el = document.createElementNS('http://www.
     p.setAttribute('d', d);
     el.append(p);
 } return el; }
-const state = { source: new HttpSource(), records: [], selected: null, detail: null, capacity: null, tab: 'overview', filters: { search: '', state: '', executor: '', workspace: '', group: 'all' }, cursor: null, fetchedAt: null, error: null, detailError: null, events: [], eventError: null, eventCursor: 0, eventsLoaded: false, eventsBusy: false, eventMore: false, busy: false, detailBusy: false, health: null, healthError: false, listSerial: 0, detailSerial: 0, retryTimer: null, retryAttempt: 0, view: 'tasks' };
+const state = { source: new HttpSource(), records: [], selected: null, detail: null, capacity: null, tab: 'overview', filters: { search: '', state: '', executor: '', workspace: '', group: 'all' }, cursor: null, fetchedAt: null, error: null, detailError: null, events: [], eventError: null, eventCursor: 0, eventsLoaded: false, eventsBusy: false, eventMore: false, busy: false, detailBusy: false, health: null, healthError: false, listSerial: 0, detailSerial: 0, tailIds: [], retryTimer: null, retryAttempt: 0, view: 'tasks' };
 let listController, detailController, eventController, toastTimer;
 let linkedTask = taskIdFromHash(location.hash);
 let desktopControlsAvailable = false;
@@ -263,7 +265,7 @@ function buildShell() {
     const stateFilter = h('select', { class: 'filter', id: 'state-filter', 'aria-label': '筛选任务状态', onchange: e => { state.filters.state = e.target.value; render(); } }, option('', '全部状态'), ...Object.entries(STATES).map(([key, values]) => option(key, values[0])));
     const workspaceFilter = h('select', { class: 'filter', id: 'workspace-filter', 'aria-label': '筛选工作区', onchange: e => { state.filters.workspace = e.target.value; render(); } }, option('', '全部工作区'));
     const executorFilter = h('div', { class: 'executor-filter', id: 'executor-filter', role: 'group', 'aria-label': '按执行器筛选' });
-    const sheet = h('main', { class: 'sheet', id: 'main', tabindex: '-1' }, h('header', { class: 'page-heading' }, h('div', {}, h('h1', { id: 'page-title' }, '任务工作台'), h('p', { class: 'page-intro' }, '执行有记录，交付有依据。')), h('div', { class: 'heading-tools' }, h('span', { class: 'source-badge', id: 'source-badge' }, '已保存任务'), refresh)), h('div', { class: 'demo-controls', id: 'demo-controls', hidden: true }, h('span', {}, '合成样本，不代表真实执行'), h('select', { class: 'filter', id: 'demo-scenario', 'aria-label': '演示场景', onchange: e => switchSource('demo', e.target.value) })), metrics, h('div', { class: 'toolbar' }, search, stateFilter, workspaceFilter, executorFilter, h('span', { class: 'filter-label' }, '筛选已加载的记录')), h('div', { id: 'source-notice', 'aria-live': 'polite' }), h('div', { class: 'embed-pane', id: 'embed-pane', hidden: true }, h('div', { class: 'embed-status', id: 'embed-status', role: 'status' }, '正在连接…'), h('iframe', { class: 'embed-frame', id: 'embed-frame', title: '嵌入面板' })), h('div', { class: 'workspace' }, h('section', { class: 'list-pane', 'aria-label': '任务列表' }, h('div', { class: 'list-heading' }, h('span', { id: 'list-count' }, '任务'), h('span', {}, '创建时间顺序')), h('div', { class: 'task-list', id: 'task-list' }), h('div', { class: 'list-foot', id: 'list-foot' })), h('section', { class: 'detail', id: 'detail', 'aria-label': '任务详情' })), h('div', { class: 'resources-mount', id: 'resources-root', hidden: true }), h('div', { class: 'resources-mount', id: 'statistics-root', hidden: true }), h('div', { class: 'resources-mount', id: 'productivity-root', hidden: true }), h('div', { class: 'resources-mount', id: 'automation-root', hidden: true }), h('footer', { class: 'page-foot' }, h('span', { id: 'freshness' }, '尚未获取快照'), h('span', {}, '报告收到、停止确认与独立验收，分别记录。')));
+    const sheet = h('main', { class: 'sheet', id: 'main', tabindex: '-1' }, h('header', { class: 'page-heading' }, h('div', {}, h('h1', { id: 'page-title' }, '任务工作台'), h('p', { class: 'page-intro' }, '执行有记录，交付有依据。')), h('div', { class: 'heading-tools' }, h('span', { class: 'source-badge', id: 'source-badge' }, '已保存任务'), refresh)), h('div', { class: 'demo-controls', id: 'demo-controls', hidden: true }, h('span', {}, '合成样本，不代表真实执行'), h('select', { class: 'filter', id: 'demo-scenario', 'aria-label': '演示场景', onchange: e => switchSource('demo', e.target.value) })), metrics, h('div', { class: 'toolbar' }, search, stateFilter, workspaceFilter, executorFilter, h('span', { class: 'filter-label' }, '筛选已加载的记录')), h('div', { id: 'source-notice', 'aria-live': 'polite' }), h('div', { class: 'embed-pane', id: 'embed-pane', hidden: true }, h('div', { class: 'embed-status', id: 'embed-status', role: 'status' }, '正在连接…'), h('iframe', { class: 'embed-frame', id: 'embed-frame', title: '嵌入面板' })), h('div', { class: 'workspace' }, h('section', { class: 'list-pane', 'aria-label': '任务列表' }, h('div', { class: 'list-heading' }, h('span', { id: 'list-count' }, '任务'), h('span', {}, '创建时间从新到旧')), h('div', { class: 'task-list', id: 'task-list' }), h('div', { class: 'list-foot', id: 'list-foot' })), h('section', { class: 'detail', id: 'detail', 'aria-label': '任务详情' })), h('div', { class: 'resources-mount', id: 'resources-root', hidden: true }), h('div', { class: 'resources-mount', id: 'statistics-root', hidden: true }), h('div', { class: 'resources-mount', id: 'productivity-root', hidden: true }), h('div', { class: 'resources-mount', id: 'automation-root', hidden: true }), h('footer', { class: 'page-foot' }, h('span', { id: 'freshness' }, '尚未获取快照'), h('span', {}, '报告收到、停止确认与独立验收，分别记录。')));
     $('app').append(h('div', { class: 'shell' }, sidebar, h('header', { class: 'topbar' }, h('div', { class: 'breadcrumbs' }, h('button', { class: 'menu-button', id: 'menu', type: 'button', 'aria-label': '打开工作台导航', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onclick: toggleMenu }, icon('menu')), h('span', {}, '工作台'), icon('chevron'), h('span', {}, '本地协作')), h('div', { class: 'topbar-meta' }, h('span', { id: 'connection', role: 'status' }, '连接中'), h('span', { class: 'readonly-top', id: 'snapshot-mode' }, icon('lock'), '只读模式'))), sheet), h('button', { class: 'nav-overlay', type: 'button', 'aria-label': '关闭导航', onclick: closeMenu }));
 }
 function toggleMenu() { const open = document.body.classList.toggle('nav-open'); $('menu').setAttribute('aria-expanded', String(open)); if (open)
@@ -281,8 +283,8 @@ function renderExecutorFilter() {
         items.push({ key: selected, label: EXECUTOR_LABELS[selected] ?? selected, count: 0 });
     host.replaceChildren(h('button', { class: 'chip', type: 'button', 'data-executor': '', 'aria-pressed': String(!selected), onclick: () => { state.filters.executor = ''; render(); } }, '全部执行器'), ...items.map(item => h('button', { class: 'chip', type: 'button', 'data-executor': item.key, 'aria-pressed': String(selected === item.key), 'aria-label': `${item.label}：${item.count} 项`, onclick: () => { state.filters.executor = selected === item.key ? '' : item.key; render(); } }, h('span', { class: 'chip-label' }, item.label), h('span', { class: 'chip-count' }, String(item.count)))));
 }
-function render() {
-    const scoped = filterRecords(state.records, { ...state.filters, state: '', group: 'all' }), visible = filterRecords(state.records, state.filters);
+function render(preserveDetail = false) {
+    const scoped = filterRecords(state.records, { ...state.filters, state: '', group: 'all' }), visible = filterRecords(state.records, state.filters).reverse();
     const counts = [scoped.length, scoped.filter(r => stateInfo(r).key === 'running').length, scoped.filter(r => stateInfo(r).key === 'needs_review').length, scoped.filter(r => stateInfo(r).key === 'accepted').length];
     counts.forEach((count, i) => $('metric-' + i).replaceChildren(...[!state.fetchedAt ? '—' : count, ...(i === 0 && state.fetchedAt ? [h('small', {}, '项')] : [])]));
     document.querySelectorAll('.metric').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.state === state.filters.state && state.filters.group === 'all')));
@@ -302,7 +304,7 @@ function render() {
     $('connection-mode').replaceChildren(icon('lock'), desktopControlsAvailable && state.source.kind === 'live' ? '快照只读 · 操作需确认' : '只读连接');
     $('snapshot-mode').replaceChildren(icon('lock'), desktopControlsAvailable && state.source.kind === 'live' ? '快照只读 · 操作需确认' : '只读模式');
     $('runtime-label').textContent = state.source.kind === 'demo' ? '合成样本 · 不调用执行器' : state.health?.runtime?.packageVersion ? '网关 v' + state.health.runtime.packageVersion : '网关版本未提供';
-    $('freshness').textContent = state.fetchedAt ? '上次获取 ' + formatTime(state.fetchedAt) + (state.error ? ' · 旧快照' : ' · 手动刷新') : '尚未获取快照';
+    $('freshness').textContent = state.fetchedAt ? '上次获取 ' + formatTime(state.fetchedAt) + (state.error ? ' · 旧快照' : state.source.kind === 'live' ? ' · 自动更新' : ' · 手动刷新') : '尚未获取快照';
     const notice = $('source-notice');
     notice.replaceChildren();
     if (state.error)
@@ -320,7 +322,7 @@ function render() {
     else
         visible.forEach(record => list.append(h('button', { class: 'task-row', type: 'button', 'data-task-id': record.taskId, 'aria-current': String(record.taskId === state.selected), onclick: () => selectTask(record.taskId), 'aria-label': taskName(record) + '，' + stateInfo(record).label }, h('div', { class: 'task-row-top' }, h('span', { class: 'task-name' }, taskName(record)), icon('chevron', 'row-arrow')), h('div', { class: 'task-meta' }, h('span', {}, workspaceName(record)), h('span', {}, record.view?.attempt?.number ? `第 ${record.view.attempt.number} 轮` : '轮次未提供')), h('div', { class: 'task-bottom' }, status(record), h('span', { class: 'executor-badge', 'data-executor': executorKey(record) }, executorName(record))))));
     $('list-foot').replaceChildren(h('span', {}, state.fetchedAt ? '已加载 ' + state.records.length + ' 项' + (state.cursor ? ' · 还有更多' : '') : '尚未读取记录'), state.cursor ? h('button', { class: 'text-button', type: 'button', disabled: state.busy, onclick: () => refreshTasks(true) }, '加载更多') : h('span', {}, '只读记录'));
-    renderDetail();
+    if (!preserveDetail) renderDetail();
     const embedShowing = state.view === 'tasks' && state.filters.group === 'embed' && embedPanel !== null;
     const embedPane = $('embed-pane');
     if (embedPane) {
@@ -465,7 +467,11 @@ async function refreshTasks(more = false) {
         const [page, health] = await Promise.all([source.list(more ? state.cursor : null, listController.signal), source.health(listController.signal).catch(() => null)]);
         if (serial !== state.listSerial || source !== state.source)
             return;
-        state.records = more ? [...new Map([...state.records, ...page.tasks].map(r => [r.taskId, r])).values()] : page.tasks;
+        const tail = more ? state.records.filter(r => state.tailIds.includes(r.taskId)) : [];
+        const prefix = more ? state.records.filter(r => !state.tailIds.includes(r.taskId)) : [];
+        state.records = [...new Map([...prefix, ...page.tasks, ...tail].map(r => [r.taskId, r])).values()];
+        const prefixIds = new Set([...prefix, ...page.tasks].map(r => r.taskId));
+        state.tailIds = tail.filter(r => !prefixIds.has(r.taskId)).map(r => r.taskId);
         state.cursor = page.nextAfterTaskId;
         state.health = health;
         state.healthError = !health;
@@ -609,6 +615,7 @@ async function switchSource(kind, scenario = 'normal') {
     state.listSerial++;
     state.detailSerial++;
     state.records = [];
+    state.tailIds = [];
     state.detail = null;
     state.selected = null;
     state.cursor = null;
@@ -638,7 +645,86 @@ async function switchSource(kind, scenario = 'normal') {
     updateWorkspaces();
     await refreshTasks();
 }
+
+// Background reads never replace an active form or control operation. The list
+// and detail have separate render lifetimes so typing in the detail is safe.
+function detailInteractionActive() {
+    const detail = $('detail');
+    return (detail.contains(document.activeElement) && (document.activeElement.matches('input, textarea, select, [contenteditable=true]')))
+        || !!detail.querySelector('details[open], .task-control-feedback:not([hidden]), .task-control-review:not([hidden])')
+        || [...detail.querySelectorAll('input, textarea')].some(field => field.value)
+        || !!detail.querySelector('.task-controls[data-busy="true"], .task-controls[data-polling="true"]');
+}
+let backgroundBusy = false;
+async function backgroundRefresh() {
+    if (backgroundBusy || state.source.kind !== 'live' || state.busy || state.detailBusy || state.eventsBusy || document.hidden || document.querySelector('.sheet.composing')) return;
+    backgroundBusy = true;
+    const source = state.source, listSerial = state.listSerial, detailSerial = state.detailSerial, selected = state.selected;
+    const controller = new AbortController();
+    try {
+        const page = await readRefreshPages(source, state.records.length - state.tailIds.length, controller.signal);
+        if (source !== state.source || listSerial !== state.listSerial || state.busy) return;
+        const listChanged = JSON.stringify(state.records) !== JSON.stringify(page.tasks) || state.cursor !== page.nextAfterTaskId || state.error;
+        state.records = page.tasks;
+        state.tailIds = page.tailIds;
+        state.cursor = page.nextAfterTaskId;
+        state.fetchedAt = new Date().toISOString();
+        state.error = null;
+        clearTimeout(state.retryTimer); state.retryTimer = null; state.retryAttempt = 0;
+        if (listChanged) {
+            const focusedRow = document.activeElement.closest?.('.task-row');
+            const focusedId = focusedRow?.dataset.taskId;
+            updateWorkspaces(); render(true);
+            if (focusedId && document.activeElement === document.body) [...$('task-list').querySelectorAll('.task-row')].find(row => row.dataset.taskId === focusedId)?.focus({ preventScroll: true });
+        }
+        else $('freshness').textContent = '上次获取 ' + formatTime(state.fetchedAt) + ' · 自动更新';
+        if (!selected && !state.selected && page.tasks.length) {
+            await selectTask(page.tasks.find(r => r.ok && stateInfo(r).key === 'needs_review')?.taskId ?? page.tasks[0].taskId, false);
+        } else if (selected && selected === state.selected && !detailInteractionActive()) {
+            const [record, capacity] = await Promise.all([source.task(selected, controller.signal), source.capacity(controller.signal).catch(() => 'unreadable')]);
+            if (source !== state.source || detailSerial !== state.detailSerial || selected !== state.selected || state.detailBusy || detailInteractionActive()) return;
+            const changed = JSON.stringify(record) !== JSON.stringify(state.detail) || JSON.stringify(capacity) !== JSON.stringify(state.capacity) || state.detailError;
+            state.detail = record; state.capacity = capacity; state.detailError = null;
+            if (changed) {
+                const active = document.activeElement, buttons = [...$('detail').querySelectorAll('button')], index = buttons.indexOf(active);
+                renderDetail();
+                if (index >= 0 && document.activeElement === document.body) $('detail').querySelectorAll('button')[index]?.focus({ preventScroll: true });
+            }
+            if (state.tab === 'events' && state.eventsLoaded && !state.eventsBusy && !detailInteractionActive()) {
+                const eventCursor = state.eventCursor;
+                const events = await source.events(selected, eventCursor, controller.signal);
+                if (source === state.source && detailSerial === state.detailSerial && selected === state.selected && state.eventCursor === eventCursor && !state.eventsBusy && !detailInteractionActive() && events.events.length) {
+                    state.events = [...new Map([...state.events, ...events.events].map(e => [e.eventId, e])).values()];
+                    state.eventCursor = events.nextEventId; state.eventMore = events.events.length === 100;
+                    renderDetail();
+                }
+            }
+        }
+    } catch (error) {
+        if (source === state.source && listSerial === state.listSerial && error.name !== 'AbortError') {
+            state.error = error.message || '连接失败。';
+            render(true);
+        }
+    } finally { backgroundBusy = false; }
+}
+// A self-scheduling timer avoids overlapping reads and retries even after a
+// prolonged outage. Hidden windows resume when visible again.
+async function backgroundTick() {
+    try { await backgroundRefresh(); } finally { setTimeout(backgroundTick, 5000); }
+}
+setTimeout(backgroundTick, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void backgroundRefresh(); });
+
 buildShell();
+const masterView = mountMasterView({ onTask: async taskId => {
+    setView('tasks');
+    if (state.source.kind === 'demo') await switchSource('live');
+    const hash = 'taskId=' + encodeURIComponent(taskId);
+    if (location.hash !== '#' + hash) history.replaceState(null, '', '#' + hash);
+    await selectTask(taskId);
+} });
+const masterNav = h('button', { class: 'nav-button', type: 'button', onclick: () => masterView.open() }, icon('mark'), '协作总览');
+document.querySelector('.sidebar .nav')?.prepend(masterNav);
 void loadEmbedConfig();
 void fetch('/workbench/desktop/capabilities',{method:'GET',signal:AbortSignal.timeout(5000)}).then(response=>response.json()).then(result=>{desktopControlsAvailable=result?.ok===true&&result.value?.controls===true;if(state.detail)render();}).catch(()=>{});
 void mountDesktopDispatch({ onTask: async taskId => { if (state.source.kind === 'demo') await switchSource('live'); linkedTask = taskId; location.hash = 'taskId=' + encodeURIComponent(taskId); await refreshTasks(); }, onResources: () => setView('resources') });
@@ -684,7 +770,7 @@ document.addEventListener('keydown', e => {
     if (!target)
         return;
     e.preventDefault();
-    const visible = filterRecords(state.records, state.filters);
+    const visible = filterRecords(state.records, state.filters).reverse();
     const nextId = e.key === 'Home' ? visible[0]?.taskId ?? null : e.key === 'End' ? visible.at(-1)?.taskId ?? null : taskListNavigation(visible, state.selected, steps[e.key]);
     if (!nextId)
         return;

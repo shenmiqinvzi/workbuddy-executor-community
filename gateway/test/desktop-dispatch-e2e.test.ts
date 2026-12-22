@@ -10,6 +10,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {buildIsolatedEnv} from './support/isolated-env.js';
 
 const gateway = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const fixture = path.join(gateway, 'test', 'support', 'desktop-dispatch-fixture.mjs');
@@ -27,11 +28,9 @@ function root() {
     return directory;
 }
 function childEnv(directory: string) {
-    const clean: NodeJS.ProcessEnv = {...process.env};
-    for (const name of Object.keys(clean)) if (name.startsWith('WORKBUDDY_') || name.startsWith('WORKBENCH_')) delete clean[name];
-    return {...clean, WORKBENCH_SYNTHETIC_ROOT: directory, WORKBUDDY_CLI_ELECTRON: path.join(directory, 'env', 'WorkBuddy.exe'), WORKBUDDY_CONFIG_DIR: path.join(directory, 'env', 'config'),
+    return buildIsolatedEnv(directory, {WORKBENCH_SYNTHETIC_ROOT: directory, WORKBUDDY_CLI_ELECTRON: path.join(directory, 'env', 'WorkBuddy.exe'), WORKBUDDY_CONFIG_DIR: path.join(directory, 'env', 'config'),
         WORKBUDDY_DB_FILE: path.join(directory, 'tasks.sqlite'), WORKBUDDY_RUNS_DIR: path.join(directory, 'runs'), WORKBUDDY_TOKEN_FILE: path.join(directory, 'unused-credentials.json'),
-        WORKBUDDY_DESKTOP_STATE_DIR: path.join(directory, 'state'), NO_PROXY: '127.0.0.1,localhost'};
+        WORKBUDDY_DESKTOP_STATE_DIR: path.join(directory, 'state')});
 }
 function stats(directory: string): Record<string, number> { try { return JSON.parse(fs.readFileSync(path.join(directory, 'actor-stats.json'), 'utf8')); } catch { return {}; } }
 async function host(t: test.TestContext) {

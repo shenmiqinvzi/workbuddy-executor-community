@@ -1,10 +1,10 @@
 # 后端开发进度
 
-> 本页按日期记录历史进展，**不是当前总表**。当前口径以 [验收矩阵](forward/ACCEPTANCE_MATRIX.md) 为准；本轮收口见 [交付报告](forward/DELIVERY_REPORT_20261111.md) 与 [总验收](forward/WB43_TOTAL_ACCEPTANCE.md)。下文带日期的结论保留原文，不随后续改动刷新。
+> 本页按日期记录历史进展，**不是当前总表**。当前口径以 [验收矩阵](forward/ACCEPTANCE_MATRIX.md) 为准；本轮收口见 [交付报告](archive/DELIVERY_REPORT_20261111.md) 与 [总验收](forward/WB43_TOTAL_ACCEPTANCE.md)。下文带日期的结论保留原文，不随后续改动刷新。
 
 2026-11-05 后续修复：A/B 集成的最后一项 DSH 注册发现缺陷已修复，新候选正式全量 **1013 项 / 1000 通过 / 0 失败 / 13 跳过**。详见 [DSH 注册发现一致性修复](DSH_REGISTRY_DISCOVERY_FIX.md)；这是源码与本地候选验证，不代表生产安装已更新。
 
-2026-11-05 最新本地集成见 [A/B 独立验收与统一候选](RESOURCE_PARALLEL_INTEGRATION_20261105.md)；C 线首版 [D0/D1 版本、53 项矩阵及真实闭环条件](D0_D1_DELIVERY_READINESS.md) 已建立。下文带日期的历史结论保留，不代表当前安装已同步。
+2026-11-05 最新本地集成见 [A/B 独立验收与统一候选](archive/RESOURCE_PARALLEL_INTEGRATION_20261105.md)；C 线首版 [D0/D1 版本、53 项矩阵及真实闭环条件](D0_D1_DELIVERY_READINESS.md) 已建立。下文带日期的历史结论保留，不代表当前安装已同步。
 
 更新日期：2026-11-04。本页区分源码能力、自动验证和运行部署。
 
@@ -264,7 +264,7 @@ A 已在集成分支的 eab7937：关联歧义/区域专项 41/41 独立通过�
 
 保留三个独立的全量/环境结论：受限 npm test 在 tsx 用户资料读取 ENOMEM 阶段失败；受限 loader 全量 1000/984 pass/3 fail/1 cancelled/12 skipped；在正常本机上下文用正式 npm test 为 1000/986 pass/1 fail/13 skipped，exit 1。最后一项失败是 DSH 私有传输在注册发现两次枚举结果变化后访问 undefined.socketPath，已以零网络请求夹具稳定复现；实际注册消失/被过滤原因待定位。不能把受限失败与定向重跑合并成全绿，也不以代码未修改认定无关。A/B 专项交付通过，但集成候选全量仍未通过，不作为正式交付。
 
-日志、候选包与脱敏核对在 outputs/resource-parallel-integration-20261105/；详细范围和剩余动作见 RESOURCE_PARALLEL_INTEGRATION_20261105.md 与 D0_D1_DELIVERY_READINESS.md。未推送、未合 main、未部署、未发布；README.md、ROADMAP.md 原有改动不纳入提交。
+日志、候选包与脱敏核对在 outputs/resource-parallel-integration-20261105/；详细范围和剩余动作见 [归档集成报告](archive/RESOURCE_PARALLEL_INTEGRATION_20261105.md) 与 D0_D1_DELIVERY_READINESS.md。未推送、未合 main、未部署、未发布；README.md、ROADMAP.md 原有改动不纳入提交。
 
 ## DSH 注册发现修复与候选全量通过（2026-11-05）
 
@@ -278,13 +278,13 @@ A 已在集成分支的 eab7937：关联歧义/区域专项 41/41 独立通过�
 
 ## 下一轮三线并行分工（2026-11-05）
 
-按用户确认，以已通过完整测试的 882acc8 为共同代码基线，建立 E:/javaproject/workbuddy-next-round/ 下三个独立工作树：A-installation（feat/candidate-installation-readiness，DSH，可回退安装预览与隔离演练）、B-task-preparation（feat/task-preparation-diagnostics，Codex，来源诊断与精确会话选择）、C-delivery-readiness（docs/d0-d1-delivery-readiness，本对话或第三个 Codex，D0 证据收尾及 D1 样本/验收准备）。详细开工提示词位于 docs/parallel/20261105/，先读 COMMON.md，再读对应工作线文件。
+按用户确认，以已通过完整测试的 882acc8 为共同代码基线，建立 <workroot>/workbuddy-next-round/ 下三个独立工作树：A-installation（feat/candidate-installation-readiness，DSH，可回退安装预览与隔离演练）、B-task-preparation（feat/task-preparation-diagnostics，Codex，来源诊断与精确会话选择）、C-delivery-readiness（docs/d0-d1-delivery-readiness，本对话或第三个 Codex，D0 证据收尾及 D1 样本/验收准备）。详细开工提示词位于 docs/parallel/20261105/，先读 COMMON.md，再读对应工作线文件。
 
 每线只维护自己的业务文件和验收记录；共享进度、快照、打包白名单及最终候选由集成人统一处理。先各线独立验收，再按 A→B→C 证据对齐的顺序集成，最后统一全量和打包。旧的单线推进说明已按此次用户指令更新，真实验收的阶段依赖不变。工作树与提示词已准备，不表示三条线的开发任务已完成；真实模型调用、安装切换和生产配置仍按各自授权边界处理。
 
 ## G0 集成分支基线与三线合入（2026-11-05）
 
-按 `docs/parallel/DELIVERY_FINISH_20261105/` 执行 00：以已核对集成 HEAD 6c9787a 建立本地分支 `integration/delivery-finish` 与工作树 `E:\javaproject\workbuddy-finish\I-integration`，原集成树 README.md、ROADMAP.md 的未提交改动只做只读摘要（SHA-256 见 outputs 指纹文件）后原样保留。
+按 `docs/parallel/DELIVERY_FINISH_20261105/` 执行 00：以已核对集成 HEAD 6c9787a 建立本地分支 `integration/delivery-finish` 与工作树 `<workroot>/workbuddy-finish/I-integration`，原集成树 README.md、ROADMAP.md 的未提交改动只做只读摘要（SHA-256 见 outputs 指纹文件）后原样保留。
 
 三线按 A→B→C 用 merge 保留原提交合入：A `feat/candidate-installation-readiness`（803dc56，可回退安装预览与隔离演练）、B `feat/task-preparation-diagnostics`（972cca5，来源诊断与精确会话选择）、C `docs/d0-d1-delivery-readiness`（a98dfe2，D0 证据收尾与 D1 样本）。集成侧修复 4 处候选检查缺陷（短归档误报 ERR_OUT_OF_RANGE、损坏安装记录硬抛、unmanaged 清单静默截断、CLI 检查异常未收敛），新增 2 条回归；A/B/C 的专项在集成分支独立复跑为 25/25、56/56（工作台 103/103）、19/19。
 

@@ -89,7 +89,7 @@ macOS / WorkBuddy 5.7.6，本轮全程未使用 Computer Use：
 
 - 网关生产依赖 94 个包：MIT 84、ISC 7、BSD-3-Clause 2、BSD-2-Clause 1；直接依赖为 `@modelcontextprotocol/sdk` 与 `zod`。
 - 桌面工作台：.NET 10（MIT）、`Microsoft.Web.WebView2` 1.0.4314.35（微软许可与再分发条款，包内附 `WEBVIEW2-LICENSE.txt`）。
-- 运行时前置（不随包分发，由用户自行安装）：Node.js >= 22.13.0、.NET Desktop Runtime 10、WebView2 Runtime、WorkBuddy 本体。
+- 运行时前置（不随包分发，由用户自行安装）：Node.js >= 24.0.0、.NET Desktop Runtime 10、WebView2 Runtime、WorkBuddy 本体。
 
 若发行时需要随包附带许可全文，应先由权利人确认许可文本与归属，不在安装脚本里自动生成。
 

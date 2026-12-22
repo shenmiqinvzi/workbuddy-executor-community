@@ -48,7 +48,7 @@ node "gateway\\scripts\\bootstrap.mjs" --install-root "gateway" --apply
 | 需要 | 检查方式 |
 | --- | --- |
 | Windows x64 | — |
-| Node.js ≥ 22.13 | \`node --version\` |
+| Node.js ≥ 24.0.0 | \`node --version\` |
 | .NET Desktop Runtime 10 | 双击 exe 不报缺运行库 |
 | WebView2 Runtime | 系统已装（多数 Win11 自带） |
 
@@ -99,7 +99,7 @@ export async function createDesktopPackage(gateway, output, version) {
         for (const entry of sources) await copyFrom(entry.relative, 'gateway/' + entry.relative, entry.source, entry.root);
         for (const relative of appFiles) await copyFrom('desktop/app/' + relative, 'gateway/desktop/app/' + relative, path.join(gateway, 'desktop/app/' + relative), gateway, false);
         await write(guideName, previewGuide(version));
-        await fs.writeFile(path.join(stage, 'RELEASE_MANIFEST.json'), JSON.stringify({ project: 'workbuddy-desktop', version, prerequisites: ['Windows x64', '.NET Desktop Runtime 10', 'WebView2 Runtime', 'Node.js >=22.13 and installed gateway dependencies'], coverage: { gateway: sources.length, app: appFiles.length, guide: 1 }, files: entries }, null, 2));
+        await fs.writeFile(path.join(stage, 'RELEASE_MANIFEST.json'), JSON.stringify({ project: 'workbuddy-desktop', version, prerequisites: ['Windows x64', '.NET Desktop Runtime 10', 'WebView2 Runtime', 'Node.js >=24.0.0 and installed gateway dependencies'], coverage: { gateway: sources.length, app: appFiles.length, guide: 1 }, files: entries }, null, 2));
         await zipDirectory(stage, archive, name);
         const sha256 = crypto.createHash('sha256').update(await fs.readFile(archive)).digest('hex');
         await fs.writeFile(archive + '.sha256', sha256 + '  ' + path.basename(archive) + '\n', { flag: 'wx' });

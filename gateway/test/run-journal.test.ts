@@ -3,13 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadConfig, type Config } from "../src/config.js";
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { DurableRuns, RunJournal, publishFileSync, writePrivateJson, type RunRequest, type RunSnapshot } from "../src/run-journal.js";
 
 function fixture(t: { after: (fn: () => void) => void }): { dir: string; config: Config; journal: RunJournal; request: RunRequest } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-journal-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const config: Config = { ...loadConfig(), dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "fake-workbuddy") };
+  const config: Config = { ...loadIsolatedConfig(dir), dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "fake-workbuddy") };
   const attemptId = RunJournal.newId();
   const journal = new RunJournal(config.runsDir!, attemptId);
   const request: RunRequest = { attemptId, taskId: "task-durable", prompt: "Create an artifact in the task workspace", workspace: path.join(dir, "workspace"), timeoutSeconds: 600 };

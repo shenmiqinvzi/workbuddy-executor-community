@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
-import { assertDispatchConfiguration, ensureWorkspace, listModels } from "./workspace-manager.js";
+import { assertDispatchConfiguration, ensureWorkspace, listModels, workerRegistration } from "./workspace-manager.js";
 import { readDesktopSession } from "./desktop-runtime.js";
 import { readWorkspaceWorkers } from "./workspace-workers.js";
 import path from "node:path";
@@ -107,6 +107,10 @@ export class TaskCoordinator {
     this.store.workspaceProtection.assertGuard(scopeGuard);
     // An existing session is already the route; a worker key only creates a new route.
     if (input.sessionId) input = { ...input, workerKey: undefined };
+    // Check the registration before crossing the conservative native boundary.
+    // ensureWorkspace checks again: if it changes between checks the outcome stays
+    // unknown, since an adapter failure after the boundary is not proof of no effect.
+    workerRegistration(this.config);
     this.store.operations.reservePreparation(operation.operationId, { taskId: operation.taskId, workspace: input.workspace, sessionId: input.sessionId ?? null, model: input.model, workerKey: input.workerKey ?? null, title: input.title ?? null });
     this.store.operations.nativeBoundary(operation.taskId);
     const result = await this.resolveWorkspace(this.config, { ...input, admissionTaskId: operation.taskId, admissionOperationId: operation.operationId });

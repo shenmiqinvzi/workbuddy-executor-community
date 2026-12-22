@@ -10,8 +10,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { applyIsolatedEnv } from "./support/isolated-env.js";
 
-const KEYS = ["WORKBUDDY_DB_FILE", "WORKBUDDY_RUNS_DIR", "WORKBUDDY_CLI_ELECTRON", "WORKBUDDY_CONFIG_DIR", "WORKBUDDY_BACKEND", "WORKBUDDY_DSH_ENABLED", "NO_PROXY"] as const;
 
 function withCliEnvironment(t: { after(fn: () => void): void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-cli-unit-"));
@@ -19,20 +19,14 @@ function withCliEnvironment(t: { after(fn: () => void): void }) {
   fs.mkdirSync(configDir);
   const application = path.join(dir, "WorkBuddyAI.exe");
   fs.writeFileSync(application, "synthetic application marker");
-  const saved = new Map<string, string | undefined>(KEYS.map(key => [key, process.env[key]]));
-  process.env.WORKBUDDY_DB_FILE = path.join(dir, "tasks.sqlite");
-  process.env.WORKBUDDY_RUNS_DIR = path.join(dir, "runs");
-  process.env.WORKBUDDY_CLI_ELECTRON = application;
-  process.env.WORKBUDDY_CONFIG_DIR = configDir;
-  process.env.WORKBUDDY_BACKEND = "desktop-queue";
-  process.env.WORKBUDDY_DSH_ENABLED = "0";
-  process.env.NO_PROXY = "127.0.0.1,localhost";
+  applyIsolatedEnv(t, dir, {
+    WORKBUDDY_DB_FILE: path.join(dir, "tasks.sqlite"),
+    WORKBUDDY_RUNS_DIR: path.join(dir, "runs"),
+    WORKBUDDY_CLI_ELECTRON: application,
+    WORKBUDDY_CONFIG_DIR: configDir,
+    WORKBUDDY_BACKEND: "desktop-queue",
+  });
   t.after(() => {
-    for (const key of KEYS) {
-      const value = saved.get(key);
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
   return { dir };

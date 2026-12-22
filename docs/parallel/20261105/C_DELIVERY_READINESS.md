@@ -7,7 +7,7 @@
 - docs/D0_D1_DELIVERY_READINESS.md（已有 53 项首版，不重建空表）；
 - docs/FUTURE_DEVELOPMENT_PLAN.md、ACCEPTANCE.md；
 - docs/DSH_REGISTRY_DISCOVERY_FIX.md；
-- docs/RESOURCE_PARALLEL_INTEGRATION_20261105.md；
+- [历史集成报告](../../archive/RESOURCE_PARALLEL_INTEGRATION_20261105.md)；
 - docs/T7D_P0_1_ORIGINAL_TASK_DECISION.md；
 - 相关历史真实验收记录及 gateway 的安装/恢复文档。
 
@@ -32,7 +32,7 @@
 ## D1 任务
 
 1. 准备 WorkBuddy、DSH 各一个小型真实代码任务方案，含明确文件范围、可复现缺陷、命令检查、语义检查、期限、最多轮次、结果与证据清单。两端任务串行，共享容量仍为 1。
-2. 样本应在专用小目录运行，不使用 E:\javaproject 根目录或真实业务项目。提供可重复生成的合成基线，验证检查在修复前会失败，并保护独立验收脚本不被 worker 修改；不要污染生产源码或测试套件。
+2. 样本应在专用小目录运行，不使用 共用工作树根目录或真实业务项目。提供可重复生成的合成基线，验证检查在修复前会失败，并保护独立验收脚本不被 worker 修改；不要污染生产源码或测试套件。
 3. 明确通过“已安装技能 + 当前真实 MCP”执行，不以应用服务直调替代。每个样本记录 task/operation/attempt/session/source/model 的对应，以及认证报告、原生停止、独立检查、不可变 reviewId、accept/closed。
 4. 明确原身份返工、领取后取消、重连、输入等待等哪些已有适用证据、哪些另需安排，不把一个正常样本冒充全部异常覆盖。
 5. 列出执行前最少条件：A 的可回退候选准备、实际安装授权与版本核对、精确会话就绪、该任务实际执行器/来源/模型/推理/费用选择、容量与原 P0-1 状态确认。

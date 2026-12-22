@@ -138,6 +138,16 @@ test("C06: a mismatched service registration refuses a rework before dispatch cr
   assert.deepEqual(fs.readdirSync(f.config.runsDir!), ["workspace-workers.sqlite"], "no run evidence was invented for the refused rework");
 });
 
+test("a mismatched registration without a selected session rejects before the native boundary and releases capacity", async t => {
+  const f = fixture(t);
+  f.config.serviceConfigFile = f.registration(path.join(f.dir, "another", "tasks.sqlite"));
+  await assert.rejects(f.coordinator.send({ taskId: "new-task", objective: "Prepare a new session", workspace: f.dir, model: "user-choice", operationId: "new-send", expectedRevision: null, expectedAttemptId: null }), { code: "BRIDGE_DATABASE_MISMATCH" });
+  const operation = f.store.operations.get("new-send")!;
+  assert.equal(operation.state, "rejected");
+  assert.equal(operation.effectStartedAt, undefined);
+  assert.equal(f.store.operations.occupant(), null);
+});
+
 test("C07: the MCP client wait is configurable and no longer a hard-coded two minutes", async () => {
   const source = fs.readFileSync(path.join(process.cwd(), "scripts", "workbuddy-call.mjs"), "utf8");
   assert.match(source, /WORKBUDDY_MCP_CLIENT_TIMEOUT_MS/);

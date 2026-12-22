@@ -4,7 +4,7 @@
 
 ## 问题与修复
 
-前一版正式全量 1000 项中只有 `test/dsh-transport.test.ts` 失败，异常是访问 `undefined.socketPath`，见 [前版集成记录](RESOURCE_PARALLEL_INTEGRATION_20261105.md)。`rpc()` 先调用 `resolveHostId()` 枚举私有注册表，再调用 `hosts().find(...)!` 枚举一次，第二次结果可能消失或被替换，非空断言无法保证该对象存在。使用第一次返回合成宿主、第二次返回空数组的夹具可以无网络复现。历史那次第二次枚举为什么被过滤，不能仅由这个复现判断为 ACL 超时或机器负载。
+前一版正式全量 1000 项中只有 `test/dsh-transport.test.ts` 失败，异常是访问 `undefined.socketPath`，见 [前版集成记录](archive/RESOURCE_PARALLEL_INTEGRATION_20261105.md)。`rpc()` 先调用 `resolveHostId()` 枚举私有注册表，再调用 `hosts().find(...)!` 枚举一次，第二次结果可能消失或被替换，非空断言无法保证该对象存在。使用第一次返回合成宿主、第二次返回空数组的夹具可以无网络复现。历史那次第二次枚举为什么被过滤，不能仅由这个复现判断为 ACL 超时或机器负载。
 
 现在 `resolveHostId()` 与 `rpc()` 共用一次选择逻辑；每个 RPC 从同一份经过原有私有路径检查的发现结果中选定宿主身份、端点和令牌。中途不会重新枚举、换端点或换凭据；下一次独立 RPC 仍重新发现，不缓存旧宿主来绕过校验。指定宿主缺失不回退，多个候选或同一 hostId 的重复登记不按第一条选择。
 

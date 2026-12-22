@@ -103,12 +103,14 @@ function declare(t: test.TestContext, text: string) {
   const file = path.join(dir, "connections.json");
   fs.writeFileSync(file, text, "utf8");
   const previous = process.env[RESOURCE_CONNECTIONS_ENV];
+  const previousQuotaKey = process.env.WORKBUDDY_QUOTA_API_KEY;
   process.env[RESOURCE_CONNECTIONS_ENV] = file;
   process.env.WORKBUDDY_QUOTA_API_KEY = "synthetic-quota-key";
   t.after(() => {
     if (previous === undefined) delete process.env[RESOURCE_CONNECTIONS_ENV];
     else process.env[RESOURCE_CONNECTIONS_ENV] = previous;
-    delete process.env.WORKBUDDY_QUOTA_API_KEY;
+    if (previousQuotaKey === undefined) delete process.env.WORKBUDDY_QUOTA_API_KEY;
+    else process.env.WORKBUDDY_QUOTA_API_KEY = previousQuotaKey;
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
   return file;

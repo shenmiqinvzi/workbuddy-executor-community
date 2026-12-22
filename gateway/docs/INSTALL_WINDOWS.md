@@ -4,7 +4,7 @@
 
 ## 1. 准备
 
-安装 Git、Node.js >=22.13.0、npm 和 WorkBuddy。先自行打开并登录 WorkBuddy，让应用建立本机数据目录。登录、权限及账号由使用者在原生界面处理。
+安装 Git、Node.js >=24.0.0 和 npm。需要执行真实任务时，再安装并打开 WorkBuddy，按原生界面完成登录和授权。
 
 ```powershell
 git clone https://github.com/shenmiqinvzi/workbuddy-executor-community.git
@@ -16,10 +16,13 @@ npm run build
 
 快照核验应在修改或重新构建之前执行。Node 和 WorkBuddy 可以安装在不同目录，项目路径允许中文和空格。当前安装向导以 Windows 为支持范围，其他平台沿用上游代码不等于经过本版验证。
 
+从特定分支或发布标签部署时，在克隆命令中显式指定对应的 `--branch`，或在核验快照前切换到该引用。完成构建即可用 `npm run workbench` 启动浏览器工作台。
+
 桌面工作台窗口是可选的独立外壳，同一份界面也可在浏览器里查看。源码 clone 不含已编译的桌面程序（`desktop/app` 不入库），需要该窗口时额外准备 .NET SDK 10 与 WebView2 Runtime：
 
 ```powershell
 npm run desktop:build
+node scripts/init-state.mjs   # 仅当已确认需要初始化新的任务库时
 npm run desktop
 ```
 
@@ -52,7 +55,7 @@ node scripts/setup.mjs install --apply --workbuddy-app "D:/Apps/WorkBuddy/WorkBu
 
 修好之后用新的 operationId 重试即可；被拒绝的那次操作不推进 attempt，也不需要按恢复流程关闭。
 
-安装写入本机 .env（仅原来不存在时）、技能文件、data/workbuddy-mcp.toml 和 data/deployment-installation.json。旧技能先备份；同样内容重复安装不改变文件。既有 .env 不覆盖；配置冲突或缺少免费政策时明确报错，由使用者核对修改。整个安装不发送任务、不启动或重启 WorkBuddy、不安装常驻服务，也不改变执行策略。
+安装写入本机 .env（仅原来不存在时）、技能文件、data/workbuddy-mcp.toml 和 data/deployment-installation.json。旧技能先备份；同样内容重复安装不改变文件。安装会保留已有 .env。发现路径、后端或已声明的免费限定冲突时，请先核对配置。免费限定只在使用者明确配置时生效。整个安装不发送任务、不启动或重启 WorkBuddy、不安装常驻服务，也不改变执行策略。
 
 ### 2.1 先核对发布包，再决定是否安装
 

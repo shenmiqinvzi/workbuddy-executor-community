@@ -31,7 +31,7 @@ export async function diagnose(options: DiscoveryOptions & { root?: string; live
   };
   const localSetupReady = Object.entries(checks).every(([name, value]) => name === "freePolicyEnabled" || value);
   const nextSteps: string[] = [];
-  if (!checks.nodeSupported) nextSteps.push("Install Node.js >=22.13.0.");
+  if (!checks.nodeSupported) nextSteps.push("Install Node.js >=24.0.0.");
   if (!checks.platformSupported) nextSteps.push("This community deployment release targets Windows; other platforms are not verified.");
   if (!checks.buildPresent) nextSteps.push("Run npm ci and npm run build in the gateway directory.");
   if (!checks.applicationPresent) nextSteps.push("Install/open WorkBuddy, or set WORKBUDDY_CLI_ELECTRON to its absolute executable path.");

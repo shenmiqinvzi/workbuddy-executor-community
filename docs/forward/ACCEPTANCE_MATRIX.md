@@ -1,5 +1,8 @@
 # 53 项统一验收矩阵（原语义，逐项可观察）
 
+> 说明：`<maintainer-local-evidence>/` 为维护者本机未随仓库公开的原始日志占位符，外部贡献者可通过 `npm test`、`npm run test:workbench` 与 `npm run desktop:test` 在本地复现对应验证。
+
+
 本文件是**验收口径的唯一矩阵**。编号、场景名、判据一律取自原设计：
 
 - V、C 组：`docs/ACCEPTANCE.md` 的两张表（原样引用「场景」与「必须观察到的结果」两列）。
@@ -89,7 +92,7 @@
 | F16 | 文件/检查语义 | 越界、旧改动冲突、检查器错误、未知结果不合并成通过。 | ①越界单列；②旧改动冲突单列；③checker_error 单列 | prototype, manual | D0-02 | unknown | `gateway/test/task-reviews.test.ts`（source） | WB13/WB33 |
 | F17 | 响应式 | 指定四个尺寸可阅读操作，页面无整体横向溢出。 | ①四尺寸可操作；②无整体横向溢出 | prototype | D1-01 | unknown | `gateway/workbench` 探针（synthetic） | WB14 可访问性 |
 | F18 | 键盘与缩放 | 主要路径可用键盘完成，焦点可见，200%缩放可用。 | ①主路径键盘可达；②焦点可见；③200% 不破版 | prototype, manual | D1-01 | not_run | — | WB14 可访问性 |
-| F19 | 构建与必要测试 | build/test退出0，记录实际命令与结果。 | ①build 退 0；②test 退 0；③命令与结果留档 | manual | D0-01, D7-04 | passed | `E:\javaproject\outputs\executor-plan-20261111\suite-baseline2.log`（source：1513/1501/0） | WB36/WB42 冻结候选与 CI |
+| F19 | 构建与必要测试 | build/test退出0，记录实际命令与结果。 | ①build 退 0；②test 退 0；③命令与结果留档 | manual | D0-01, D7-04 | passed | `<maintainer-local-evidence>/suite-baseline2.log`（source：1513/1501/0） | WB36/WB42 冻结候选与 CI |
 | F20 | 交接清楚 | README、场景索引、联调缺口和未实现项齐全。 | ①README 有入口；②索引不缺项；③未实现项明示 | manual | D0-03 | unknown | 本文件、`docs/forward/WB0*_*.md` | WB40/WB43 文档与总验收 |
 
 ## 4. 原 31 项任务映射
@@ -134,42 +137,42 @@
 
 | 维度 | 文件 | 绑定 | 说明 |
 | --- | --- | --- | --- |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-baseline2.log` | 工作树 `feat/executor-plan-20261111` @ 0919201 + WB05 修复 | 1513 tests / 1501 pass / 0 fail / 12 skip |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-wb03b.log` | 同上 + WB03 | 1520 / 1504 / 4 fail（三处已定位修复，见 WB00 记录） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb06-readiness-cli.json` | `scripts/readiness.mjs --json` | 五层就绪实测（toolResponsive ready，nativeOnline blocked） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb07-skill-drift.json` | `scripts/sync-skill.mjs --check --json` | bundled 同步、codex/dsh 漂移 |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb09-admission.log` | 准入组合回归 | 53 tests / 53 pass |
+| source | `<maintainer-local-evidence>/suite-baseline2.log` | 工作树 `feat/executor-plan-20261111` @ 0919201 + WB05 修复 | 1513 tests / 1501 pass / 0 fail / 12 skip |
+| source | `<maintainer-local-evidence>/suite-wb03b.log` | 同上 + WB03 | 1520 / 1504 / 4 fail（三处已定位修复，见 WB00 记录） |
+| source | `<maintainer-local-evidence>/wb06-readiness-cli.json` | `scripts/readiness.mjs --json` | 五层就绪实测（toolResponsive ready，nativeOnline blocked） |
+| source | `<maintainer-local-evidence>/wb07-skill-drift.json` | `scripts/sync-skill.mjs --check --json` | bundled 同步、codex/dsh 漂移 |
+| source | `<maintainer-local-evidence>/wb09-admission.log` | 准入组合回归 | 53 tests / 53 pass |
 | source | `gateway/test/automation-modes.test.ts`（4/4，5.4s） | ADR-01 两层决策 | 现役模式 `per_task_confirmed`；`src/**` 零处 `preauthorized_policy`；enabled≠armed |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-wb13.log` | 工作树 `feat/executor-plan-20261111` @ 0919201 + WB03/05/06/07/13 | 1552 tests / 1540 pass / 0 fail / 12 skip |
-| source | `E:\javaproject\outputs\executor-plan-20261111\workbench-suite.log` | `node --test workbench/test/*.test.mjs` | 165 tests / 165 pass / 0 fail |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-freeze2.log` | 工作树 + WB10/12/16–33 全部改动 + `sqlite-busy` | 1557 tests / 1545 pass / 0 fail / 12 skip（冻结候选前一版证据） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-wb38.log` | 同上 + 安装演练中的技能派生源修复 | **1563 tests / 1551 pass / 0 fail / 12 skip**（当前候选的全绿证据） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb36-workbench.log` | `node --test workbench/test/*.test.mjs` | 169 tests / 169 pass |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb36-desktop.log` | `dotnet run --project desktop/test/PolicyTests.csproj -c Release` | 133 pass / 0 fail / 1 skip（symlink 权限） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\suite-freeze.log` | 同上，修复前 | 1555 / 1542 / 1 fail（`desktop-dispatch-e2e` 锁等待），保留作失败历史 |
+| source | `<maintainer-local-evidence>/suite-wb13.log` | 工作树 `feat/executor-plan-20261111` @ 0919201 + WB03/05/06/07/13 | 1552 tests / 1540 pass / 0 fail / 12 skip |
+| source | `<maintainer-local-evidence>/workbench-suite.log` | `node --test workbench/test/*.test.mjs` | 165 tests / 165 pass / 0 fail |
+| source | `<maintainer-local-evidence>/suite-freeze2.log` | 工作树 + WB10/12/16–33 全部改动 + `sqlite-busy` | 1557 tests / 1545 pass / 0 fail / 12 skip（冻结候选前一版证据） |
+| source | `<maintainer-local-evidence>/suite-wb38.log` | 同上 + 安装演练中的技能派生源修复 | **1563 tests / 1551 pass / 0 fail / 12 skip**（当前候选的全绿证据） |
+| source | `<maintainer-local-evidence>/wb36-workbench.log` | `node --test workbench/test/*.test.mjs` | 169 tests / 169 pass |
+| source | `<maintainer-local-evidence>/wb36-desktop.log` | `dotnet run --project desktop/test/PolicyTests.csproj -c Release` | 133 pass / 0 fail / 1 skip（symlink 权限） |
+| source | `<maintainer-local-evidence>/suite-freeze.log` | 同上，修复前 | 1555 / 1542 / 1 fail（`desktop-dispatch-e2e` 锁等待），保留作失败历史 |
 | source | `gateway/test/sqlite-busy.test.ts` + `gateway/src/sqlite-busy.ts` | 锁等待预算可配置 | 2/2 通过；默认 15000，超时仍抛真实错误 |
 | source | `gateway/test/release-pairing.test.ts` + `gateway/scripts/verify-pairing.mjs` | 配对校验器 | 5/5 通过 |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb38-pairing.json` | release-wb38 两个 ZIP | `ok:true`、shared 782、mismatched 0、清单分歧 0 |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb38-candidate-check.json` | 网关 ZIP | `ok:true`、782 files、`problems:[]` |
+| source | `<maintainer-local-evidence>/wb38-pairing.json` | release-wb38 两个 ZIP | `ok:true`、shared 782、mismatched 0、清单分歧 0 |
+| source | `<maintainer-local-evidence>/wb38-candidate-check.json` | 网关 ZIP | `ok:true`、782 files、`problems:[]` |
 | source | `gateway/scripts/check-acceptance-matrix.mjs`（`npm run acceptance:check`） | 本文件自身 | `53 scenarios, 31 original tasks mapped` |
-| installed | `E:\javaproject\outputs\executor-plan-20261111\wb38-doctor3.log`、`wb38-deployment-check.log`、`wb38-readiness.json`、`wb38-skill-check2.json` | release-wb37c 解包安装根 `gateway-v0.7.1-plan20261111` | 依赖安装 exit 0、`localSetupReady:true`、部署检查 exit 0、`toolResponsive ready`、技能三处同步 `inSync true`；详见 [WB35_WB38](WB35_WB38_INSTALLED_AND_WINDOW.md) |
-| window（部分） | `E:\javaproject\outputs\executor-plan-20261111\wb35-desktop-printwindow.png`、`wb35-window-firstrun.png`、`wb35-window-render.png`、`wb35-status8.log` | 桌面壳 `desktop/app/WorkBuddy.Workbench.exe` + 安装根 | 真实窗口 853x573、标题 `WorkBuddy · 任务工作台`、分阶段真实文案；`controller` 阶段 `COMException` 未通过 → **面板渲染不计通过** |
-| live（部分） | `E:\javaproject\outputs\executor-plan-20261111\live-send.log`、`live-runcheck.log`、`live-check2.log`、`live-cancel*.log`、`live-w*.log` | 真实 WorkBuddy 桌面端 + 已安装根，模型 `glm-5.3-flash`（用户选定，x0.08，金额 unknown） | 7 次真实派工、6 个任务：真实产出 `RESULT.md`/`PROOF.txt`；`$scope` 抓出 unauthorized 新增、命令证据只有 `run_review_command` 才成立（模型自述不采信）、`CAPACITY_OCCUPIED` 单槽、`STALE_REVISION`/`Source changed`、429/502/无报告三路径均 `blocked` 且**无自动重发**；首轮 0 次到 `accept_task`（上游 429 + 系统代理 502）。详见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §2 |
-| live（验收闭环） | `E:\javaproject\outputs\executor-plan-20261111\live-accept-015-chain.log`、`live-live-accept-014-full.json`、`live-live-accept-015-full.json`、`live-workspace5\RESULT.md` | 真实 WorkBuddy + `live-config/tasks-5.sqlite`（每数据目录自有 `persistent-service.json`），模型 `glm-5.3-flash` | `live-accept-014`/`live-accept-015` 两条任务均 `accepted`：`check_task`（命令项先 `unknown`）→ `run_review_command` `exitCode:0 cleanupConfirmed:true` → `check_task` 判 `passed` → `record_inspection` → `review_task` → `accept_task`；`execution.state=stopped`、`remoteStopped:true`、`stopReason:"end_turn"`，产物 `TOTAL=19` 与 `TOTAL=7` 均为真写盘。见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §3.6 |
+| installed | `<maintainer-local-evidence>/wb38-doctor3.log`、`wb38-deployment-check.log`、`wb38-readiness.json`、`wb38-skill-check2.json` | release-wb37c 解包安装根 `gateway-v0.7.1-plan20261111` | 依赖安装 exit 0、`localSetupReady:true`、部署检查 exit 0、`toolResponsive ready`、技能三处同步 `inSync true`；详见 [WB35_WB38](WB35_WB38_INSTALLED_AND_WINDOW.md) |
+| window（部分） | `<maintainer-local-evidence>/wb35-desktop-printwindow.png`、`wb35-window-firstrun.png`、`wb35-window-render.png`、`wb35-status8.log` | 桌面壳 `desktop/app/WorkBuddy.Workbench.exe` + 安装根 | 真实窗口 853x573、标题 `WorkBuddy · 任务工作台`、分阶段真实文案；`controller` 阶段 `COMException` 未通过 → **面板渲染不计通过** |
+| live（部分） | `<maintainer-local-evidence>/live-send.log`、`live-runcheck.log`、`live-check2.log`、`live-cancel*.log`、`live-w*.log` | 真实 WorkBuddy 桌面端 + 已安装根，模型 `glm-5.3-flash`（用户选定，x0.08，金额 unknown） | 7 次真实派工、6 个任务：真实产出 `RESULT.md`/`PROOF.txt`；`$scope` 抓出 unauthorized 新增、命令证据只有 `run_review_command` 才成立（模型自述不采信）、`CAPACITY_OCCUPIED` 单槽、`STALE_REVISION`/`Source changed`、429/502/无报告三路径均 `blocked` 且**无自动重发**；首轮 0 次到 `accept_task`（上游 429 + 系统代理 502）。详见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §2 |
+| live（验收闭环） | `<maintainer-local-evidence>/live-accept-015-chain.log`、`live-live-accept-014-full.json`、`live-live-accept-015-full.json`、`live-workspace5\RESULT.md` | 真实 WorkBuddy + `live-config/tasks-5.sqlite`（每数据目录自有 `persistent-service.json`），模型 `glm-5.3-flash` | `live-accept-014`/`live-accept-015` 两条任务均 `accepted`：`check_task`（命令项先 `unknown`）→ `run_review_command` `exitCode:0 cleanupConfirmed:true` → `check_task` 判 `passed` → `record_inspection` → `review_task` → `accept_task`；`execution.state=stopped`、`remoteStopped:true`、`stopReason:"end_turn"`，产物 `TOTAL=19` 与 `TOTAL=7` 均为真写盘。见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §3.6 |
 | ci | `43142995043`（Forward gate）、`43142995052`（Release pairing） | 提交 `626de4a`，两个工作流同时 success | 远端整条门禁首次跑完：快照 → 依赖 → 构建 → 类型 → 矩阵 → 串行套件 → 工作台 → 桌面策略 → 打包+预检 → 只读冒烟；详见 [WB42](WB42_CI_READINESS.md) §8 |
 | second_machine / release | 尚无 | — | 第二台机属 WB39；发行签名与许可属 WB41/WB43 外部项 |
-| source | E:\\javaproject\\outputs\\executor-plan-20261111\\wb16-wb23.log | 资源/统计/用量 13 文件 | 152 tests / 152 pass / 0 fail |
-| source | E:\\javaproject\\outputs\\executor-plan-20261111\\wb25-wb31.log | 模板/通知/导出 12 文件 | 92 tests / 92 pass / 0 fail |
-| source | E:\\javaproject\\outputs\\executor-plan-20261111\\wb27-wb28.log | 自动政策 9 文件 + 视图 15 例 | 69 pass / 0 fail；视图 15/15 |
-| source | E:\\javaproject\\outputs\\executor-plan-20261111\\wb32-fault-matrix.log | 故障/恢复/停止 10 文件 | 145 tests / 145 pass / 0 fail |
-| source | E:\\javaproject\\outputs\\executor-plan-20261111\\wb33-security.log | 路径/HTTP/资源 5 文件 | 63 tests / 63 pass / 0 fail |
+| source | `<maintainer-local-evidence>/wb16-wb23.log` | 资源/统计/用量 13 文件 | 152 tests / 152 pass / 0 fail |
+| source | `<maintainer-local-evidence>/wb25-wb31.log` | 模板/通知/导出 12 文件 | 92 tests / 92 pass / 0 fail |
+| source | `<maintainer-local-evidence>/wb27-wb28.log` | 自动政策 9 文件 + 视图 15 例 | 69 pass / 0 fail；视图 15/15 |
+| source | `<maintainer-local-evidence>/wb32-fault-matrix.log` | 故障/恢复/停止 10 文件 | 145 tests / 145 pass / 0 fail |
+| source | `<maintainer-local-evidence>/wb33-security.log` | 路径/HTTP/资源 5 文件 | 63 tests / 63 pass / 0 fail |
 | source | gateway/workbench/test/recommendation-view.test.mjs + gateway/test/executor-modes-consistency.test.ts | WB10/WB12/WB24 | 12/12 与 3/3（本轮新增 4 + 3 例） |
-| source | `E:\javaproject\outputs\executor-plan-20261111\wb40-pairing.json`、`wb40-candidate-check.json` | release-wb40 两个 ZIP | `ok:true`、shared 785 全同、mismatched 0、清单互认 785/0 分歧、`problems:[]` |
-| installed | `E:\javaproject\outputs\executor-plan-20261111\wb41-pairing.json`、`wb41-candidate-check.json`、`wb41-installed-acceptance.log`、`wb41-installed-readiness.json` | `release-wb41b` 两个 ZIP + 解包后的隔离安装根 |`ok:true`、共用 798 文件全同、必需 11 项齐备、`problems:[]`；安装树内 `check-acceptance-matrix.mjs` exit 0；`readiness.mjs --json` 前后 `tasks.sqlite` 均不存在 |
+| source | `<maintainer-local-evidence>/wb40-pairing.json`、`wb40-candidate-check.json` | release-wb40 两个 ZIP | `ok:true`、shared 785 全同、mismatched 0、清单互认 785/0 分歧、`problems:[]` |
+| installed | `<maintainer-local-evidence>/wb41-pairing.json`、`wb41-candidate-check.json`、`wb41-installed-acceptance.log`、`wb41-installed-readiness.json` | `release-wb41b` 两个 ZIP + 解包后的隔离安装根 |`ok:true`、共用 798 文件全同、必需 11 项齐备、`problems:[]`；安装树内 `check-acceptance-matrix.mjs` exit 0；`readiness.mjs --json` 前后 `tasks.sqlite` 均不存在 |
 | source | `gateway/test/skill-sync.test.ts`（新例 `a packaged installation compares installed copies with its bundled skill`） | 包内自检参照 bundled | 9/9 通过；故意改一字节仍报 `SKILL.md` 漂移 |
-| installed | `E:\javaproject\outputs\executor-plan-20261111\wb40-installed-skill-check.json`、`wb40-upgrade-tar.log` | 升级到 release-wb40 的隔离根 `gateway-v0.7.1-plan20261111-wb40` | 解包 exit 0、`npm ci` 8393ms、`skill:check` exit 0（`sourceMode:"bundled"`、三副本 inSync）、doctor exit 0 |
-| installed | `E:\javaproject\outputs\executor-plan-20261111\wb40-rollback-doctor.log` | 回退到升级前目录 | doctor exit 0；旧包 `skill:check` 复现「脚本不存在」→ 回退回到原样。见 [WB37](WB37_PAIRED_RELEASE.md) §4 |
-| live（部分） | `E:\javaproject\outputs\executor-plan-20261111\live-010-state4.log`、`live-health.log`、`native-dump4.json` | 真实 WorkBuddy + `live-config/tasks-2.sqlite` | `live-accept-010`：原生认领 → 真实回合 → 写盘 `RESULT.md=TOTAL=11` → `report_received` → **`stop_unconfirmed`/`blocked`**（`call_f6f3bbab…` 无终态）。派工链路证明，验收闭环仍未达成；单槽被该任务占用。见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §3.5 |
+| installed | `<maintainer-local-evidence>/wb40-installed-skill-check.json`、`wb40-upgrade-tar.log` | 升级到 release-wb40 的隔离根 `gateway-v0.7.1-plan20261111-wb40` | 解包 exit 0、`npm ci` 8393ms、`skill:check` exit 0（`sourceMode:"bundled"`、三副本 inSync）、doctor exit 0 |
+| installed | `<maintainer-local-evidence>/wb40-rollback-doctor.log` | 回退到升级前目录 | doctor exit 0；旧包 `skill:check` 复现「脚本不存在」→ 回退回到原样。见 [WB37](WB37_PAIRED_RELEASE.md) §4 |
+| live（部分） | `<maintainer-local-evidence>/live-010-state4.log`、`live-health.log`、`native-dump4.json` | 真实 WorkBuddy + `live-config/tasks-2.sqlite` | `live-accept-010`：原生认领 → 真实回合 → 写盘 `RESULT.md=TOTAL=11` → `report_received` → **`stop_unconfirmed`/`blocked`**（`call_f6f3bbab…` 无终态）。派工链路证明，验收闭环仍未达成；单槽被该任务占用。见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §3.5 |
 | source | `gateway/test/dsh-adapter.test.ts`（+3 例）、`outputs/codex-executor-plan-review-20261111/r1-dsh-adapter.log` | R1：共享 DSH 入口的 CommandSpec 准入 | 自由文本/越界 cwd 在 `TaskApplicationService.send` 内被拒（`prompts:0, selections:0`、任务与 baseline 不新增）；合法 CommandSpec 仍派工。40/40 通过 |
 | source | `gateway/test/readiness-readonly.test.ts`（7/7）、`outputs/codex-executor-plan-review-20261111/readiness-write.mjs` 复跑 | R2：只读诊断不建库 | 空目录真实 probe 后 `afterDatabaseExists:false`、`files:[]`；非 SQLite 文件字节不变；并发只起一次子进程 |
 | source | `gateway/test/readiness-readonly.test.ts` 的 `probeEnvironment` 用例、`outputs/codex-executor-plan-review-20261111/r3-probe-binding.mjs` | R3：探针绑定调用方配置 | `selected`/`conflicted` 都探测被选实例（`dataRoot E:\selected-instance`）；不传 `config` 时 `ENV_MISSING`，无隐式继承 |

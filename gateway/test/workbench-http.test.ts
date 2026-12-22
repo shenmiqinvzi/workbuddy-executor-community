@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import type { Config } from "../src/config.js";
 import { TaskCoordinator, runEvidenceDigestOf } from "../src/coordinator.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
@@ -391,7 +392,7 @@ test("workbench entry subprocess resolves the default runs directory next to the
   const { execFileSync } = await import("node:child_process");
   const seedScript = path.join(dir, "seed.mjs");
   // Windows ESM imports need file:// URLs for absolute paths.
-  const distUrl = (module: string) => `file:///${path.join(process.cwd(), "dist", module).replaceAll("\\", "/")}`;
+  const distUrl = (module: string) => pathToFileURL(path.join(process.cwd(), "dist", module)).href;
   fs.writeFileSync(seedScript, `
     import fs from "node:fs";
     import path from "node:path";

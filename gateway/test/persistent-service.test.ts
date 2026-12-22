@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { loadConfig, type Config } from "../src/config.js";
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskStore, type TaskState } from "../src/task-store.js";
 import { TaskConvergence } from "../src/task-convergence.js";
 import { TaskCoordinator } from "../src/coordinator.js";
@@ -434,7 +435,7 @@ test('native model rejection blocks the task before any claim and permits a corr
 
 function fixture(t: { after: (fn: () => void) => void }, sessionId = "worker-session") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-persistent-unit-"));
-  const config: Config = { ...loadConfig(), backend: "desktop-queue", dbFile: path.join(dir, "data", "tasks.sqlite"), runsDir: path.join(dir, "data", "runs"), workbuddyConfigDir: dir };
+  const config: Config = { ...loadIsolatedConfig(dir), backend: "desktop-queue", dbFile: path.join(dir, "data", "tasks.sqlite"), runsDir: path.join(dir, "data", "runs"), workbuddyConfigDir: dir };
   const native = new DatabaseSync(path.join(dir, "workbuddy.db"));
   native.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY, cwd TEXT, is_playground INTEGER, deleted_at INTEGER)");
   native.prepare("INSERT INTO sessions VALUES (?, ?, 1, NULL)").run(sessionId, dir);

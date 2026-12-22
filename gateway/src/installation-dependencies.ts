@@ -131,8 +131,8 @@ export function diagnoseInstallationDependencies(input: DependencyInput): Depend
   const probes = input.probes ?? {};
   const rows: DependencyProbe[] = [];
 
-  rows.push(row("node_version", "Node.js >= 22.13.0", true, supportedNode(node) ? "ok" : "mismatch", `This process runs Node ${node}.`, {
-    observed: node, expected: ">=22.13.0", remediation: supportedNode(node) ? null : "Install Node.js 22.13.0 or newer and re-run the deployment step.",
+  rows.push(row("node_version", "Node.js >= 24.0.0", true, supportedNode(node) ? "ok" : "mismatch", `This process runs Node ${node}.`, {
+    observed: node, expected: ">=24.0.0", remediation: supportedNode(node) ? null : "Install Node.js 24.0.0 or newer and re-run the deployment step.",
   }));
   rows.push(row("platform", "Windows", true, platform === "win32" ? "ok" : "mismatch", "This deployment release is verified on Windows only.", {
     observed: platform, expected: "win32", remediation: platform === "win32" ? null : "Use the Windows machine that will host the installation; other platforms are unverified.",

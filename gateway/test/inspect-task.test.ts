@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { loadConfig } from '../src/config.js';
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskStore } from '../src/task-store.js';
 import { RunJournal } from '../src/run-journal.js';
 import { inspectTask } from '../src/inspect-task.js';
@@ -12,7 +12,7 @@ import { resultForDetail } from '../src/brief-result.js';
 
 test('offline inspector discovers an unsubmitted result without creating or changing anything', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbuddy-inspect-'));
-  const config = { ...loadConfig(), dbFile: path.join(dir, 'tasks.sqlite'), runsDir: path.join(dir, 'runs') };
+  const config = { ...loadIsolatedConfig(dir), dbFile: path.join(dir, 'tasks.sqlite'), runsDir: path.join(dir, 'runs') };
   const store = new TaskStore(config.dbFile);
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const attemptId = RunJournal.newId();
@@ -42,13 +42,13 @@ test('offline inspector discovers an unsubmitted result without creating or chan
 
 test('offline inspector fails closed for a missing store without creating its parent', () => {
   const parent = path.join(os.tmpdir(), `missing-${RunJournal.newId()}`);
-  assert.throws(() => inspectTask({ ...loadConfig(), dbFile: path.join(parent, 'tasks.sqlite') }, 'task'));
+  assert.throws(() => inspectTask({ ...loadIsolatedConfig(parent), dbFile: path.join(parent, 'tasks.sqlite') }, 'task'));
   assert.equal(fs.existsSync(parent), false);
 });
 
 test('a changed result file never inherits authentication from an older report digest', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbuddy-inspect-digest-'));
-  const config = { ...loadConfig(), dbFile: path.join(dir, 'tasks.sqlite'), runsDir: path.join(dir, 'runs') };
+  const config = { ...loadIsolatedConfig(dir), dbFile: path.join(dir, 'tasks.sqlite'), runsDir: path.join(dir, 'runs') };
   const store = new TaskStore(config.dbFile);
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const attemptId = RunJournal.newId();

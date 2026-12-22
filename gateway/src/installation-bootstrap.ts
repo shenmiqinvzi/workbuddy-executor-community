@@ -167,7 +167,7 @@ export function planInstallationBootstrap(input: BootstrapInput): { installRoot:
   const npm = input.npmExecutable ?? (platform === "win32" ? "npm.cmd" : "npm");
   const blockers: BootstrapBlocker[] = [];
   if (!exists(installRoot)) blockers.push({ id: "install_root", detail: `${installRoot} does not exist.`, remediation: "Unpack the release archive first; this step installs into an existing root." });
-  if (!supportedNode(node)) blockers.push({ id: "node_version", detail: `Node ${node} is older than the required 22.13.0.`, remediation: "Install Node.js 22.13.0 or newer, then re-run; npm from an older Node cannot build this release." });
+  if (!supportedNode(node)) blockers.push({ id: "node_version", detail: `Node ${node} is older than the required 24.0.0.`, remediation: "Install Node.js 24.0.0 or newer, then re-run; npm from an older Node cannot build this release." });
   const manifest = path.join(installRoot, "package.json");
   const lockfile = path.join(installRoot, "package-lock.json");
   if (!exists(manifest)) blockers.push({ id: "package_json", detail: "package.json is missing.", remediation: "Point --install-root at the unpacked gateway directory that contains package.json." });

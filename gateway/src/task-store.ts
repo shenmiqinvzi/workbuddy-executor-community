@@ -644,6 +644,12 @@ export class TaskStore {
    * Read-only: it writes nothing, never repairs stored timestamps and never
    * touches the filesystem.
    */
+  listRecentTasks(limit: number): StoredTask[] {
+    const bounded = Math.min(Math.max(Math.floor(limit), 1), 500);
+    const rows = this.db.prepare("SELECT * FROM tasks ORDER BY created_at DESC, task_id DESC LIMIT ?").all(bounded) as Array<Record<string, unknown>>;
+    return rows.reverse().map(rowToTask);
+  }
+
   listTasksByCreatedCursor(options: { limit: number; afterTaskId?: string }): { tasks: StoredTask[]; anchorFound: boolean } {
     const bounded = Math.min(Math.max(Math.floor(options.limit), 1), 500);
     if (options.afterTaskId === undefined) {

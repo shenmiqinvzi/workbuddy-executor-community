@@ -89,7 +89,7 @@ const config = {
 
 const { DatabaseSync } = await import("node:sqlite");
 /** Windows requires file:// URLs for absolute-path dynamic imports. */
-const distImport = relative => import(new URL(relative, new URL(`file:///${path.join(gatewayRoot, "dist", "_").replaceAll("\\", "/")}`)));
+const distImport = relative => import(new URL(relative, new URL("../dist/", import.meta.url)));
 const storeModule = await distImport("task-store.js");
 const serviceModule = await distImport("task-application-service.js");
 const coordinatorModule = await distImport("coordinator.js");

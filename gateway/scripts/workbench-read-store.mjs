@@ -68,7 +68,7 @@ export function openWorkbenchReadStore(file, options = {}) {
      * exactly like the gateway does. Without this binding the projection threw
      * and every honest answer became null. */
     store.collaboration = context.collaboration;
-    for (const name of ['get', 'listAttempts', 'listTaskEvents', 'listSelectionObservations', 'listTasksByCreatedCursor', 'hasTaskAfterCursor'])
+    for (const name of ['get', 'listAttempts', 'listTaskEvents', 'listSelectionObservations', 'listTasksByCreatedCursor', 'listRecentTasks', 'hasTaskAfterCursor'])
         store[name] = (...args) => TaskStore.prototype[name].apply(context, args);
     /** Saved resource views, computed by the same validated queries the gateway
      * serves. Nothing here constructs a store: no table, salt, connection or

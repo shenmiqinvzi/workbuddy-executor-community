@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { TaskStore } from "../src/task-store.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
 import { TaskCoordinator } from "../src/coordinator.js";
-import { loadConfig } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { WorkBuddyClient } from "../src/workbuddy-client.js";
 import { configuredDshCoordinator } from "../src/dsh-runtime.js";
 import { DshTaskCoordinator } from "../src/dsh-coordinator.js";
@@ -70,7 +70,7 @@ function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenM
 test("DSH plans use their dispatch policy when WorkBuddy has a different default attempt limit", async t => {
   const f = fixture(t);
   const db = new DatabaseSync(f.store.file); db.prepare("DELETE FROM collaboration_policy").run(); db.close();
-  const config = { ...loadConfig(), maxTaskAttempts: 1, dbFile: f.store.file, runsDir: f.runs };
+  const config = { ...loadIsolatedConfig(path.dirname(f.store.file)), maxTaskAttempts: 1, dbFile: f.store.file, runsDir: f.runs };
   const wb = new TaskCoordinator(config, f.store, new WorkBuddyClient(config));
   assert.notEqual(wb.modelPolicy().version, f.coordinator.policy().version);
   const service = new TaskApplicationService(wb, 1, f.runs, f.coordinator);
@@ -554,7 +554,7 @@ function absentWrites(file: string) {
 
 test("the shared DSH entry refuses a free-text check before any native preparation", async t => {
   const f = fixture(t), contract = f.contract("dsh-prose", [{ id: "prose", kind: "command", definition: "run arbitrary prose" }]);
-  const config = { ...loadConfig(), dbFile: f.store.file, runsDir: f.runs };
+  const config = { ...loadIsolatedConfig(path.dirname(f.store.file)), dbFile: f.store.file, runsDir: f.runs };
   const service = new TaskApplicationService(new TaskCoordinator(config, f.store, new WorkBuddyClient(config)), 2, f.runs, f.coordinator);
   await assert.rejects(service.send({ taskId: contract.taskId, objective: contract.objective, contract, workspace: f.dir, sessionId: "original-session" }), { code: "COMMAND_SPEC_REQUIRED" });
   assert.deepEqual(f.counts(), { prompts: 0, selections: 0 });

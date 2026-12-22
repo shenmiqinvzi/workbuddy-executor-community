@@ -3,9 +3,9 @@
 // It prepares no model, starts no desktop app and mutates no session. It does
 // start one short-lived MCP process to answer the first two layers from here;
 // when that probe cannot run, those layers say so instead of claiming ready.
-const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
-  console.error('Node.js >=22.13.0 is required.'); process.exit(1);
+const major = Number(process.versions.node.split('.')[0]);
+if (major < 24) {
+  console.error('Node.js >=24.0.0 is required.'); process.exit(1);
 }
 const ORIGIN = 'scripts/readiness.mjs';
 try {

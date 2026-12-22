@@ -6,6 +6,8 @@
 
 项目正在整理开放协作入口；统一开源许可证尚待明确，来源与授权事实见 [授权和许可说明](AUTHORIZATION.md)。本仓库是面向社区的公开版本。
 
+> Windows 用户可按[上手指引](docs/ONBOARDING.md)从源码启动只读工作台。部署网关 ZIP、连接 Codex MCP 或运行桌面窗口请看 [Windows 安装手册](gateway/docs/INSTALL_WINDOWS.md)。
+
 ## 当前状态（唯一现状入口）
 
 下面这些文档按日期记录当时的进展；**当前总表只有一处**——[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)（53 项，逐项写明判据、可观察子断言、证据维度与下一步）。历史文档保留原文与日期，不再充当当前结论。
@@ -13,7 +15,8 @@
 | 你需要 | 入口 |
 |---|---|
 | 53 项验收现状、证据与缺口 | [ACCEPTANCE_MATRIX.md](docs/forward/ACCEPTANCE_MATRIX.md) |
-| 本轮交付范围与未覆盖 | [交付报告](docs/forward/DELIVERY_REPORT_20261111.md) |
+| 干净检出、配对包与解包启动验证 | [Windows 部署验证](docs/forward/CLEAN_DEPLOYMENT_VERIFICATION.md) |
+| 本轮交付范围与未覆盖 | [交付报告](docs/archive/DELIVERY_REPORT_20261111.md) |
 | 冻结候选与全绿证据 | [WB36 冻结候选](docs/forward/WB36_FREEZE_CANDIDATE.md) |
 | 网关 / 桌面 / 技能配对包 | [WB37 配对包](docs/forward/WB37_PAIRED_RELEASE.md) |
 | 安装、升级、回退与排障 | [使用与维护手册](docs/forward/WB40_USER_AND_MAINTAINER_MANUAL.md) |
@@ -49,7 +52,7 @@
 
 - 通过 Windows desktop-queue 连接 WorkBuddy，提供技能、网关源码和验证记录。
 - 以稳定任务身份派工、监督、同任务返工及独立验收；相同初始请求复用，冲突请求拒绝。
-- 新任务先展示可用模型与已知费用，由用户选择并确认；无固定模型或默认免费要求。可主动设置免费限定，旧任务限制保留，不擅自切换模型。完整面板选择器仍待 T7。
+- 新任务先展示可用模型与已知费用，由用户选择并确认；无固定模型或默认免费要求。可主动设置免费限定，旧任务限制保留，不擅自切换模型。桌面面板准备与手动派工见下文 T7A/T7B。
 - 观察原生停止证据、限制执行期限和返工轮次；报告收到不等于已停止或已验收。
 - 对引用的验证记录、报告身份和当前源码进行复核；覆盖边界见 [保障清单](gateway/docs/workbuddy-executor-audit.md)。
 
@@ -79,7 +82,7 @@
 
 T7B 在独立桌面外壳中增加任务约定、明确模型选择、原生确认与唯一派工回执。普通浏览器继续只读；派工默认关闭，需核验现代网关部署后显式启用。源码与合成实窗验证不代表个人安装已升级，也不替代真实模型补验。
 
-本分支已完成 T1/T2：统一只读任务查询、本地 HTTP、持久事件与 revision；阶段响应为 `workbuddy-executor/stage-2`，完整 vNext 契约仍待实现。接口详情及未知字段见[阶段说明](docs/WORKBENCH_STAGE_HTTP.md)。HTTP 没有派工、取消或验收写入口；export/workspaces 仍为 501。MCP 现有执行与同步入口保持兼容，纯查询不触发派工或同步。
+本分支已完成 T1/T2：统一只读任务查询、本地 HTTP、持久事件与 revision；HTTP 阶段响应为 `workbuddy-executor/stage-2`（契约侧已支持 `vnext-1`/`vnext-2`）。接口详情及未知字段见[阶段说明](docs/WORKBENCH_STAGE_HTTP.md)。HTTP 没有派工、取消或验收写入口；export/workspaces 仍为 501。MCP 现有执行与同步入口保持兼容，纯查询不触发派工或同步。
 
 T4A 持久准入/共享容量与 T4B 原操作恢复/人工关闭已随前序依赖合入主干，见[集成交付记录](docs/T4_COMPLETION_2026-10-27.md)。WorkBuddy 原队列恢复和 DSH 正常交付已有本机真实验收，积分链路有真实只读证据。[T5 文件保护](docs/T5_WORKSPACE_PROTECTION.md)及[T6 独立审查](docs/T6_INDEPENDENT_REVIEW.md)均已交付源码和两端本机关键真实补验；T6 的不可变 review、独立检查及最终接受已随 [PR #17](https://github.com/shenmiqinvzi/workbuddy-executor-community/pull/17)合入主干，见[交付记录](docs/T6_COMPLETION_2026-10-29.md)和[脱敏补验摘要](docs/T6_LIVE_ACCEPTANCE_2026-10-28.md)。完整 token 统计、T7 交互和正式发布部署仍待独立交付。源码合并不自动部署，历史样本不替代当前提交验证。前端与异机分别由 Issue #6/#3 跟踪，当前证据见[开发进度](docs/PROGRESS.md)。
 

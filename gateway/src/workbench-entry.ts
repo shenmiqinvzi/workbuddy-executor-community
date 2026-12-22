@@ -1,3 +1,4 @@
+import { masterFile, listMasters } from "./master-tasks.js";
 /**
  * Composition root for stage-2 task reads and optional quota observations.
  *
@@ -128,6 +129,7 @@ async function serveFull(config: Config): Promise<void> {
   let credit: WorkBuddyCreditBalanceCollector | undefined;
   const server = new WorkbenchHttpServer({
     service,
+    masterTasks: { list: () => listMasters(masterFile(config.dbFile)) },
     statistics,
     productivity: productivity.sources,
     // L07: the saved automation policy, its revisions, recorded decisions and the

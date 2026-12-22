@@ -116,7 +116,7 @@ test('an unverified architecture and an unsigned release are stated as such', t 
   assert.ok(linux.unknown.includes('dotnet_desktop_runtime') === false, 'an injected probe still answers for its own runtime');
   assert.equal(linux.blocksInstall, true);
 
-  const stale = diagnoseInstallationDependencies({ ...f.options, nodeVersion: '22.12.0' });
+  const stale = diagnoseInstallationDependencies({ ...f.options, nodeVersion: '23.11.0' });
   assert.equal(stale.probes.find(probe => probe.id === 'node_version')?.status, 'mismatch');
   assert.ok(stale.gaps.some(item => item.id === 'node_version'));
 });

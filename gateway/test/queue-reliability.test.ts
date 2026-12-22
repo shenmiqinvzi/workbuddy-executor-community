@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { loadConfig, type Config } from '../src/config.js';
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { DesktopQueue } from '../src/desktop-queue.js';
 import { TaskStore } from '../src/task-store.js';
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
@@ -16,7 +17,7 @@ import { WorkspaceWorkers } from '../src/workspace-workers.js';
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-reliability-'));
-  const config: Config = { ...loadConfig(), backend: 'desktop-queue', dbFile: path.join(dir, 'tasks.sqlite'), workbuddyConfigDir: dir, runsDir: path.join(dir, 'runs') };
+  const config: Config = { ...loadIsolatedConfig(dir), backend: 'desktop-queue', dbFile: path.join(dir, 'tasks.sqlite'), workbuddyConfigDir: dir, runsDir: path.join(dir, 'runs') };
   const native = new DatabaseSync(path.join(dir, 'workbuddy.db'));
   native.exec('CREATE TABLE sessions(id TEXT PRIMARY KEY, cwd TEXT, is_playground INTEGER, deleted_at INTEGER)');
   native.prepare('INSERT INTO sessions VALUES (?, ?, 1, NULL)').run('session', dir);

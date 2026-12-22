@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadConfig } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskCoordinator, runEvidenceDigestOf } from "../src/coordinator.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
 import { commandSpec } from "./support/command-spec.js";
@@ -28,7 +28,7 @@ class SnapshotClient extends WorkBuddyClient {
 
 test("two service instances reuse one task identity and dispatch only once", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-task-service-send-"));
-  const config = { ...loadConfig(), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
   const firstStore = new TaskStore(config.dbFile);
   const secondStore = new TaskStore(config.dbFile);
   t.after(() => { secondStore.close(); firstStore.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -45,7 +45,7 @@ test("two service instances reuse one task identity and dispatch only once", asy
 
 test("separate entry point services agree and never offer review actions before matching stop proof", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-task-service-"));
-  const config = { ...loadConfig(), backend: "desktop-queue" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-queue" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
   const firstStore = new TaskStore(config.dbFile);
   const secondStore = new TaskStore(config.dbFile);
   t.after(() => { secondStore.close(); firstStore.close(); fs.rmSync(dir, { recursive: true, force: true }); });

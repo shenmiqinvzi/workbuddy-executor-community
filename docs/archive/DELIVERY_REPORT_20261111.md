@@ -1,7 +1,10 @@
 # 交付报告 · 2026-11-11（本轮收口）
 
-对象：`workbuddy-executor`（技能 + 网关 + 桌面）按 `E:\javaproject\workbuddy-product-plan-20261110` 规划包推进的结果。
-工作树：`E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111`，分支 `feat/executor-plan-20261111`，基线 `0919201`，**未提交、未推送**。
+> [!NOTE]
+> 本文保留 2026-11-11 当时的收口快照（如“未提交、未推送”“首轮无 `accept_task`”与当时的 `1563 tests` 统计）。后续进展与当前唯一现状请以 [README.md](../../README.md) 和 [ACCEPTANCE_MATRIX.md](../forward/ACCEPTANCE_MATRIX.md) 为准。
+
+对象：`workbuddy-executor`（技能 + 网关 + 桌面）按 `workbuddy-product-plan-20261110` 规划包推进的结果。
+工作树：`<worktree>/R-executor-plan-20261111`，分支 `feat/executor-plan-20261111`，基线 `0919201`，**未提交、未推送**。
 
 ## 1. 一句话结论
 
@@ -50,7 +53,7 @@
 
 结论：安装链路与窗口启动链路的失败都是**可解释的阶段性失败**，不是白屏或静默退出；
 但面板本体未渲染（本会话拿不到 WebView2 控制器），因此 window 只记部分证据。
-详见 [WB35_WB38_INSTALLED_AND_WINDOW.md](WB35_WB38_INSTALLED_AND_WINDOW.md)。
+详见 [WB35_WB38_INSTALLED_AND_WINDOW.md](../forward/WB35_WB38_INSTALLED_AND_WINDOW.md)。
 
 ### 4.1 真实原生派工（live 部分，2026-11-11 下午）
 
@@ -67,7 +70,7 @@
 | 429 / 代理 502 / 无报告 → 三种都 `blocked` 且 `No automatic resend` | `live-w3-*`、`live-w5-*`、`live-w7-*` |
 | 取消写入 cancellation 并只对本 task/attempt/session 发原生取消 | `live-cancel7.log` |
 
-**没有一次走到 `accept_task`**：本机系统代理 `127.0.0.1:7890` 在上游模型流上间歇返回 502（`socket hang up`），provider 侧同时给 429。这是环境条件，不是源码缺陷；网络恢复后按 [WB35_LIVE_NATIVE_RUN.md](WB35_LIVE_NATIVE_RUN.md) 第 5 节可原样复跑。
+**没有一次走到 `accept_task`**：本机系统代理 `127.0.0.1:7890` 在上游模型流上间歇返回 502（`socket hang up`），provider 侧同时给 429。这是环境条件，不是源码缺陷；网络恢复后按 [WB35_LIVE_NATIVE_RUN.md](../forward/WB35_LIVE_NATIVE_RUN.md) 第 5 节可原样复跑。
 
 ## 5. 交付物
 

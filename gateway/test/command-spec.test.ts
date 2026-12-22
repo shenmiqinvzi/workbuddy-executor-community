@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadConfig, type Config } from "../src/config.js";
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskCoordinator } from "../src/coordinator.js";
 import { TaskStore } from "../src/task-store.js";
 import { COMMAND_SPEC_EXAMPLE, admitCommandSpecs, commandSpecAdmissionMessage, insideDirectory, parseCommandSpec } from "../src/command-spec.js";
@@ -134,7 +135,7 @@ class RefusingClient extends WorkBuddyClient {
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-command-spec-"));
-  const config: Config = { ...loadConfig(), backend: "desktop-acp", dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), tokenFile: path.join(dir, "unused-credentials.json"), workbuddyConfigDir: path.join(dir, "fake-workbuddy") };
+  const config: Config = { ...loadIsolatedConfig(dir), backend: "desktop-acp", dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), tokenFile: path.join(dir, "unused-credentials.json"), workbuddyConfigDir: path.join(dir, "fake-workbuddy") };
   const store = new TaskStore(config.dbFile);
   const client = new RefusingClient(config);
   const coordinator = new TaskCoordinator(config, store, client);

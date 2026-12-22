@@ -18,7 +18,8 @@ import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { loadConfig, type Config } from "../src/config.js";
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { DesktopQueue } from "../src/desktop-queue.js";
 import { TaskStore } from "../src/task-store.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
@@ -37,7 +38,7 @@ const SESSION = "authz-session";
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-authz-"));
   const config: Config = {
-    ...loadConfig(),
+    ...loadIsolatedConfig(dir),
     backend: "desktop-queue",
     dbFile: path.join(dir, "tasks.sqlite"),
     workbuddyConfigDir: dir,

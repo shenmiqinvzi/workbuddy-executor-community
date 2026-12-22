@@ -15,6 +15,7 @@ import { runtimeVersion } from "./runtime-version.js";
 import { progressDelta } from "./progress-summary.js";
 import { registerTaskProjectionTool } from "./task-view-reader.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
+import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
 // text), but every entry must parse as the five-field spec before dispatch.
@@ -50,6 +51,20 @@ const timeout = z.number().int().positive().max(86_400).optional();
 const taskId = z.string().min(1).max(200);
 const operation = { operationId: z.string().min(1).max(512).optional(), expectedRevision: z.string().min(1).nullable().optional(), expectedAttemptId: z.string().min(1).nullable().optional() };
 const detail = z.enum(["full", "brief"]).optional().default("brief").describe("full preserves complete records. brief omits repeated goals/history/logs and clips the latest report to 2000 characters, while retaining identity, blockers and artifact paths. Brief summaries are not acceptance evidence.");
+
+server.tool("workbuddy_save_master_task", "Save the local collaboration result the user asked to display: a master task, explicitly associated task IDs and roles, and Codex's checked excerpts and final summary. Do not copy the whole chat. This does not dispatch or accept tasks. Reuse id to update; supplied subtasks replace the entire list.", {
+  id: z.string().min(1).max(200).describe("Stable master task ID; reuse to update."),
+  title: z.string().min(1).max(500).optional(),
+  objective: z.string().min(1).max(20000).optional(),
+  subtasks: z.array(z.object({
+    taskId: z.string().min(1).max(200),
+    role: z.string().min(1).max(5000),
+    resultExcerpt: z.string().min(1).max(20000).optional().describe("Brief result excerpt checked by Codex."),
+  }).strict()).max(2).optional(),
+  summary: z.string().min(1).max(100000).nullable().optional().describe("Codex's final summary, or null while pending."),
+}, input => guard(async () => ({ ok: true, masterTask: saveMaster(masterFile(config.dbFile), input) }), "full"));
+
+server.tool("workbuddy_list_master_tasks", "Read saved local collaboration master tasks and their explicitly linked task IDs and summaries. Does not synchronize, dispatch or accept tasks.", {}, () => guard(async () => ({ ok: true, masterTasks: listMasters(masterFile(config.dbFile)) }), "full"));
 
 server.tool("workbuddy_health", "Probe the configured transport. Online means a connection is available; it does not prove login, model/skill availability, desktop visibility or task success.", { sessionId: z.string().optional(), detail }, ({ sessionId, detail }) => guard(async () => healthReport({ config, client, sessionId }), detail));
 
@@ -141,7 +156,7 @@ server.tool("workbuddy_reconcile_report", "Restore an existing authenticated, on
 }, ({detail,...input})=>guard(()=>tasks.reconcileReport(input),detail));
 
 server.tool("workbuddy_respond_task", "Respond to an active WorkBuddy permission or form request. Only offered single-action permission choices are accepted; never grants permanent access. Use submit with content for elicitation.", {
-  taskId, decision: z.enum(["allow_once", "reject_once", "cancel", "submit"]), content: z.record(z.unknown()).optional(),
+  taskId, decision: z.enum(["allow_once", "reject_once", "cancel", "submit"]), content: z.record(z.string(), z.unknown()).optional(),
 }, ({ taskId, decision, content }) => guard(async () => {
   try { return await tasks.respond(taskId, decision, content); }
   catch (error) {

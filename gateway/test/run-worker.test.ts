@@ -7,14 +7,14 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
-import { loadConfig } from "../src/config.js";
+import { buildIsolatedEnv, loadIsolatedConfig } from "./support/isolated-env.js";
 import { DurableRuns, RunJournal, writePrivateJson } from "../src/run-journal.js";
 import { acquireSessionLease, classifyResult, runWorker, type WorkerTransport } from "../src/run-worker.js";
 
 function fixture(t: { after(fn: () => void): void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wb-worker-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const config = { ...loadConfig(), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "desktop") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "desktop") };
   const id = RunJournal.newId();
   const journal = new RunJournal(config.runsDir, id);
   writePrivateJson(path.join(journal.dir, "request.json"), { attemptId: id, taskId: "test-task", prompt: "Create output", workspace: dir, sessionId: "desktop-test", timeoutSeconds: 5 });
@@ -150,7 +150,7 @@ test("an actual detached worker survives its launcher exiting and writes its fin
   fs.rmSync(path.join(journal.dir, "request.json")); // DurableRuns owns initial reservation below.
   const moduleUrl = new URL("../dist/run-journal.js", import.meta.url).href;
   const code = `import {DurableRuns} from ${JSON.stringify(moduleUrl)}; import {loadConfig} from ${JSON.stringify(new URL("../dist/config.js", import.meta.url).href)}; await new DurableRuns(loadConfig()).start(${JSON.stringify(request)});`;
-  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, WORKBUDDY_BACKEND: "desktop-acp", WORKBUDDY_CONFIG_DIR: config.workbuddyConfigDir, WORKBUDDY_DB_FILE: config.dbFile, WORKBUDDY_RUNS_DIR: config.runsDir, WORKBUDDY_ACP_PERMISSION_MODE: "deny" } });
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env: buildIsolatedEnv(config.workbuddyConfigDir, { WORKBUDDY_BACKEND: "desktop-acp", WORKBUDDY_CONFIG_DIR: config.workbuddyConfigDir, WORKBUDDY_DB_FILE: config.dbFile, WORKBUDDY_RUNS_DIR: config.runsDir, WORKBUDDY_ACP_PERMISSION_MODE: "deny" }) });
   const reconnected = new DurableRuns(config);
   try { await until(() => journal.snapshot()?.status === "needs_review"); }
   catch (error) { assert.fail(`${String(error)}; snapshot=${JSON.stringify(journal.snapshot())}; promptCount=${promptCount}`); }

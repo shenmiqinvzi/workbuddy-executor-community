@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { buildIsolatedEnv } from "./support/isolated-env.js";
 
 const GATEWAY = path.resolve(import.meta.dirname, '..');
 
@@ -17,13 +18,11 @@ function runHost(databasePath: string, configDir: string) {
             cwd: GATEWAY,
             encoding: 'utf8',
             timeout: 60_000,
-            env: {
-                ...process.env,
+            env: buildIsolatedEnv(configDir, {
                 WORKBUDDY_CONFIG_DIR: configDir,
                 WORKBUDDY_DB_FILE: databasePath,
                 WORKBUDDY_DESKTOP_DISPATCH_ENABLED: '0',
-                WORKBUDDY_DSH_ENABLED: '0',
-            },
+            }),
         });
         return { code: 0, stdout, stderr: '' };
     } catch (error) {
@@ -48,7 +47,7 @@ test('F-FIRST-RUN-1 a missing database is refused with the variable and the init
 test('F-FIRST-RUN-2 init-state creates the database once and refuses to touch it again', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-init-state-'));
     const databasePath = path.join(home, 'state', 'tasks.sqlite');
-    const env = { ...process.env, WORKBUDDY_CONFIG_DIR: home, WORKBUDDY_DB_FILE: databasePath };
+    const env = buildIsolatedEnv(home, { WORKBUDDY_CONFIG_DIR: home, WORKBUDDY_DB_FILE: databasePath });
 
     const created = execFileSync(process.execPath, ['scripts/init-state.mjs'], { cwd: GATEWAY, encoding: 'utf8', env, timeout: 60_000 });
     const report = JSON.parse(created);

@@ -90,7 +90,7 @@ export function renderDesktopControls(record,{refresh}) {
     const reviewSubmit=el('button',{class:'button dispatch-primary task-control-submit',type:'button',onclick:()=>void submit('review')},'核对独立审查');
     reviewPanel.append(el('p',{class:'task-controls-note'},'请先在项目中阅读实际交付文件并完成必要检查，再逐项记录真实判断。原约定中的命令会在确认后运行。'),requirementsList,el('label',{for:'control-review-files'},'已检查文件（每行一个）'),reviewFiles,el('label',{for:'control-review-note'},'独立检查说明'),reviewNote,reviewSubmit);
     const buttons=new Map();let busy=false,receipts=[],requirements=[],observeButton;
-    function setBusy(value){busy=value;for(const [kind,button] of buttons)button.disabled=value||receipts.some(r=>r.kind===kind&&r.state!=='rejected'&&(kind!=='review'||r.state!=='succeeded'||r.revision===revision));feedback.disabled=value;feedbackSubmit.disabled=value||Boolean(buttons.get('rework')?.disabled);reviewSubmit.disabled=value||Boolean(buttons.get('review')?.disabled);reviewPanel.querySelectorAll('textarea,select').forEach(control=>control.disabled=value);if(observeButton)observeButton.disabled=value;}
+    function setBusy(value){busy=value;root.dataset.busy=String(value);for(const [kind,button] of buttons)button.disabled=value||receipts.some(r=>r.kind===kind&&r.state!=='rejected'&&(kind!=='review'||r.state!=='succeeded'||r.revision===revision));feedback.disabled=value;feedbackSubmit.disabled=value||Boolean(buttons.get('rework')?.disabled);reviewSubmit.disabled=value||Boolean(buttons.get('review')?.disabled);reviewPanel.querySelectorAll('textarea,select').forEach(control=>control.disabled=value);if(observeButton)observeButton.disabled=value;}
     function describe(receipt) {
         if(receipt.state==='succeeded')return receipt.kind==='cancel'?(view.remoteStopped===true?'原生停止已确认。':'停止请求已提交，更新执行状态以确认原生停止。'):receipt.kind==='rework'?'返工请求已提交，请更新执行状态。':receipt.kind==='review'?'独立审查已保存，请查看检查结果。':'验收操作已提交，请刷新任务查看结果。';
         return receipt.message||messages[receipt.state]||'操作状态待核查。';
@@ -116,12 +116,15 @@ export function renderDesktopControls(record,{refresh}) {
         finally {if(root.isConnected)setBusy(false);}
     }
     async function poll(requestId) {
+        root.dataset.polling='true';
+        try {
         for(let count=0;count<30&&root.isConnected;count++) {
             await new Promise(resolve=>setTimeout(resolve,2000));if(!root.isConnected)return;
             try {const receipt=await desktopRequest('control_status',{requestId});if(!receipt)throw Error('原回执暂不可用。');status.textContent=describe(receipt);if(!['requested','started'].includes(receipt.state)){await loadReceipts();if(receipt.state==='succeeded')await refresh(taskId);return;}}
             catch(error){status.textContent=error.message||'回执暂不可用，请稍后查询。';return;}
         }
         if(root.isConnected)status.textContent='操作仍在处理中。可稍后更新原任务状态。';
+        } finally { root.dataset.polling='false'; }
     }
     async function submit(kind) {
         if(busy)return;

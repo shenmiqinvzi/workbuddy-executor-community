@@ -75,11 +75,14 @@ async function fixture() {
   }
   for (const name of ["operation-recovery", "recovery-console", "recovery-cli", "run-evidence"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; }
   files["bin/workbuddy-recovery.cmd"] = "@echo off\n"; files["docs/OPERATION_RECOVERY.md"] = "Recovery guide\n";
+  files["docs/DUAL_EXECUTOR.md"] = "# Dual executor\n";
+  files["src/master-tasks.ts"] = "export {};\n";
+  files["dist/master-tasks.js"] = "export {};\n";
   files["src/workspace-protection.ts"] = "export {};\n"; files["dist/workspace-protection.js"] = "export {};\n"; files["dist/workspace-protection.d.ts"] = "export {};\n";
   files["scripts/dsh-host-check.mjs"] = "// isolated host verification fixture\n";
   files["scripts/plan.mjs"] = "// local plan authorization fixture\n";
   files["scripts/resource-source-acceptance.mjs"] = "// read-only real-source acceptance fixture\n";
-  for (const name of ["candidate-installation", "delivery-baseline", "live-acceptance-fixture", "automation"]) files[`scripts/${name}.mjs`] = "// read-only delivery tool fixture\n";
+  for (const name of ["candidate-installation", "delivery-baseline", "live-acceptance-fixture", "automation", "dual-executor", "service-control", "master-tasks"]) files[`scripts/${name}.mjs`] = "// read-only delivery tool fixture\n";
   for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"], ["dist", "d.ts"]]) files[`${prefix}/installation-readiness.${suffix}`] = "export {};\n";
   // The installed candidate diagnoses itself and bootstraps its own dependencies,
   // so both entry points and their sources are part of the release contract.
@@ -99,13 +102,13 @@ async function fixture() {
   }
   for (const name of ["bin/agent-hub", "bin/agent-hub-mcp", "docs/AGENT_HUB.md", "docs/AGENT_HUB_DESIGN.md"]) files[name] = "fixture\n";
   files["data/platform/api-token"] = "private platform token fixture\n";
-  for(const name of ["WINDOWS_ENV.example","RESTORE.md","scripts/zip.mjs","scripts/verify-release.mjs","scripts/setup.mjs","scripts/doctor.mjs","scripts/deployment-check.mjs","scripts/workbuddy-inspect.mjs","bin/workbuddy-gateway.cmd","docs/INSTALL_WINDOWS.md","docs/DEPLOYMENT_ACCEPTANCE.md","test/support/typescript-loader.mjs","test/support/read-zip.mjs","test/support/selected-model-client.ts",
+  for(const name of ["WINDOWS_ENV.example","RESTORE.md","scripts/zip.mjs","scripts/verify-release.mjs","scripts/setup.mjs","scripts/doctor.mjs","scripts/deployment-check.mjs","scripts/schema-report.mjs","scripts/workbuddy-inspect.mjs","bin/workbuddy-gateway.cmd","docs/INSTALL_WINDOWS.md","docs/DEPLOYMENT_ACCEPTANCE.md","test/support/typescript-loader.mjs","test/support/read-zip.mjs","test/support/selected-model-client.ts",
     ...["deployment-paths","deployment-safety","deployment-acceptance","setup","doctor","inspect-task"].flatMap(name=>[`src/${name}.ts`,`dist/${name}.js`])])files[name]="fixture\n";
   files["dist/platform/client.d.ts"] = "export {};\n";
   for (const name of ["index.mjs", "adapter.mjs", "events.mjs", "transport.mjs", "private-path.mjs", "private-path.d.mts", "package.json", "cordis.patch.yml", "README.md", "test/adapter.test.mjs", "test/events.test.mjs", "test/transport.test.mjs"]) files[`deepseek-plugin/${name}`] = "fixture\n";
-  for (const name of ["index.html", "style.css", "app.mjs", "resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css", "model.mjs", "task-link.mjs", "dispatch.mjs", "plan-reference.mjs", "dispatch.css", "attention.mjs", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "statistics.mjs", "statistics.css", "productivity.mjs", "productivity.css", "automation.mjs", "automation.css", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
+  for (const name of ["index.html", "master-view.mjs", "master-view.css", "style.css", "app.mjs", "auto-refresh.mjs", "resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css", "model.mjs", "task-link.mjs", "dispatch.mjs", "plan-reference.mjs", "dispatch.css", "attention.mjs", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "statistics.mjs", "statistics.css", "productivity.mjs", "productivity.css", "automation.mjs", "automation.css", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
   for (const name of ["workbench-assets", "workbench-panel"]) for (const suffix of ["src/", "dist/"]) files[`${suffix}${name}.${suffix === "src/" ? "ts" : "js"}`] = "export {};\n";
-  for (const name of ["WorkBuddy.Workbench.csproj","Program.cs","DesktopPolicy.cs","DesktopCommands.cs","DesktopControlPolicy.cs","StartupProgress.cs","GatewayDependencies.cs","app.manifest","workbench.ico","packages.lock.json","WEBVIEW2-LICENSE.txt","test/PolicyTests.csproj","test/Program.cs"]) files[`desktop/${name}`] = "synthetic desktop source fixture\n";
+  for (const name of ["WorkBuddy.Workbench.csproj","Program.cs","ConfirmationController.cs","DesktopProductivityConfirmation.cs","DesktopPolicy.cs","DesktopCommands.cs","DesktopControlPolicy.cs","StartupProgress.cs","GatewayDependencies.cs","app.manifest","workbench.ico","packages.lock.json","WEBVIEW2-LICENSE.txt","test/PolicyTests.csproj","test/Program.cs"]) files[`desktop/${name}`] = "synthetic desktop source fixture\n";
   for (const name of ["build-desktop", "open-workbench", "open-workbench-router", "workbench-desktop-host", "workbench-desktop-commands", "workbench-dispatch-worker", "workbench-control-worker", "workbench-read-store", "package-desktop"]) files[`scripts/${name}.mjs`] = "export {};\n";
   files["desktop/app/private.dll"] = "must not enter the source gateway archive";
   files["workbench/private-notes.mjs"] = "private notes that must not ship\n";

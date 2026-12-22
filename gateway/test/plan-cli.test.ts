@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadConfig, type Config } from "../src/config.js";
+import type { Config } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskStore } from "../src/task-store.js";
 import { TaskCoordinator } from "../src/coordinator.js";
 import { WorkBuddyClient } from "../src/workbuddy-client.js";
@@ -16,7 +17,7 @@ import { authorizePlan, createPlan, registerWorkspace, showPlan } from "../src/p
 // revision-bound.
 function fixture(t: { after: (fn: () => unknown) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plan-cli-"));
-  const config = { ...loadConfig(), dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") } as Config;
+  const config = { ...loadIsolatedConfig(dir), dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") } as Config;
   const store = new TaskStore(config.dbFile);
   const service = new TaskApplicationService(new TaskCoordinator(config, store, new WorkBuddyClient(config)), 1, path.join(dir, "runs"));
   const workspace = path.join(dir, "project");

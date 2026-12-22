@@ -20,7 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -31,14 +31,14 @@ for (const name of ['installation-readiness.js', 'setup.js', 'installation-depen
     process.exit(2);
   }
 }
-const load = name => import(`file:///${distFile(name).replaceAll('\\', '/')}`);
+const load = name => import(pathToFileURL(distFile(name)).href);
 const readiness = await load('installation-readiness.js');
 const dependenciesModule = await load('installation-dependencies.js');
 const rollbackModule = await load('installation-rollback.js');
 const { inspectCandidatePackage, planCandidateInstallation, assertDrillWorkspace, readArchiveMembers, assertArchivePath, digest } = readiness;
 const { diagnoseInstallationDependencies } = dependenciesModule;
 const { identifyInstalledRelease, planVersionRollback } = rollbackModule;
-const { zipDirectory } = await import(`file:///${path.join(here, 'zip.mjs').replaceAll('\\', '/')}`);
+const { zipDirectory } = await import('./zip.mjs');
 
 function fail(message, detail) {
   console.error(JSON.stringify({ ok: false, error: message, detail }, null, 2));

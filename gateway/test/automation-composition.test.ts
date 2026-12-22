@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { applyIsolatedEnv } from "./support/isolated-env.js";
 import type { Config } from "../src/config.js";
 import { WorkBuddyClient } from "../src/workbuddy-client.js";
 import { runAutomationCli, type AutomationCliRuntime } from "../src/automation-cli.js";
@@ -19,7 +20,6 @@ import type { DesktopCatalogSource } from "../src/desktop-dispatch.js";
  * the only substituted surface is the catalog reader (a reader seam, not a recorded snapshot), and
  * the decision is then carried by the same guarded `TaskApplicationService.send` a manual task uses.
  */
-const KEYS = ["WORKBUDDY_DB_FILE", "WORKBUDDY_RUNS_DIR", "WORKBUDDY_CLI_ELECTRON", "WORKBUDDY_CONFIG_DIR", "WORKBUDDY_BACKEND", "WORKBUDDY_DSH_ENABLED", "NO_PROXY"];
 const EXECUTION = { executorId: "workbuddy", connectionId: "local-workbuddy", providerId: "workbuddy-native", modelId: "synthetic-user-choice", reasoningEffort: null } as const;
 
 class RecordingClient extends WorkBuddyClient {
@@ -58,8 +58,6 @@ function compositionEnvironment(t: { after(fn: () => void): void }): Composition
   native.prepare("INSERT INTO sessions VALUES(?,?,0,NULL)").run("session", workspace);
   native.close();
 
-  const saved = new Map<string, string | undefined>();
-  for (const key of KEYS) saved.set(key, process.env[key]);
   const dbFile = path.join(root, "state", "tasks.sqlite");
   const values: Record<string, string> = {
     WORKBUDDY_DB_FILE: dbFile,
@@ -67,11 +65,9 @@ function compositionEnvironment(t: { after(fn: () => void): void }): Composition
     WORKBUDDY_CLI_ELECTRON: path.join(root, "WorkBuddyAI.exe"),
     WORKBUDDY_CONFIG_DIR: root,
     WORKBUDDY_BACKEND: "desktop-queue",
-    WORKBUDDY_DSH_ENABLED: "0",
-    NO_PROXY: "127.0.0.1,localhost",
   };
   fs.writeFileSync(path.join(root, "WorkBuddyAI.exe"), "synthetic\n");
-  for (const [key, value] of Object.entries(values)) process.env[key] = value;
+  applyIsolatedEnv(t, root, values);
 
   const client = new RecordingClient({ backend: "desktop-queue", dbFile, workbuddyConfigDir: root } as Config);
   const registered = new TaskStore(dbFile);
@@ -98,10 +94,6 @@ function compositionEnvironment(t: { after(fn: () => void): void }): Composition
   };
 
   t.after(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
   return { root, workspace, dbFile, runtime, client, setCredits: (credits, verified) => { catalogState.credits = credits; catalogState.pricingVerified = verified; } };

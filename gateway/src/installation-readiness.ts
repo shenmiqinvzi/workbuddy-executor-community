@@ -311,7 +311,7 @@ export function planCandidateInstallation(input: InstallationPlanInput): Install
   const envFile = path.join(installRoot, ".env");
   const envStat = lstatSafe(envFile);
   const requirements: Requirement[] = [
-    { id: "node_version", ok: supportedNode(input.nodeVersion ?? process.versions.node), detail: "Node.js >= 22.13.0" },
+    { id: "node_version", ok: supportedNode(input.nodeVersion ?? process.versions.node), detail: "Node.js >= 24.0.0" },
     { id: "platform", ok: platform === "win32", detail: "Windows only; other platforms are not verified" },
     { id: "gateway_entrypoint", ok: distServer && distSetup, detail: "Candidate must contain dist/server.js and dist/setup.js" },
     { id: "runtime_dependencies", ok: Boolean(nodeModules), detail: "node_modules must be installed from the lockfile (npm ci --omit=dev); the archive does not carry them" },

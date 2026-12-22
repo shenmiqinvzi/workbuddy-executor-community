@@ -25,6 +25,10 @@ export function sourceKey(execution) { return JSON.stringify([execution.executor
 export function rateText(quote) { return quote.pricingVerified && quote.credits !== null ? '观察费率 ' + quote.credits : '费用未知，可能计费'; }
 const receiptLabels = { launch_requested: '派工请求已登记', dispatching: '派工请求已发出，等待回执', submitted: '派工已受理', failed: '派工未完成', outcome_unknown: '派工结果尚未明确' };
 export function receiptStatusText(state) { return receiptLabels[state] || '请查询原派工请求'; }
+export function receiptMessage(receipt) {
+    if (receipt.state === 'failed' && receipt.code === 'CAPACITY_OCCUPIED') return '派工被拒绝：执行容量被原任务占用或原任务尚未确认结束。本次请求没有进入等待队列，也不会自动重派。请查看原任务的执行、停止及验收状态，按实际情况处理；确认容量释放后，再重新准备并确认派工。';
+    return receipt.message || (receipt.state === 'submitted' ? '受理回执不代表验收结果，请查看任务详情。' : '请求登记不代表原生接单，请保留以下编号。');
+}
 export function receiptStillPending(state) { return state === 'launch_requested' || state === 'dispatching'; }
 export function operationStateLabel(state) { return { reserved: '已预留', effect_started: '已开始生效', succeeded: '已成功', rejected: '已拒绝', outcome_unknown: '结果不明' }[state] || '未知状态'; }
 const leaseLabels = { live: '所有者仍在运行，心跳正常', stuck: '所有者进程仍在，但心跳已停止', abandoned: '所有者进程已退出，未见回执', lease_unavailable: '无租约记录' };
@@ -474,7 +478,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         document.getElementById('page-title').textContent='派工回执';document.querySelector('.page-intro').textContent='按原任务编号查询，连接恢复后继续核对。';
         open.textContent='派工回执';
         const signature=JSON.stringify(receipt),unchanged=receiptSignature===signature;receiptSignature=signature;
-        if(!unchanged)content.replaceChildren(el('div',{class:'dispatch-receipt'},el('h2',{tabIndex:-1,role:'status'},receiptStatusText(receipt.state)),el('p',{},receipt.message||(receipt.state==='submitted'?'受理回执不代表验收结果，请查看任务详情。':'请求登记不代表原生接单，请保留以下编号。')),
+        if(!unchanged)content.replaceChildren(el('div',{class:'dispatch-receipt'},el('h2',{tabIndex:-1,role:'status'},receiptStatusText(receipt.state)),el('p',{},receiptMessage(receipt)),
             el('dl',{class:'dispatch-facts'},el('dt',{},'任务编号'),el('dd',{class:'technical'},receipt.taskId),el('dt',{},'操作编号'),el('dd',{class:'technical'},receipt.operationId)),
             ...(receipt.state==='failed'&&receipt.retryable?[el('section',{'aria-label':'尚未派工的失败'},
                 el('h3',{},'尚未派工，可修正后重新核对'),

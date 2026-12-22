@@ -5,9 +5,9 @@
 // anything. It answers three separate things: what is already there, what this
 // build would add, and whether the file belongs to a newer build that this one
 // must refuse instead of rolling back.
-const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
-  console.error('Node.js >=22.13.0 is required.'); process.exit(1);
+const major = Number(process.versions.node.split('.')[0]);
+if (major < 24) {
+  console.error('Node.js >=24.0.0 is required.'); process.exit(1);
 }
 const ORIGIN = 'scripts/schema-report.mjs';
 try {

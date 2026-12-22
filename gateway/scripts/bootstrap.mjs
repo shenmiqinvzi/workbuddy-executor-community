@@ -12,9 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-const [major, minor] = process.versions.node.replace(/^v/, "").split(".").map(Number);
-if (!(major > 22 || (major === 22 && (minor ?? 0) >= 13))) {
-  console.error(`Node ${process.versions.node} is older than 22.13.0; the bootstrap cannot run.`);
+const major = Number(process.versions.node.split(".")[0]);
+if (major < 24) {
+  console.error(`Node ${process.versions.node} is older than 24.0.0; the bootstrap cannot run.`);
   process.exit(2);
 }
 
@@ -46,7 +46,7 @@ function npmRun(args, budget = timeoutMs) {
   return { status: outcome.status, durationMs: Date.now() - started };
 }
 
-const planner = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "dist", "installation-bootstrap.js");
+const planner = new URL("../dist/installation-bootstrap.js", import.meta.url);
 const hasPlanner = fs.existsSync(planner);
 
 // npm ci deletes whatever node_modules points at. When that path is a link, npm
@@ -111,7 +111,7 @@ if (!hasPlanner) {
 }
 
 try {
-  const { runInstallationBootstrap } = await import(`file://${planner.replaceAll("\\", "/")}`);
+  const { runInstallationBootstrap } = await import(planner.href);
   const report = runInstallationBootstrap({
     installRoot: root,
     apply,

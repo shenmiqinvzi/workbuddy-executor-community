@@ -5,9 +5,9 @@
  * the 2026-10-23 development handoff, task T1.
  *
  * What this adapter serves:
- *   - GET /workbench/v1/health       閳?stored service facts, no dispatch.
- *   - GET /workbench/v1/tasks        閳?stable createdAt+taskId cursor list.
- *   - GET /workbench/v1/tasks/:taskId 閳?one stage view snapshot.
+ *   - GET /workbench/v1/health       — stored service facts, no dispatch.
+ *   - GET /workbench/v1/tasks        — stable createdAt+taskId cursor list.
+ *   - GET /workbench/v1/tasks/:taskId — one stage view snapshot.
  *
  * What this adapter deliberately does not serve:
  *   - Task events use the T2 persistent cross-attempt cursor. Resource quota
@@ -107,7 +107,7 @@ export function workbenchHealth(input: { runtime: { release: string; packageVers
  *
  * The point of answering at all is that the shell (and the operator) get a
  * reason instead of a blank page: ready is false, the reason is named, and the
- * readiness route 閳?which needs no store 閳?still answers in full. Nothing here
+ * readiness route — which needs no store — still answers in full. Nothing here
  * claims a count of tasks, and no route reads a database that was never opened.
  */
 export function workbenchDegradedHealth(input: {
@@ -189,6 +189,7 @@ interface WorkbenchAdapterOptions {
    * CLI operation, so this surface has no write verb by construction.
    */
   automation?: AutomationService;
+  masterTasks?: { list: () => unknown };
   /**
    * Read-only runtime readiness. Each GET observes the live process, the runs
    * directory and the desktop shell again; it prepares no model, opens no
@@ -377,7 +378,7 @@ export class WorkbenchHttpServer {
         // Known read-shaped contract paths answer 405 with the methods that
         // would be legal; POST write entries (tasks submit, rework, cancel,
         // reviews, accept) are not opened in this stage at all.
-        const isKnownPath = pathname === HEALTH_PATH
+        const isKnownPath = pathname === "/workbench/v1/master-tasks" || pathname === HEALTH_PATH
           || pathname === EMBED_PATH
           || pathname.startsWith("/workbench/v1/panel/")
           || pathname === "/workbench" || pathname.startsWith("/workbench/") && !pathname.startsWith("/workbench/v1/")
@@ -404,6 +405,11 @@ export class WorkbenchHttpServer {
           return;
         }
         this.refuse(response, 404, "NOT_FOUND", "No such endpoint.");
+        return;
+      }
+      if (pathname === "/workbench/v1/master-tasks" && this.options.masterTasks) {
+        try { this.send(response, 200, { masterTasks: this.options.masterTasks.list() }); }
+        catch { this.refuse(response, 503, "MASTER_TASKS_UNAVAILABLE", "The master task store could not be read."); }
         return;
       }
       if (pathname === "/workbench/desktop/capabilities") {
@@ -458,7 +464,9 @@ export class WorkbenchHttpServer {
       if (pathname === "/workbench/v1/panel/tasks") {
         const parsed = parseListQuery(url.search);
         if (!parsed.ok) { this.refuse(response, 400, parsed.code, parsed.message); return; }
-        const result = this.options.service.listPanelTasks({ limit: parsed.limit, afterTaskId: parsed.afterTaskId });
+        const result = url.searchParams.get("recent") === "1" && !parsed.afterTaskId
+          ? this.options.service.listRecentPanelTasks(parsed.limit)
+          : this.options.service.listPanelTasks({ limit: parsed.limit, afterTaskId: parsed.afterTaskId });
         if (!result.ok) { this.refuse(response, statusForStageFailure(result.code), result.code.toUpperCase(), result.message); return; }
         this.send(response, 200, result); return;
       }

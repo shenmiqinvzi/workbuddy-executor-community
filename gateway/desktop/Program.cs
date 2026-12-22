@@ -148,7 +148,7 @@ internal sealed class WorkbenchWindow : Form
             if (web.CoreWebView2 is null && web.IsHandleCreated) { Controls.Remove(web); web.Dispose(); web = CreateWebView(); Controls.Add(web); web.SendToBack(); }
             StartupStep.Run(progress, "runtime", () =>
             {
-                if (!File.Exists(options.NodeExecutable)) throw new StartupFaultException("NodeMissing", "未找到 Node.js：" + options.NodeExecutable + "。请先安装 Node.js（>=22.13），或用 WORKBUDDY_NODE_EXE 指定 node.exe 的绝对路径，然后点“重新连接”。");
+                if (!File.Exists(options.NodeExecutable)) throw new StartupFaultException("NodeMissing", "未找到 Node.js：" + options.NodeExecutable + "。请先安装 Node.js（>=24.0.0），或用 WORKBUDDY_NODE_EXE 指定 node.exe 的绝对路径，然后点“重新连接”。");
                 if (!File.Exists(Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs"))) throw new StartupFaultException("GatewayIncomplete", "网关目录不完整：缺少 " + Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs") + "。请重新解压预览包。");
                 // Detect the runtime without installing it or touching another app's profile.
                 _ = CoreWebView2Environment.GetAvailableBrowserVersionString();

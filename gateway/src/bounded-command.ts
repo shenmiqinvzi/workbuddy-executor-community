@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { writePrivateJson } from "./run-journal.js";
 import { windowsPowerShellPath } from "./native-process.js";
@@ -33,6 +33,10 @@ export interface CommandFailureEvidence {
   stderrTail: string;
   /** Which supervision phase ran out of budget, when the watchdog fired. */
   phase?: CommandSupervisionPhase;
+  /** True when a Windows watchdog attempted a fallback tree-kill via startedMarker PID. */
+  fallbackKillAttempted?: boolean;
+  /** True when the fallback tree-kill command exited 0 (does not replace independent verification). */
+  fallbackKillSucceeded?: boolean;
 }
 
 /**
@@ -58,10 +62,41 @@ export interface CommandTimings {
   supervisorMs: number;
 }
 
+function isInsideRealDir(realRoot: string, realCandidate: string): boolean {
+  const root = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
+  const candidate = process.platform === "win32" ? realCandidate.toLowerCase() : realCandidate;
+  const relative = path.relative(root, candidate);
+  if (relative === "") return true;
+  if (path.isAbsolute(relative)) return false;
+  return relative.split(/[\\/]/)[0] !== "..";
+}
+
+function tryFallbackTreeKill(startedMarker: string): { attempted: boolean; succeeded: boolean } {
+  if (process.platform !== "win32" || !fs.existsSync(startedMarker)) return { attempted: false, succeeded: false };
+  let pid: number | undefined;
+  try {
+    const marker = JSON.parse(fs.readFileSync(startedMarker, "utf8")) as { pid?: unknown };
+    if (typeof marker.pid === "number" && Number.isInteger(marker.pid) && marker.pid > 0) pid = marker.pid;
+  } catch {
+    return { attempted: false, succeeded: false };
+  }
+  if (pid === undefined) return { attempted: false, succeeded: false };
+  try {
+    execFileSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "pipe", timeout: 5_000 });
+    return { attempted: true, succeeded: true };
+  } catch {
+    return { attempted: true, succeeded: false };
+  }
+}
+
 function fingerprints(spec:CommandSpec) {
+  const realCwd=fs.realpathSync.native(spec.cwd);
   return Object.fromEntries((spec.inputs ?? []).map(file=>{
     const absolute=path.resolve(spec.cwd,file);
-    return [absolute,fs.existsSync(absolute)?crypto.createHash("sha256").update(fs.readFileSync(absolute)).digest("hex"):"missing"];
+    if(!fs.existsSync(absolute))return [absolute,"missing"];
+    const realFile=fs.realpathSync.native(absolute);
+    if(!isInsideRealDir(realCwd,realFile))throw Error(`Command input escapes cwd via symlink/junction: ${file}`);
+    return [absolute,crypto.createHash("sha256").update(fs.readFileSync(realFile)).digest("hex")];
   }));
 }
 export async function runBounded(spec:CommandSpec, directory:string, options:{cancelFile?:string;reportBy?:string;startupBudgetMs?:number;targetStartBudgetMs?:number;completionGraceMs?:number}={}) {
@@ -93,7 +128,8 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
       let readyAt:number|null=null,targetAt:number|null=null,settled=false;
       const phase=():CommandSupervisionPhase=>targetAt?"supervisor_completion":readyAt?"target_start":"helper_startup";
       timings={helperStartupMs:null,targetStartMs:null,supervisorMs:0};
-      const evidence=():CommandFailureEvidence=>({watchdogFired:phaseExpired!==null,helperExitCode,elapsedMs:Date.now()-spawnedAt,stdoutBytes:Buffer.byteLength(out,"utf8"),stderrTail:err.slice(-600),...(phaseExpired?{phase:phaseExpired}:{})});
+      let fallbackKill: { attempted: boolean; succeeded: boolean } = { attempted: false, succeeded: false };
+      const evidence=():CommandFailureEvidence=>({watchdogFired:phaseExpired!==null,helperExitCode,elapsedMs:Date.now()-spawnedAt,stdoutBytes:Buffer.byteLength(out,"utf8"),stderrTail:err.slice(-600),...(phaseExpired?{phase:phaseExpired}:{}),...(fallbackKill.attempted?{fallbackKillAttempted:true,fallbackKillSucceeded:fallbackKill.succeeded}:{})});
       const finish=(value:typeof outcome)=>{if(settled)return;settled=true;clearInterval(poll);resolve(value);};
       const fail=(reason:string)=>finish({exitCode:125,reason,cleanupConfirmed:false,failure:evidence()});
       // Phase deadlines replace the single spawn-relative watchdog. The execution deadline is
@@ -107,7 +143,7 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
         const current=phase();
         const budget=current==="helper_startup"?startupBudgetMs:current==="target_start"?targetStartBudgetMs:timeoutMs+completionGraceMs;
         const anchor=current==="helper_startup"?spawnedAt:current==="target_start"?readyAt!:(targetAt??spawnedAt);
-        if(now-anchor>=budget){phaseExpired=current;child.kill();fail(`Job supervisor stopped making progress in its ${current} phase after ${now-spawnedAt}ms (budget ${budget}ms)`);}
+        if(now-anchor>=budget){phaseExpired=current;child.kill();fallbackKill=tryFallbackTreeKill(startedMarker);fail(`Job supervisor stopped making progress in its ${current} phase after ${now-spawnedAt}ms (budget ${budget}ms)`);}
       },PHASE_POLL_MS);
       child.stdout.on("data",b=>out+=String(b));child.stderr.on("data",b=>err+=String(b));
       child.once("error",e=>{fail(`Job supervisor could not be started: ${String(e)}`);});

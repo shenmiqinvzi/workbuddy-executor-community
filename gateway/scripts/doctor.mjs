@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
-  console.error('Node.js >=22.13.0 is required.'); process.exit(1);
+const major = Number(process.versions.node.split('.')[0]);
+if (major < 24) {
+  console.error('Node.js >=24.0.0 is required.'); process.exit(1);
 }
 // A load failure and a rejected option are different problems and get different advice: an unknown
 // option must report the real usage, a missing build must name the build, and a missing package must

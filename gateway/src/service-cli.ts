@@ -156,6 +156,10 @@ function startWindowsService(registration: ServiceRegistration, configFile: stri
  * Windows has no launchd. The same supervision loop runs as a detached Node
  * process, started now and re-started at logon through the Startup folder.
  */
+export function windowsServicePlacement(projectDir: string, config: Config, isolated: boolean): {configFile: string; autostart: boolean} {
+  return {configFile: isolated ? (config.serviceConfigFile ?? serviceRegistrationPath(projectDir)) : serviceRegistrationPath(projectDir), autostart: !isolated};
+}
+
 export function installServiceWindows(options: InstallServiceOptions): InstallServiceResult {
   const projectDir = fs.realpathSync(options.projectDir);
   const workspace = path.resolve(options.workspace);
@@ -166,7 +170,8 @@ export function installServiceWindows(options: InstallServiceOptions): InstallSe
   const evidence = readDesktopSession(options.config.workbuddyConfigDir, options.sessionId);
   if (!evidence.registered) throw new Error(evidence.reason ?? "The dedicated WorkBuddy desktop session is not registered");
   if (evidence.cwd && path.resolve(evidence.cwd) !== workspace) throw new Error("The selected WorkBuddy desktop session uses another workspace");
-  const configFile = serviceRegistrationPath(projectDir);
+  const placement = windowsServicePlacement(projectDir, options.config, process.env.WORKBUDDY_ISOLATED_SERVICE === "1");
+  const configFile = placement.configFile;
   const registration: ServiceRegistration = {
     version: 1, sessionId: options.sessionId, workspace, projectDir, nodeBin, cdpPort: options.cdpPort,
     dbFile: options.config.dbFile, runsDir: runsDirectory(options.config), workbuddyConfigDir: options.config.workbuddyConfigDir, cliElectronPath: options.config.cliElectronPath,
@@ -182,9 +187,11 @@ export function installServiceWindows(options: InstallServiceOptions): InstallSe
   let startupEntry: string | undefined;
   let startupWarning: string | undefined;
   try {
+    if (placement.autostart) {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
     fs.writeFileSync(entry, windowsStartupScript(projectDir, nodeBin, configFile));
     startupEntry = entry;
+    }
   } catch (error) {
     startupWarning = `${(error as NodeJS.ErrnoException)?.code ?? (error as Error)?.name ?? "Error"}: ${String((error as Error)?.message ?? error)}`;
   }

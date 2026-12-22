@@ -96,7 +96,7 @@ export function setup(action: Action, options: SetupOptions = {}) {
     } finally { fs.unlinkSync(lock); }
     return result;
   }
-  if (!supportedNode()) throw new Error("Node.js >=22.13.0 is required.");
+  if (!supportedNode()) throw new Error("Node.js >=24.0.0 is required.");
   if ((options.platform ?? process.platform) !== "win32") throw new Error("This setup release supports Windows only; other platforms are not verified.");
   if (options.workbuddyApp) env.WORKBUDDY_CLI_ELECTRON = options.workbuddyApp;
   if (options.workbuddyConfig) env.WORKBUDDY_CONFIG_DIR = options.workbuddyConfig;

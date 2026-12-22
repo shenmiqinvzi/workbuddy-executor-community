@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { AutomationService } from "../src/automation.js";
 import { TaskStore } from "../src/task-store.js";
+import { buildIsolatedEnv } from "./support/isolated-env.js";
 import { UsageLedger } from "../src/usage-attribution.js";
 
 /**
@@ -18,11 +19,6 @@ import { UsageLedger } from "../src/usage-attribution.js";
 
 const gatewayRoot = path.resolve(import.meta.dirname, "..");
 const built = path.join(gatewayRoot, "dist", "service-cli.js");
-const snapshot = path.resolve(
-  gatewayRoot,
-  "..", "..", "..", "outputs", "executor-local-finish-20261114", "evidence", "P00", "attempt-01",
-  "tasks-live-fc14-wb41q-snapshot.sqlite",
-);
 
 function tempRoot(t: { after: (fn: () => void) => void }): string {
   const root = mkdtempSync(path.join(tmpdir(), "wb-p22-check-"));
@@ -43,17 +39,17 @@ function digest(file: string): string {
 function checkSchema(dbFile: string): { status: number | null; body: any } {
   const result = spawnSync(process.execPath, [built, "check-schema", "--config", path.join(path.dirname(dbFile), "absent.json")], {
     cwd: gatewayRoot,
-    env: { ...process.env, WORKBUDDY_DB_FILE: dbFile },
+    env: buildIsolatedEnv(path.dirname(dbFile), { WORKBUDDY_DB_FILE: dbFile }),
     encoding: "utf8",
   });
   const line = (result.stdout ?? "").trim().split("\n").filter(Boolean).pop() ?? "{}";
   return { status: result.status, body: JSON.parse(line) };
 }
 
-test("a schema check on a database that predates the automation tables exits 2 and writes nothing", { skip: !built || !existsSync(snapshot) }, (t) => {
+test("a schema check on a database that predates the automation tables exits 2 and writes nothing", (t) => {
   const root = tempRoot(t);
   const file = path.join(root, "tasks.sqlite");
-  copyFileSync(snapshot, file);
+  new TaskStore(file).close();
   const before = digest(file);
 
   const { status, body } = checkSchema(file);
@@ -64,10 +60,9 @@ test("a schema check on a database that predates the automation tables exits 2 a
   assert.equal(digest(file), before, "the check must leave the file byte-identical");
 });
 
-test("once the write path has run, the same check exits 0 and has nothing left to add", { skip: !built || !existsSync(snapshot) }, (t) => {
+test("once the write path has run, the same check exits 0 and has nothing left to add", (t) => {
   const root = tempRoot(t);
   const file = path.join(root, "tasks.sqlite");
-  copyFileSync(snapshot, file);
 
   const store = new TaskStore(file);
   new AutomationService(store).describe();
@@ -81,10 +76,9 @@ test("once the write path has run, the same check exits 0 and has nothing left t
   assert.equal(body.report.refuse, null);
 });
 
-test("a database from a newer build is refused by the check instead of being opened for writing", { skip: !built || !existsSync(snapshot) }, (t) => {
+test("a database from a newer build is refused by the check instead of being opened for writing", (t) => {
   const root = tempRoot(t);
   const file = path.join(root, "tasks.sqlite");
-  copyFileSync(snapshot, file);
 
   const store = new TaskStore(file);
   new AutomationService(store).describe();

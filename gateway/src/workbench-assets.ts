@@ -4,6 +4,9 @@ import type { ServerResponse } from "node:http";
 // Exact public-file allowlist: URLs can never become arbitrary filesystem paths.
 const assets: Record<string, [string, string]> = {
   "/workbench/": ["index.html", "text/html; charset=utf-8"],
+  "/workbench/auto-refresh.mjs": ["auto-refresh.mjs", "text/javascript; charset=utf-8"],
+  "/workbench/master-view.mjs": ["master-view.mjs", "text/javascript; charset=utf-8"],
+  "/workbench/master-view.css": ["master-view.css", "text/css; charset=utf-8"],
   "/workbench/app.mjs": ["app.mjs", "text/javascript; charset=utf-8"],
   "/workbench/resources.mjs": ["resources.mjs", "text/javascript; charset=utf-8"],
   "/workbench/resources-source.mjs": ["resources-source.mjs", "text/javascript; charset=utf-8"],

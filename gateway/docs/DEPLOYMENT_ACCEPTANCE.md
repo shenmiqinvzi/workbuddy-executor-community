@@ -90,7 +90,7 @@ node scripts/candidate-installation.mjs rollback-plan --package "<当前版本�
 | 项目 | 期望 | 观测方式 |
 |---|---|---|
 | Windows 版本与架构 | x64 | `dependencies` 报告 `platform`/`architecture` |
-| Node.js | >= 22.13.0 | 报告 `node_version` 的 observed |
+| Node.js | >= 24.0.0 | 报告 `node_version` 的 observed |
 | 网关构建 | dist 内四个入口齐全 | 报告 `gateway_build` |
 | 生产依赖 | 与 `package-lock.json` 声明版本一致 | 报告 `production_dependencies` |
 | 桌面壳（可选） | 需要窗口时 .NET Desktop Runtime 10 + WebView2 Runtime | 报告 `desktop_shell`/`dotnet_desktop_runtime`/`webview2_runtime` |
