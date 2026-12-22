@@ -45,6 +45,12 @@ import type { AddressInfo } from "node:net";
 import { TaskApplicationService } from "./task-application-service.js";
 import { STAGE_TASK_VIEW_SCHEMA_VERSION, STAGE_TASK_VIEW_UNAVAILABLE, type StageTaskView } from "./task-view-stage.js";
 import type { StageListItem } from "./task-application-service.js";
+import { handleStatisticsRequest } from "./statistics-http.js";
+import type { StatisticsSources } from "./statistics-service.js";
+import { handleProductivityRequest } from "./productivity-service.js";
+import type { ProductivitySources } from "./productivity-service.js";
+import { AUTOMATION_PATH, handleAutomationRequest } from "./automation-http.js";
+import type { AutomationService } from "./automation.js";
 
 /** Default local port for the workbench HTTP surface (contract section 1). */
 export const WORKBENCH_DEFAULT_PORT = 18493;
@@ -96,6 +102,38 @@ export function workbenchHealth(input: { runtime: { release: string; packageVers
   };
 }
 
+/**
+ * Health for a process that started but could not open its stores.
+ *
+ * The point of answering at all is that the shell (and the operator) get a
+ * reason instead of a blank page: ready is false, the reason is named, and the
+ * readiness route — which needs no store — still answers in full. Nothing here
+ * claims a count of tasks, and no route reads a database that was never opened.
+ */
+export function workbenchDegradedHealth(input: {
+  runtime: { release: string; packageVersion: string; startedAt: string };
+  degraded: { code: string; reason: string };
+}): WorkbenchHealth {
+  return {
+    schemaVersion: STAGE_TASK_VIEW_SCHEMA_VERSION,
+    ready: false,
+    runtime: input.runtime,
+    capacity: { limit: 1, occupiedByTaskId: null },
+    modelPolicy: {
+      nativeModelBound: false,
+      note: "No model readiness is claimed: this process never opened its stores.",
+    },
+    capabilities: {
+      nativePermissionResponse: false,
+      nativeSessionNavigation: false,
+      readOnlyHttp: true,
+      taskEventsHttp: false,
+    },
+    unavailable: [...STAGE_TASK_VIEW_UNAVAILABLE],
+    degraded: input.degraded,
+  };
+}
+
 /** The health body. ready means "this process opened its stores", nothing more. */
 export interface WorkbenchHealth {
   schemaVersion: typeof STAGE_TASK_VIEW_SCHEMA_VERSION;
@@ -112,10 +150,16 @@ export interface WorkbenchHealth {
     nativePermissionResponse: false;
     nativeSessionNavigation: false;
     /** Stage surface facts: T2 opens the read-only event stream. */
-    readOnlyHttp: true;
-    taskEventsHttp: true;
+    readOnlyHttp: boolean;
+    /** False when this process could not open its store: no event stream exists. */
+    taskEventsHttp: boolean;
   };
   unavailable: typeof STAGE_TASK_VIEW_UNAVAILABLE;
+  /**
+   * Present only when this process started without opening its stores. Absent on
+   * a healthy process, so a client can tell "no store" from "empty store".
+   */
+  degraded?: { code: string; reason: string };
 }
 
 interface WorkbenchAdapterOptions {
@@ -127,7 +171,50 @@ interface WorkbenchAdapterOptions {
   requestAllowed?: (remoteAddress: string | undefined, host: string | undefined, origin: string | undefined) => boolean;
   /** Embedded-panel settings; read from the environment when omitted. */
   embed?: EmbedConfig;
+  /**
+   * Read-only statistics surface. When absent, no statistics route exists and
+   * every other route keeps its current behaviour.
+   */
+  statistics?: StatisticsSources;
+  /**
+   * Read-only productivity surface: saved template catalog/detail, the
+   * notification snapshot and the delivery-export preview. Absent means the
+   * routes do not exist; their write counterparts are desktop commands only.
+   */
+  productivity?: ProductivitySources;
+  /**
+   * Read-only automation surface: the saved dispatch policy, its revisions, the
+   * recorded automatic decisions and the audit trail. Absent means the routes do
+   * not exist. Every mutation (save, revise, revoke, dispatch) is a trusted local
+   * CLI operation, so this surface has no write verb by construction.
+   */
+  automation?: AutomationService;
+  masterTasks?: { list: () => unknown };
+  /**
+   * Read-only runtime readiness. Each GET observes the live process, the runs
+   * directory and the desktop shell again; it prepares no model, opens no
+   * session and writes no configuration. Absent means the route does not exist.
+   */
+  readiness?: { observe: () => Promise<unknown> };
+  /**
+   * Read-only source evidence: what the collectors' last polls of the fixed
+   * loopback endpoints actually saw. Absent means the route does not exist, and a
+   * GET here never starts a poll or opens a connection.
+   */
+  sourceEvidence?: { observe: () => unknown };
+  /**
+   * Set when this process could not open its stores. Health, embed and readiness
+   * still answer 鈥?they need no database 鈥?and every other route answers 503 with
+   * this reason instead of pretending to read an unopened store.
+   */
+  degraded?: { code: string; reason: string };
 }
+
+/**
+ * The readiness read: five separate answers (tool, native bridge, project
+ * session, deployed code, desktop page) instead of one "is it working?".
+ */
+const READINESS_PATH = "/workbench/v1/readiness";
 
 /** One {code,message} pair per failure shape, kept stable. */
 function errorBody(code: string, message: string, options: { taskId?: string } = {}) {
@@ -291,14 +378,26 @@ export class WorkbenchHttpServer {
         // Known read-shaped contract paths answer 405 with the methods that
         // would be legal; POST write entries (tasks submit, rework, cancel,
         // reviews, accept) are not opened in this stage at all.
-        const isKnownPath = pathname === HEALTH_PATH
+        const isKnownPath = pathname === "/workbench/v1/master-tasks" || pathname === HEALTH_PATH
           || pathname === EMBED_PATH
           || pathname.startsWith("/workbench/v1/panel/")
           || pathname === "/workbench" || pathname.startsWith("/workbench/") && !pathname.startsWith("/workbench/v1/")
           || pathname === "/workbench/v1/resources/quotas"
           || pathname === "/workbench/v1/resources/credit-balances"
           || pathname === "/workbench/v1/resources/capacity"
+        || pathname === "/workbench/v1/resources/routing"
+          || pathname === "/workbench/v1/resources/source-evidence"
+          || pathname === "/workbench/v1/resources/plan-reference"
           || pathname === TASKS_PREFIX
+          || pathname === "/workbench/v1/statistics"
+          || pathname.startsWith("/workbench/v1/statistics/")
+          || pathname === "/workbench/v1/templates"
+          || pathname.startsWith("/workbench/v1/templates/")
+          || pathname === "/workbench/v1/notifications"
+          || pathname.startsWith("/workbench/v1/export-preview/")
+          || pathname === AUTOMATION_PATH
+          || pathname.startsWith(`${AUTOMATION_PATH}/`)
+          || pathname === READINESS_PATH
           || /^\/workbench\/v1\/tasks\/[^/]+(\/(rework|cancel|reviews|accept|events|export))?$/.test(pathname);
         if (isKnownPath) {
           response.setHeader("allow", "GET, HEAD");
@@ -306,6 +405,11 @@ export class WorkbenchHttpServer {
           return;
         }
         this.refuse(response, 404, "NOT_FOUND", "No such endpoint.");
+        return;
+      }
+      if (pathname === "/workbench/v1/master-tasks" && this.options.masterTasks) {
+        try { this.send(response, 200, { masterTasks: this.options.masterTasks.list() }); }
+        catch { this.refuse(response, 503, "MASTER_TASKS_UNAVAILABLE", "The master task store could not be read."); }
         return;
       }
       if (pathname === "/workbench/desktop/capabilities") {
@@ -317,10 +421,52 @@ export class WorkbenchHttpServer {
         this.send(response, 200, { ok: true, value: { panel: this.embed.panel } }); return;
       }
       if (serveWorkbenchAsset(pathname, response, this.embed.origins)) return;
+      if (this.options.statistics) {
+        // The statistics handler answers only its own prefix and returns null
+        // for everything else, so this cannot capture another route.
+        const statistics = handleStatisticsRequest(this.options.statistics, pathname, url.search);
+        if (statistics) { this.send(response, statistics.status, statistics.body); return; }
+      }
+      if (this.options.productivity) {
+        // Same contract: templates, the notification snapshot and the export
+        // preview are reads. Every write lives behind a desktop command.
+        const productivity = handleProductivityRequest(this.options.productivity, pathname, url.search);
+        if (productivity) { this.send(response, productivity.status, productivity.body); return; }
+      }
+      if (this.options.automation) {
+        // The policy, its revisions, the recorded decisions and the audit trail
+        // are reads too. Nothing on this prefix writes, and the handler answers
+        // null outside its own prefix, so it cannot capture another route.
+        const automation = handleAutomationRequest(this.options.automation, pathname, url.search);
+        if (automation) { this.send(response, automation.status, automation.body); return; }
+      }
+      if (pathname === READINESS_PATH && this.options.readiness) {
+        if ([...url.searchParams.keys()].length) {
+          this.refuse(response, 400, "INVALID_READINESS_QUERY", "The readiness report takes no query parameters.");
+          return;
+        }
+        try {
+          this.send(response, 200, { ok: true, value: await this.options.readiness.observe() });
+        } catch {
+          // A failed observation is not a partial success: no layer is reported
+          // as ready and the caller sees an explicit 503 instead of a stale copy.
+          this.refuse(response, 503, "READINESS_UNAVAILABLE", "The readiness report could not be observed; no layer is reported as ready.");
+        }
+        return;
+      }
+      if (this.options.degraded && pathname !== HEALTH_PATH) {
+        // Health (answered below with ready:false), the embed settings and the
+        // readiness report need no store and have already been served or are
+        // still allowed. Everything past here would read one that never opened.
+        this.refuse(response, 503, "SURFACE_DEGRADED", this.options.degraded.reason);
+        return;
+      }
       if (pathname === "/workbench/v1/panel/tasks") {
         const parsed = parseListQuery(url.search);
         if (!parsed.ok) { this.refuse(response, 400, parsed.code, parsed.message); return; }
-        const result = this.options.service.listPanelTasks({ limit: parsed.limit, afterTaskId: parsed.afterTaskId });
+        const result = url.searchParams.get("recent") === "1" && !parsed.afterTaskId
+          ? this.options.service.listRecentPanelTasks(parsed.limit)
+          : this.options.service.listPanelTasks({ limit: parsed.limit, afterTaskId: parsed.afterTaskId });
         if (!result.ok) { this.refuse(response, statusForStageFailure(result.code), result.code.toUpperCase(), result.message); return; }
         this.send(response, 200, result); return;
       }
@@ -365,6 +511,38 @@ export class WorkbenchHttpServer {
         }
         try {this.send(response,200,this.options.service.readCapacity());}
         catch {this.refuse(response,503,"RESOURCE_STORE_UNAVAILABLE","The saved execution capacity could not be read; it is not reported as a free slot.");}
+        return;
+      }
+      if (pathname === "/workbench/v1/resources/routing") {
+        if ([...url.searchParams.keys()].length) {
+          this.refuse(response,400,"INVALID_RESOURCE_QUERY","The routing evidence resource takes no query parameters.");return;
+        }
+        try {this.send(response,200,this.options.service.readRoutingEvidence());}
+        catch {this.refuse(response,503,"RESOURCE_STORE_UNAVAILABLE","The routing evidence could not be read; no mapping is reported as verified.");}
+        return;
+      }
+      if (pathname === "/workbench/v1/resources/source-evidence") {
+        if ([...url.searchParams.keys()].length) {
+          this.refuse(response,400,"INVALID_RESOURCE_QUERY","The source evidence resource takes no query parameters.");return;
+        }
+        try {this.send(response,200,this.options.sourceEvidence?.observe() ?? null);}
+        catch {this.refuse(response,503,"SOURCE_EVIDENCE_UNAVAILABLE","The source evidence could not be read; no reading is reported as current.");}
+        return;
+      }
+      if (pathname === "/workbench/v1/resources/plan-reference") {
+        const allowed = ["executorId", "connectionId", "providerId", "modelId", "reasoningEffort"];
+        const value = (name: string) => url.searchParams.get(name) ?? undefined;
+        const executorId = value("executorId"), connectionId = value("connectionId"), providerId = value("providerId"), modelId = value("modelId"), reasoningEffort = value("reasoningEffort");
+        const bounded = (item: string | undefined, max: number) => item === undefined || (item.length > 0 && item.length <= max);
+        if ([...url.searchParams.keys()].some(key => !allowed.includes(key))
+          || (executorId !== "workbuddy" && executorId !== "dsh")
+          || !bounded(connectionId, 200) || !bounded(providerId, 200) || !bounded(modelId, 200) || !bounded(reasoningEffort, 100)
+          || connectionId === undefined || providerId === undefined || modelId === undefined) {
+          this.refuse(response,400,"INVALID_RESOURCE_QUERY","Name the exact executor, connection, provider and model of the prepared plan.");return;
+        }
+        try {
+          this.send(response,200,this.options.service.readPlanResourceReference({executorId,connectionId,providerId,modelId,reasoningEffort:reasoningEffort ?? null}));
+        } catch {this.refuse(response,503,"RESOURCE_STORE_UNAVAILABLE","The saved resource views could not be read; no link is reported as verified.");}
         return;
       }
       if (pathname === TASKS_PREFIX) {

@@ -10,7 +10,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadConfig, type Config } from "./config.js";
 import { loadDotEnv } from "./env.js";
-import { TaskStore } from "./task-store.js";
+import { TaskStore, type TaskState } from "./task-store.js";
+import { TaskCoordinator } from "./coordinator.js";
+import { WorkBuddyClient } from "./workbuddy-client.js";
+import { TaskConvergence, convergenceIntervalFromEnv } from "./task-convergence.js";
 import { readDesktopSession } from "./desktop-runtime.js";
 import { runsDirectory, writePrivateJson } from "./run-journal.js";
 import { pumpWorkspaceWorkers, recoverExpiredAttempt, readServiceRegistration, registeredServiceConfig, serviceRegistrationPath, validateServiceRegistration, type NativeDesktopTrigger, type ServiceRegistration } from "./persistent-service.js";
@@ -153,6 +156,10 @@ function startWindowsService(registration: ServiceRegistration, configFile: stri
  * Windows has no launchd. The same supervision loop runs as a detached Node
  * process, started now and re-started at logon through the Startup folder.
  */
+export function windowsServicePlacement(projectDir: string, config: Config, isolated: boolean): {configFile: string; autostart: boolean} {
+  return {configFile: isolated ? (config.serviceConfigFile ?? serviceRegistrationPath(projectDir)) : serviceRegistrationPath(projectDir), autostart: !isolated};
+}
+
 export function installServiceWindows(options: InstallServiceOptions): InstallServiceResult {
   const projectDir = fs.realpathSync(options.projectDir);
   const workspace = path.resolve(options.workspace);
@@ -163,7 +170,8 @@ export function installServiceWindows(options: InstallServiceOptions): InstallSe
   const evidence = readDesktopSession(options.config.workbuddyConfigDir, options.sessionId);
   if (!evidence.registered) throw new Error(evidence.reason ?? "The dedicated WorkBuddy desktop session is not registered");
   if (evidence.cwd && path.resolve(evidence.cwd) !== workspace) throw new Error("The selected WorkBuddy desktop session uses another workspace");
-  const configFile = serviceRegistrationPath(projectDir);
+  const placement = windowsServicePlacement(projectDir, options.config, process.env.WORKBUDDY_ISOLATED_SERVICE === "1");
+  const configFile = placement.configFile;
   const registration: ServiceRegistration = {
     version: 1, sessionId: options.sessionId, workspace, projectDir, nodeBin, cdpPort: options.cdpPort,
     dbFile: options.config.dbFile, runsDir: runsDirectory(options.config), workbuddyConfigDir: options.config.workbuddyConfigDir, cliElectronPath: options.config.cliElectronPath,
@@ -179,9 +187,11 @@ export function installServiceWindows(options: InstallServiceOptions): InstallSe
   let startupEntry: string | undefined;
   let startupWarning: string | undefined;
   try {
+    if (placement.autostart) {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
     fs.writeFileSync(entry, windowsStartupScript(projectDir, nodeBin, configFile));
     startupEntry = entry;
+    }
   } catch (error) {
     startupWarning = `${(error as NodeJS.ErrnoException)?.code ?? (error as Error)?.name ?? "Error"}: ${String((error as Error)?.message ?? error)}`;
   }
@@ -287,22 +297,64 @@ async function runService(configFile: string): Promise<void> {
   if (typeof module.createNativeDesktopTrigger !== "function") throw new Error("The native desktop trigger factory is unavailable; rebuild the complete project");
   const trigger = await module.createNativeDesktopTrigger(config, { cdpPort: registration.cdpPort });
   const store = new TaskStore(config.dbFile);
+  // P01: the persistent service is the one process that runs with no reader
+  // attached. It now folds the run journal into the task store on every tick,
+  // through the same sync seam an MCP read uses, so a finished desktop attempt
+  // becomes needs_review (and its stop proof is recorded) on time instead of
+  // waiting for the next workbuddy_get_task/workbuddy_wait_task call. The pump
+  // never dispatches, selects a model, cancels or retries; it runs inside this
+  // loop, so the process count does not change.
+  const convergenceInterval = convergenceIntervalFromEnv();
+  // One client and one coordinator for the whole service lifetime: rebuilding
+  // them per tick would reopen the CDP connection and the SQLite handles every
+  // 1.5 seconds for no benefit (the workbench entry keeps a single instance too).
+  const convergenceClient = new WorkBuddyClient(config);
+  const convergenceCoordinator = new TaskCoordinator(config, store, convergenceClient);
+  const convergenceStatus: { lastPassAt?: string; scanned?: number; converged?: string[]; failed?: number; lastError?: string } = {};
+  const convergence = new TaskConvergence(
+    async (taskId) => { await convergenceCoordinator.sync(taskId); },
+    ({ states, limit }) => store.listConvergenceCandidates(states as TaskState[], limit),
+    { intervalMs: convergenceInterval, onError: (error) => {
+      convergenceStatus.lastError = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({ event: "task_convergence_failed", message: convergenceStatus.lastError }));
+    } },
+  );
   const stateFile = path.join(registration.projectDir, "data", "persistent-service-status.json");
+  // The heartbeat carries what makes it evidence: which build, which data
+  // directory and which process wrote it. Readiness refuses to compare a summary
+  // from another database with this install's files.
+  const startedAt = new Date().toISOString();
+  const dataRoot = path.dirname(config.dbFile);
   let stopping = false;
   let stopDelay: (() => void) | undefined;
   const stop = () => { stopping = true; stopDelay?.(); };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
+  let lastConvergenceAt = 0;
   try {
     while (!stopping) {
       const result = await pumpWorkspaceWorkers(config, registration, trigger, store);
-      writePrivateJson(stateFile, { pid: process.pid, runtime: runtimeVersion, ...result, updatedAt: new Date().toISOString() });
+      // Same tick, same process: the native pump decides what to claim or stop,
+      // this pass only folds journals that already exist into the task record.
+      if (convergenceInterval > 0 && Date.now() - lastConvergenceAt >= convergenceInterval) {
+        lastConvergenceAt = Date.now();
+        const pass = await convergence.pumpOnce();
+        convergenceStatus.lastPassAt = new Date(lastConvergenceAt).toISOString();
+        convergenceStatus.scanned = pass.scanned;
+        convergenceStatus.converged = pass.converged;
+        convergenceStatus.failed = pass.failed.length;
+        if (pass.converged.length || pass.failed.length) {
+          console.error(JSON.stringify({ event: "task_convergence_pass", scanned: pass.scanned, converged: pass.converged, failed: pass.failed }));
+        }
+      }
+      writePrivateJson(stateFile, { pid: process.pid, runtime: runtimeVersion, dataRoot, startedAt, ...result, convergence: { enabled: convergenceInterval > 0, intervalMs: convergenceInterval, ...convergenceStatus }, updatedAt: new Date().toISOString() });
       if (!stopping) await new Promise<void>((resolve) => {
         const timer = setTimeout(() => { stopDelay = undefined; resolve(); }, registration.intervalMs ?? 1500);
         stopDelay = () => { clearTimeout(timer); stopDelay = undefined; resolve(); };
       });
     }
   } finally {
+    await convergence.stop();
     store.close();
     const closable = trigger as NativeDesktopTrigger & { close?: () => void | Promise<void> };
     await closable.close?.();
@@ -324,6 +376,16 @@ async function main(): Promise<void> {
   if (action === "install") {
     if (configFile !== serviceRegistrationPath(projectDir)) throw new Error("Installation registration must remain under the project's data directory");
     result = installService({ config: loadConfig(), projectDir, sessionId: required("session-id"), workspace: required("workspace"), nodeBin: parsed.values["node-bin"], cdpPort: Number(parsed.values["cdp-port"] ?? process.env[DEBUG_ENV] ?? "18491"), intervalMs: parsed.values["interval-ms"] ? Number(parsed.values["interval-ms"]) : undefined });
+  } else if (action === "check-schema") {
+    // A start that only verifies: this opens the database read-only, reports what a write would add, and
+    // exits 2 when anything is missing, so a caller can refuse to start instead of migrating silently.
+    const { inspectSchema } = await import("./schema-report.js");
+    const registration = readServiceRegistration(configFile);
+    const fromEnv = process.env.WORKBUDDY_DB_FILE ? path.resolve(process.env.WORKBUDDY_DB_FILE) : undefined;
+    const dbFile = fromEnv ?? registration?.dbFile ?? loadConfig().dbFile;
+    const report = inspectSchema(dbFile);
+    result = { ok: report.readable && report.refuse === null && report.pending.length === 0, dbFile, report };
+    if (!report.readable || report.refuse !== null || report.pending.length > 0) process.exitCode = 2;
   } else if (action === "status") result = serviceStatus(configFile);
   else if (action === "uninstall") result = uninstallService(configFile);
   else if (action === "run") { await runService(configFile); return; }
@@ -344,7 +406,7 @@ async function main(): Promise<void> {
     try { result = await recoverExpiredAttempt(config, {...registration,sessionId:worker.sessionId,workspace:worker.workspace}, trigger, { taskId, attemptId, reason }); }
     finally { trigger.close(); }
   }
-  else throw new Error("Use install --session-id ID --workspace PATH [--cdp-port PORT], status, uninstall, run, or recover --task-id ID --attempt-id ID --reason TEXT");
+  else throw new Error("Use install --session-id ID --workspace PATH [--cdp-port PORT], check-schema, status, uninstall, run, or recover --task-id ID --attempt-id ID --reason TEXT");
   console.log(JSON.stringify(result));
 }
 

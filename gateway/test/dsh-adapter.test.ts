@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { TaskStore } from "../src/task-store.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
 import { TaskCoordinator } from "../src/coordinator.js";
-import { loadConfig } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { WorkBuddyClient } from "../src/workbuddy-client.js";
 import { configuredDshCoordinator } from "../src/dsh-runtime.js";
 import { DshTaskCoordinator } from "../src/dsh-coordinator.js";
@@ -18,7 +18,8 @@ import { defaultModelPolicy, legacyFreeModelPolicy, AdmissionError } from "../sr
 import { RunJournal } from "../src/run-journal.js";
 import { readTaskProjection } from "../src/task-view-reader.js";
 import { workBuddyDshFreeRateVerifier, workBuddyDshRateObserver } from "../src/dsh-rate-verifier.js";
-import { DeepSeekRpcError, type DeepSeekEvent } from "../src/deepseek-client.js";
+import { DeepSeekRpcError, type DeepSeekEvent, type DeepSeekRequestModelEvidence } from "../src/deepseek-client.js";
+import { readUsageRecords } from "../src/usage-attribution.js";
 
 
 function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenModel = "deepseek-v4.1-flash") {
@@ -27,6 +28,7 @@ function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenM
   const execution = { executorId: "dsh" as const, connectionId: "dsh-synthetic-host", providerId: "synthetic-provider", modelId: chosenModel, reasoningEffort: null };
   let selected: DshSelection | null = null, prompts = 0, selections = 0, busy = false, lost = false;
   let promptError: Error | undefined, selectionError: Error | undefined;
+  let evidence: DeepSeekRequestModelEvidence | undefined;
   const events: DeepSeekEvent[] = [];
   const checkKeys = (input: object, keys: string[]) => assert.deepEqual(Object.keys(input).sort(), keys.sort());
   const client: DshTransport = {
@@ -38,7 +40,7 @@ function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenM
     async models() { return { pricingVerified: false, models: [{ ...execution, credits: null, reasoningEfforts: [] }] }; },
     async selectModel(input) { checkKeys(input, ["hostId", "sessionId", "providerId", "modelId", "reasoningEffort"]); selections++; if (selectionError) throw selectionError; selected = { providerId: input.providerId, modelId: input.modelId, reasoningEffort: input.reasoningEffort }; return { sessionId: input.sessionId, workspace: dir, attached: true, selectedModel: selected }; },
     async prompt(input) { checkKeys(input, ["hostId", "sessionId", "requestId", "text", "expectedSelection"]); prompts++; if (promptError) throw promptError; return { requestId: input.requestId, accepted: true }; },
-    async events(input) { checkKeys(input, ["hostId", "sessionId", "requestId", "afterSeq", "limit"]); if (lost) throw Error("private source error"); const page = events.filter(e => e.seq > input.afterSeq).slice(0, input.limit); return { events: page, cursor: page.at(-1)?.seq ?? input.afterSeq }; },
+    async events(input) { checkKeys(input, ["hostId", "sessionId", "requestId", "afterSeq", "limit"]); if (lost) throw Error("private source error"); const page = events.filter(e => e.seq > input.afterSeq).slice(0, input.limit); return { events: page, cursor: page.at(-1)?.seq ?? input.afterSeq, ...(evidence ? { modelEvidence: evidence } : {}) }; },
     async cancel(input) { checkKeys(input, ["hostId", "sessionId", "requestId"]); return { requested: true, stopped: true }; },
   };
   const free = async () => ({ credits: "x0.00", observedAt: new Date().toISOString() });
@@ -46,8 +48,8 @@ function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenM
   store.collaboration.registerWorkspace("project", dir, "Synthetic project");
   store.collaboration.setPolicy({ ...legacyFreeModelPolicy(), allowed: [...legacyFreeModelPolicy().allowed, execution] });
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
-  function contract(taskId = "dsh-task") {
-    const proposal = { schemaVersion: "workbuddy-executor/vnext-2", taskId, workspaceId: "project", title: "Synthetic DSH task", objective: "Verify the bounded synthetic adapter", execution, timeoutSeconds: 60, maxAttempts: 2, scope: { allowedChanges: ["src/example.ts"], permittedMetadata: [] }, requiredChecks: [], collaboration: { planId: "placeholder", expectedPlanRevision: "placeholder" } };
+  function contract(taskId = "dsh-task", requiredChecks: unknown[] = []) {
+    const proposal = { schemaVersion: "workbuddy-executor/vnext-2", taskId, workspaceId: "project", title: "Synthetic DSH task", objective: "Verify the bounded synthetic adapter", execution, timeoutSeconds: 60, maxAttempts: 2, scope: { allowedChanges: ["src/example.ts"], permittedMetadata: [] }, requiredChecks, collaboration: { planId: "placeholder", expectedPlanRevision: "placeholder" } };
     const plan = store.collaboration.createPlan(proposal, coordinator.policy(), { mode: "manual", reason: "Explicit test action" });
     store.collaboration.authorizePlan(plan.planId, plan.revision, coordinator.policy(), "synthetic-user-action");
     return { ...proposal, collaboration: { planId: plan.planId, expectedPlanRevision: plan.revision } };
@@ -62,13 +64,13 @@ function fixture(t: { after: (fn: () => void | Promise<void>) => void }, chosenM
     event("started"); event("progress", { data: { header: { config: { provider: execution.providerId, model } } } }); event("completed", { text: "TASK_STATUS: completed\nTEST_RESULT: synthetic verification passed" });
   }
   return { dir, store, runs, client, free, coordinator, contract, send, event, finish, events, execution,
-    counts: () => ({ prompts, selections }), setBusy: (value: boolean) => { busy = value; }, setLost: (value: boolean) => { lost = value; }, setPromptError: (error?: Error) => { promptError = error; }, setSelectionError: (error?: Error) => { selectionError = error; }, setSelected: (value: DshSelection | null) => { selected = value; } };
+    counts: () => ({ prompts, selections }), setBusy: (value: boolean) => { busy = value; }, setLost: (value: boolean) => { lost = value; }, setPromptError: (error?: Error) => { promptError = error; }, setSelectionError: (error?: Error) => { selectionError = error; }, setSelected: (value: DshSelection | null) => { selected = value; }, setEvidence: (value?: DeepSeekRequestModelEvidence) => { evidence = value; } };
 }
 
 test("DSH plans use their dispatch policy when WorkBuddy has a different default attempt limit", async t => {
   const f = fixture(t);
   const db = new DatabaseSync(f.store.file); db.prepare("DELETE FROM collaboration_policy").run(); db.close();
-  const config = { ...loadConfig(), maxTaskAttempts: 1, dbFile: f.store.file, runsDir: f.runs };
+  const config = { ...loadIsolatedConfig(path.dirname(f.store.file)), maxTaskAttempts: 1, dbFile: f.store.file, runsDir: f.runs };
   const wb = new TaskCoordinator(config, f.store, new WorkBuddyClient(config));
   assert.notEqual(wb.modelPolicy().version, f.coordinator.policy().version);
   const service = new TaskApplicationService(wb, 1, f.runs, f.coordinator);
@@ -135,6 +137,29 @@ test("lost dispatch response holds shared capacity and recovers by original even
   assert.equal(JSON.stringify(f.store.get("dsh-task")).includes("private credential"), false);
 });
 
+test("local discovery errors at the prompt boundary never manufacture native stop or release capacity", async t => {
+  for (const code of ["HOST_NOT_FOUND", "HOST_AMBIGUOUS", "HOST_DISCOVERY_UNAVAILABLE"]) {
+    const f = fixture(t);
+    f.setPromptError(new DeepSeekRpcError(code, "Synthetic discovery failure"));
+    const result = await f.send();
+    assert.equal(result.ok, false);
+    assert.equal("code" in result && result.code, "DISPATCH_UNCONFIRMED");
+    const task = f.store.get("dsh-task")!, binding = f.store.dshBindings.forTask(task.taskId)!;
+    const occupant = f.store.operations.occupant();
+    assert.equal(task.state, "blocked");
+    assert.equal(binding.dispatch, "uncertain");
+    assert.equal(binding.runOpen, true);
+    assert.equal(f.coordinator.executionStatus(task.taskId).remoteStopped, false);
+    assert.equal(new RunJournal(f.runs, task.attemptId!).snapshot()!.nativeStoppedAt, undefined);
+    assert.equal(occupant?.taskId, task.taskId);
+    await f.coordinator.sync(task.taskId);
+    await assert.rejects(f.send("must-not-dispatch"), { code: "CAPACITY_OCCUPIED" });
+    assert.deepEqual(f.store.operations.occupant(), occupant);
+    assert.equal(f.store.listAttempts(task.taskId).length, 1);
+    assert.deepEqual(f.counts(), { prompts: 1, selections: 1 });
+  }
+});
+
 test("T4B: original DSH events reconcile an uncertain prompt and authorize a separate stopped closure", async t => {
   const f = fixture(t); f.setPromptError(new Error("Synthetic lost native receipt")); await f.send();
   const operation = f.store.operations.forTask("dsh-task").find(op => op.kind === "send")!;
@@ -188,13 +213,82 @@ test("same-session rework preserves selection and the immutable attempt budget",
   await assert.rejects(f.coordinator.continue({ taskId: first.taskId, feedback: "third attempt" }), { code: "ATTEMPT_LIMIT" });
 });
 
-test("model drift and missing request evidence cannot authenticate a successful report", async t => {
-  for (const variant of ["drift", "missing"]) {
-    const f = fixture(t); await f.send();
-    if (variant === "drift") f.finish("different-model"); else { f.event("started"); f.event("completed", { text: "A plausible success report" }); }
-    assert.equal((await f.coordinator.sync("dsh-task")).state, "blocked"); assert.equal(f.coordinator.executionStatus("dsh-task").remoteStopped, true);
-    await assert.rejects(f.coordinator.accept("dsh-task", "review", ["evidence"]), { code: "REVIEW_REQUIRED" });
-  }
+test("only this request's own header authenticates a report; an unobserved turn stops without one", async t => {
+  // Continuation turns of this Harness report no `request/header` at all. The
+  // selection readback happens before the prompt is sent, so it describes the
+  // dispatch, not the turn that actually ran: without a header for this request
+  // the stopped turn stays blocked and never claims an authenticated report.
+  const unobserved = fixture(t); await unobserved.send();
+  unobserved.event("started"); unobserved.event("completed", { text: "A plausible success report" });
+  assert.equal((await unobserved.coordinator.sync("dsh-task")).state, "blocked");
+  assert.equal(unobserved.coordinator.executionStatus("dsh-task").reportDigestPresent, false);
+  const blocked = unobserved.store.get("dsh-task");
+  assert.ok(blocked, "the blocked original task must still be readable");
+  assert.match(String(blocked.blockingReason), /without request-level model evidence/);
+  await assert.rejects(unobserved.coordinator.accept("dsh-task", "review", ["evidence"]), { code: "REVIEW_REQUIRED" });
+
+  // An observed header that names the immutable selection still authenticates.
+  const bound = fixture(t); await bound.send(); bound.finish();
+  assert.equal((await bound.coordinator.sync("dsh-task")).state, "needs_review");
+  assert.equal(bound.coordinator.executionStatus("dsh-task").reportDigestPresent, true);
+
+  // An observed, differing header is drift, not a missing header: the original
+  // request is cancelled and nothing is claimed.
+  const drifted = fixture(t); await drifted.send(); drifted.finish("different-model");
+  assert.equal((await drifted.coordinator.sync("dsh-task")).state, "blocked");
+  assert.equal(drifted.coordinator.executionStatus("dsh-task").remoteStopped, true);
+  assert.equal(drifted.coordinator.executionStatus("dsh-task").reportDigestPresent, false);
+  await assert.rejects(drifted.coordinator.accept("dsh-task", "review", ["evidence"]), { code: "REVIEW_REQUIRED" });
+});
+
+test("a continuation is anchored to one native header, and a foreign anchor authenticates nothing", async t => {
+  // A continuation turn emits no header of its own, so the bridge records the
+  // native header sequence the request continues from. That anchor must name this
+  // exact requestId: evidence belonging to another request authenticates nothing.
+  const anchored = fixture(t); await anchored.send();
+  const binding = anchored.store.dshBindings.forTask("dsh-task")!;
+  anchored.setEvidence({ headerSeq: 0, providerId: anchored.execution.providerId, modelId: anchored.execution.modelId, reasoningEffort: null, requestId: binding.requestId });
+  anchored.event("started"); anchored.event("completed", { text: "TASK_STATUS: completed\nTEST_RESULT: continuation verification passed" });
+  assert.equal((await anchored.coordinator.sync("dsh-task")).state, "needs_review");
+  assert.equal(anchored.coordinator.executionStatus("dsh-task").reportDigestPresent, true);
+  const db = new DatabaseSync(anchored.store.file, { readOnly: true });
+  const row = db.prepare("SELECT payload_json FROM task_events WHERE type='native_request_observed' AND source_ref=?").get(`${binding.attemptId}:dsh:header:0`) as { payload_json?: string } | undefined;
+  db.close();
+  assert.ok(row, "the anchored header is recorded as its own native observation");
+  assert.equal(JSON.parse(String(row.payload_json)).modelEvidenceSource, "bridge/persisted-request-header");
+
+  const foreign = fixture(t); await foreign.send();
+  foreign.setEvidence({ headerSeq: 0, providerId: foreign.execution.providerId, modelId: foreign.execution.modelId, reasoningEffort: null, requestId: "another-request" });
+  foreign.event("started"); foreign.event("completed", { text: "A plausible success report" });
+  assert.equal((await foreign.coordinator.sync("dsh-task")).state, "blocked");
+  assert.equal(foreign.coordinator.executionStatus("dsh-task").reportDigestPresent, false);
+
+  // A header this request emitted itself always wins over the anchored evidence.
+  const native = fixture(t); await native.send();
+  const nbinding = native.store.dshBindings.forTask("dsh-task")!;
+  native.setEvidence({ headerSeq: 0, providerId: native.execution.providerId, modelId: "some-other-model", reasoningEffort: null, requestId: nbinding.requestId });
+  native.finish();
+  assert.equal((await native.coordinator.sync("dsh-task")).state, "needs_review");
+});
+
+test("a stopped original without an authenticated report closes on cancel and frees the shared slot", async t => {
+  const f = fixture(t); await f.send();
+  f.event("started"); f.event("completed", { text: "A plausible success report" });
+  assert.equal((await f.coordinator.sync("dsh-task")).state, "blocked");
+  assert.equal(f.store.dshBindings.forTask("dsh-task")!.runOpen, false);
+  await assert.rejects(f.send("other-task"), { code: "CAPACITY_OCCUPIED" });
+  // Cancellation of an already stopped original used to be a silent no-op that
+  // left the task blocked without a task_closed event, so every later original
+  // workflow stayed refused forever.
+  const closed = await f.coordinator.cancel("dsh-task", "Operator verified the attempt stopped without an authenticated report");
+  assert.equal(closed.task!.state, "cancelled");
+  assert.equal(closed.task!.cancelNote, "Operator verified the attempt stopped without an authenticated report");
+  assert.equal(f.store.listTaskEvents("dsh-task").events.filter(e => e.type === "task_closed").length, 1);
+  assert.equal(f.store.operations.isClosed(f.store.get("dsh-task")!), true);
+  const next = await f.send("other-task");
+  assert.equal(next.ok, true);
+  assert.equal(f.store.operations.occupant()!.taskId, "other-task");
+  assert.equal(f.counts().prompts, 2);
 });
 
 test("foreign or unordered native events do not advance a cursor or change facts", async t => {
@@ -414,4 +508,108 @@ test("bound source observer reports paid and unknown prices without claiming fre
   const selection = { executorId: "dsh" as const, providerId: "provider", connectionId: "host", modelId: "chosen-model", reasoningEffort: null };
   assert.equal((await observe(selection)).credits, "x2.50"); credits = null; assert.equal((await observe(selection)).credits, null);
   await assert.rejects(observe({ ...selection, providerId: "other" }), { code: "MODEL_BINDING_CHANGED" });
+});
+
+test("an accepted DSH prompt records the request and never invents an amount", async t => {
+  const f = fixture(t);
+  await f.send();
+  const db = new DatabaseSync(f.store.file);
+  try {
+    const ledger = readUsageRecords(db, { taskId: "dsh-task" });
+    assert.equal(ledger.present, true, "the ledger table exists once the store is open");
+    assert.deepEqual(ledger.records.map(record => record.unit).sort(), ["credits", "tokens"], "one request, one row per unit");
+    for (const record of ledger.records) {
+      assert.equal(record.valueKind, "unavailable");
+      assert.equal(record.value, null, "an unseen amount is null, never 0");
+      assert.equal(record.taskId, "dsh-task");
+      assert.equal(record.attemptId, f.store.get("dsh-task")!.attemptId);
+      assert.equal(record.executorId, "dsh");
+    }
+  } finally { db.close(); }
+});
+
+test("a prompt whose acceptance was never confirmed records no usage row", async t => {
+  const f = fixture(t);
+  f.setPromptError(new Error("socket offline"));
+  await f.send();
+  const db = new DatabaseSync(f.store.file);
+  try {
+    const ledger = readUsageRecords(db, { taskId: "dsh-task" });
+    assert.equal(ledger.records.length, 0, "an unconfirmed request is not a recorded request");
+  } finally { db.close(); }
+});
+
+/** Counts what a refused admission must not have written. */
+function absentWrites(file: string) {
+  const db = new DatabaseSync(file);
+  try {
+    const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+    return {
+      baselines: count("SELECT COUNT(*) AS n FROM workspace_scope_baselines"),
+      attempts: count("SELECT COUNT(*) AS n FROM task_attempts"),
+      contracts: count("SELECT COUNT(*) AS n FROM task_contracts"),
+    };
+  } finally { db.close(); }
+}
+
+test("the shared DSH entry refuses a free-text check before any native preparation", async t => {
+  const f = fixture(t), contract = f.contract("dsh-prose", [{ id: "prose", kind: "command", definition: "run arbitrary prose" }]);
+  const config = { ...loadIsolatedConfig(path.dirname(f.store.file)), dbFile: f.store.file, runsDir: f.runs };
+  const service = new TaskApplicationService(new TaskCoordinator(config, f.store, new WorkBuddyClient(config)), 2, f.runs, f.coordinator);
+  await assert.rejects(service.send({ taskId: contract.taskId, objective: contract.objective, contract, workspace: f.dir, sessionId: "original-session" }), { code: "COMMAND_SPEC_REQUIRED" });
+  assert.deepEqual(f.counts(), { prompts: 0, selections: 0 });
+  assert.equal(f.store.get("dsh-prose"), undefined);
+  assert.deepEqual(absentWrites(f.store.file), { baselines: 0, attempts: 0, contracts: 0 });
+});
+
+test("the shared DSH entry names the entry that broke the CommandSpec rule", async t => {
+  const f = fixture(t);
+  const semantic = { id: "a-semantic", kind: "semantic", definition: "The report names the summed total." };
+  const broken = { id: "b-command", kind: "command", definition: JSON.stringify({ executable: process.execPath, args: ["-p", "1"], cwd: path.join(f.dir, ".."), timeoutSeconds: 60, inputs: ["NUMBERS.txt"] }) };
+  const contract = f.contract("dsh-cwd", [semantic, broken]);
+  await assert.rejects(f.coordinator.send({ contract, objective: contract.objective, sessionId: "original-session" }),
+    (error: unknown) => error instanceof AdmissionError && error.code === "COMMAND_SPEC_PATH" && /contract\.requiredChecks\[1\]\.cwd/.test(error.message));
+  assert.deepEqual(f.counts(), { prompts: 0, selections: 0 });
+  assert.equal(f.store.get("dsh-cwd"), undefined);
+});
+
+test("a contract with a valid CommandSpec check still dispatches through the shared DSH entry", async t => {
+  const f = fixture(t);
+  const spec = { executable: process.execPath, args: ["-p", "1"], cwd: f.dir, timeoutSeconds: 60, inputs: ["src/example.ts"] };
+  const contract = f.contract("dsh-spec", [{ id: "real", kind: "command", definition: JSON.stringify(spec) }]);
+  const sent = await f.coordinator.send({ contract, objective: contract.objective, sessionId: "original-session" });
+  assert.equal(sent.ok, true); assert.equal(sent.created, true);
+  assert.deepEqual(f.counts(), { prompts: 1, selections: 1 });
+  assert.equal(f.store.get("dsh-spec")?.acceptanceCommands?.length, 1);
+});
+
+test("a reworked attempt names the request it retries, and a first attempt names none", async t => {
+  // The ledger only becomes a retry chain if the dispatcher writes it. Attempt
+  // one must stand alone; attempt two must point at the request id attempt one
+  // actually held, which is the only id the upstream ever saw.
+  const f = fixture(t);
+  await f.send(); f.finish(); await f.coordinator.sync("dsh-task");
+  const firstAttempt = f.store.get("dsh-task")!;
+  const firstRequest = f.store.dshBindings.get(firstAttempt.attemptId!)!.requestId;
+  const firstRows = readUsageRecords(f.store.database, { taskId: "dsh-task" });
+  assert.equal(firstRows.present, true);
+  assert.ok(firstRows.records.length > 0, "the first request is recorded");
+  assert.ok(firstRows.records.every(row => row.retryOf === null && row.retryIndex === 0), "a first attempt retries nothing");
+
+  await f.coordinator.continue({ taskId: firstAttempt.taskId, feedback: "Inspect the edge case" });
+  f.events.length = 0; f.finish(); await f.coordinator.sync(firstAttempt.taskId);
+  const secondAttempt = f.store.get(firstAttempt.taskId)!;
+  assert.notEqual(secondAttempt.attemptId, firstAttempt.attemptId, "the rework is a second attempt");
+
+  const rows = readUsageRecords(f.store.database, { taskId: firstAttempt.taskId });
+  assert.equal(rows.present, true);
+  const second = rows.records.filter(row => row.attemptId === secondAttempt.attemptId);
+  const firstPass = rows.records.filter(row => row.attemptId === firstAttempt.attemptId);
+  assert.ok(second.length > 0 && firstPass.length > 0, "both attempts are in the ledger");
+  assert.ok(second.every(row => row.retryOf === firstRequest), "the second attempt names the first request");
+  assert.ok(second.every(row => row.retryIndex === 1), "the second attempt is retry index one");
+  assert.ok(firstPass.every(row => row.retryOf === null), "the first attempt is still not a retry");
+  const units = new Set(second.map(row => row.unit));
+  assert.deepEqual([...units].sort(), ["credits", "tokens"], "both units carry the same retry chain");
+  assert.ok(second.every(row => row.value === null && row.valueKind === "unavailable"), "amounts stay unmeasured");
 });

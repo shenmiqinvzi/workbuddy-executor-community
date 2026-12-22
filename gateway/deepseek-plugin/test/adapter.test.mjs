@@ -53,6 +53,43 @@ test('adapter dispatches once and reconstructs results after plugin restart', as
   assert.equal(page.events.at(-1).type, 'completed'); assert.equal(page.events.at(-1).text, 'actual result');
   await assert.rejects(restarted.invoke('prompt', { ...input, text: 'different' }, sig()), e => e.code === 'bridge/request-conflict' && e.admissionRejected === true);
 });
+
+test('turn start replays only the model readback committed for its request', async t => {
+  const f = await fixture(t);
+  const sessionId = 'session-one';
+  const readbacks = [
+    { schemaVersion: 1, requestId: 'initial', providerId: 'synthetic-provider', modelId: 'first-model', reasoningEffort: null },
+    { schemaVersion: 1, requestId: 'rework', providerId: 'synthetic-provider', modelId: 'second-model', reasoningEffort: 'high' },
+  ];
+  for (const [index, requestModel] of readbacks.entries()) {
+    const turn = index + 1;
+    const message = { source: { kind: 'user', rpcId: requestModel.requestId }, content: [{ type: 'text', text: 'test' }] };
+    f.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] });
+    f.append('turn/start', { turn, requestModel });
+    f.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] });
+    f.append('step/start', { turn, step: 1 });
+    f.append('turn/end', { turn, reason: { kind: 'completed' } });
+  }
+
+  const restarted = await createAdapter(f.ctx, { root: f.root, ...f.identity });
+  for (const [index, expected] of readbacks.entries()) {
+    const query = { sessionId, requestId: expected.requestId };
+    const first = await restarted.invoke('events', { ...query, limit: 1 }, sig());
+    assert.equal(first.events[0].type, 'accepted');
+    const rest = await restarted.invoke('events', { ...query, afterSeq: first.cursor }, sig());
+    const start = rest.events.find(event => event.rawType === 'turn/start');
+    assert.equal(start.requestId, expected.requestId);
+    assert.equal(start.turnId, `${sessionId}:turn:${index + 1}`);
+    assert.equal(start.data.requestModel, expected);
+    assert.equal(start.seq, first.cursor + 1);
+    assert.equal(rest.events.at(-1).type, 'completed');
+    assert.equal(rest.modelEvidence, undefined);
+  }
+  const missing = await restarted.invoke('events', { sessionId, requestId: 'unclaimed' }, sig());
+  assert.deepEqual(missing.events, []);
+  assert.equal(missing.modelEvidence, undefined);
+  assert.equal(f.counts().prompts, 0);
+});
 test('busy rejection is explicitly before native admission and writes no reservation', async t => {
   const f = await fixture(t); f.agent.status = 'running';
   await assert.rejects(f.adapter.invoke('prompt', { sessionId: 'session-one', requestId: 'r', text: 'x' }, sig()), e => e.code === 'bridge/session-busy' && e.admissionRejected === true);

@@ -4,13 +4,17 @@ import type { OperationOptions } from "./operation-admission.js";
 import type { RecoveryInput } from "./operation-recovery.js";
 import type { ReviewOptions, ReviewInput } from "./task-reviews.js";
 import { AdmissionError, defaultModelPolicy } from "./collaboration.js";
+import { AutomationService, type AutomationServiceOptions } from "./automation.js";
 import { contractExecution } from "./task-contract.js";
 import type { StoredTask, StoredTaskEvent } from "./task-store.js";
 import { readTaskProjection } from "./task-view-reader.js";
 import { capacityResource } from "./capacity-view.js";
+import { buildRoutingEvidence } from "./resource-routing.js";
+import { buildPlanResourceReference, planExecutionFrom, readExecutionLinks, type ExecutionLinkSource, type PlanResourceExecution } from "./plan-resource-reference.js";
 import { PANEL_SCHEMA, readPanelTask } from "./workbench-panel.js";
 import type { DispatchLease } from "./dispatch-settlement.js";
 import { stageTaskViewFromProjection, STAGE_TASK_VIEW_UNAVAILABLE, STAGE_TASK_VIEW_SCHEMA_VERSION, type StageTaskView } from "./task-view-stage.js";
+import { sameWorkspacePath } from "./native-process.js";
 
 /** A conservative status projection for existing tasks. This is not the vNext TaskView. */
 export interface TaskStatusView {
@@ -22,6 +26,17 @@ export interface TaskStatusView {
   remoteStopped: boolean;
   allowedActions: Array<"cancel" | "rework" | "accept">;
   lastObservedAt: string | null;
+  /**
+   * F-REVIEW-1: the verification tools take three flat fields, but their status
+   * view used to print the same values only nested, so a reviewer copying the
+   * view had to guess the flattening. Both spellings now read the same values:
+   * `expectedRevision`/`expectedAttemptId` are exposed flat, next to the nested
+   * reference, and `operationId` stays a fresh caller-chosen id because reusing
+   * a stored one is refused as an operation conflict.
+   */
+  expectedRevision: string | null;
+  expectedAttemptId: string | null;
+  reviewOperation: { operationId: null; expectedRevision: string | null; expectedAttemptId: string | null };
 }
 
 /**
@@ -87,14 +102,30 @@ export type StageListItem =
 export class TaskApplicationService {
   /** R12: optional read-side dispatch-lease reader, wired at composition roots. */
   readonly leaseReader?: (taskId: string) => DispatchLease | null;
-  constructor(private readonly coordinator: TaskCoordinator, private readonly maxAttempts: number, private readonly runsDir: string, readonly dsh?: DshTaskCoordinator, leaseReader?: (taskId: string) => DispatchLease | null) {
+  /**
+   * D5-01..03 saved automation policy. Usually unwired (no dispatcher, not armed); the local CLI
+   * arms it for one process at a time. No MCP tool or HTTP route can reach its write methods.
+   *
+   * Built on first use: a read-only composition root hands in a store facade with no raw database,
+   * and opening the window must not try to create tables.
+   */
+  get automation(): AutomationService {
+    if (!this.automationService) this.automationService = new AutomationService(this.coordinator.store, this.automationOptions);
+    return this.automationService;
+  }
+  private automationService?: AutomationService;
+  private readonly automationOptions?: AutomationServiceOptions;
+  constructor(private readonly coordinator: TaskCoordinator, private readonly maxAttempts: number, private readonly runsDir: string, readonly dsh?: DshTaskCoordinator, leaseReader?: (taskId: string) => DispatchLease | null, automation?: AutomationServiceOptions) {
     if (dsh && dsh.store !== coordinator.store) throw new Error("DSH and WorkBuddy must share the same TaskStore");
     this.leaseReader = leaseReader;
+    this.automationOptions = automation;
   }
 
   /** Trusted local setup and authorization seams; no HTTP write routes. */
   registerWorkspace(id: string, directory: string, displayName: string) { return this.coordinator.store.collaboration.registerWorkspace(id, directory, displayName); }
   createCollaborationPlan(contract: unknown, options: { mode: "manual" | "recommend"; reason: string; ttlSeconds?: number } & Pick<OperationOptions, "operationId">) {
+    // An automatic plan must come from the automation policy path, never from this manual seam.
+    if ((options as { mode?: string }).mode === "automatic") throw new AdmissionError("PLAN_CONFIRMATION_REQUIRED", "Automatic plans are created only by the saved automation policy service.");
     const { operationId, ...parameters } = options;
     return this.coordinator.store.operations.metadata("plan_create", (contract as { taskId?: string })?.taskId ?? "", { contract, ...parameters }, { operationId },
       () => this.coordinator.store.collaboration.createPlan(contract, this.planPolicy(contract), parameters));
@@ -125,6 +156,45 @@ export class TaskApplicationService {
    * free slot it never saw.
    */
   readCapacity() { return capacityResource(this.coordinator.store.operations.occupant(), new Date().toISOString()); }
+  /**
+   * Routing evidence derived from the two saved resource views only.
+   *
+   * It is deliberately not merged into quota-1 or credit-balance-1: those
+   * schemas mean "what the gateway observed", this one means "how strongly a
+   * pool is bound to a source, and what stays unknown". Both reads happen
+   * here, so a read failure throws and the HTTP layer answers 503 rather than
+   * implying a verified mapping.
+   */
+  readRoutingEvidence() {
+    // The selection layer is counted from the admissions the coordinator wrote.
+    // It is still a declaration, so routingVerified stays false: nothing here
+    // proves which upstream handled a call.
+    const selections = this.coordinator.store.listSelectionObservations(50);
+    return buildRoutingEvidence(this.coordinator.store.quotas.read(), this.coordinator.store.creditBalances.read(), new Date(), {
+      selections: selections.observations,
+      selectionsSkipped: selections.skipped,
+    });
+  }
+
+  /**
+   * Resource reference for one prepared execution selection.
+   *
+   * The selection and the statistics connection live in different id
+   * namespaces; a link only exists when the deployment declares one. The two
+   * saved views are read here so a storage failure answers 503 instead of
+   * looking like "no resources". No upstream call is made and no plan or task
+   * state is written.
+   */
+  readPlanResourceReference(execution: PlanResourceExecution, links: ExecutionLinkSource = readExecutionLinks(process.env)) {
+    return buildPlanResourceReference({
+      execution, links,
+      quota: this.coordinator.store.quotas.read(),
+      credit: this.coordinator.store.creditBalances.read(),
+      now: new Date().toISOString(),
+    });
+  }
+
+  planReferenceExecution(selection: Parameters<typeof planExecutionFrom>[0]) { return planExecutionFrom(selection); }
 
   getOperation(operationId: string) { return this.coordinator.store.operations.get(operationId); }
   reviewChecks(input: ReviewOptions) { return this.coordinator.store.reviews.checks(input, this.runsDir); }
@@ -134,6 +204,10 @@ export class TaskApplicationService {
   acceptReview(input: ReviewOptions & { reviewId: string }) { return this.coordinator.store.reviews.accept(input); }
   listReviews(taskId: string) { return this.coordinator.store.reviews.list(taskId); }
   readPanelTask(taskId: string) { return readPanelTask(this.coordinator.store, this.runsDir, taskId, true, this.leaseReader); }
+  listRecentPanelTasks(limit: number) {
+    const tasks = this.coordinator.store.listRecentTasks(limit).map(task => readPanelTask(this.coordinator.store, this.runsDir, task.taskId, false, this.leaseReader));
+    return { ok: true as const, readOnly: true, snapshotOnly: true, schemaVersion: PANEL_SCHEMA, tasks, nextAfterTaskId: null };
+  }
   listPanelTasks(options: { limit: number; afterTaskId?: string }) {
     const page = this.listStageViews(options);
     if (!page.ok) return page;
@@ -146,13 +220,21 @@ export class TaskApplicationService {
   resolveOperationRecovery(input: RecoveryInput, authorizationId: string) { return this.coordinator.store.recoveries.resolve(input, this.runsDir, authorizationId); }
   async observeOperationRecovery(targetOperationId: string) {
     const view = this.readOperationRecovery(targetOperationId);
-    if (this.coordinator.store.get(view.operation.taskId)?.attemptId && !this.coordinator.store.recoveries.closure(view.operation.taskId)) {
+    const store = this.coordinator.store;
+    if (store.get(view.operation.taskId)?.attemptId && !store.recoveries.closure(view.operation.taskId)) {
       const dsh = this.dshFor(view.operation.taskId);
       if (dsh) await dsh.sync(view.operation.taskId, 100, true);
       else {
         if (view.operation.executor === "dsh") throw new AdmissionError("EXECUTOR_UNAVAILABLE", "The original DSH source is unavailable; no fallback is allowed.");
         await this.coordinator.observeRecovery(view.operation.taskId);
       }
+    } else if (!store.recoveries.closure(view.operation.taskId) && view.operation.preparationEnteredAt && !view.operation.preparationCompletedAt &&
+        !view.operation.dispatchEnteredAt && view.operation.preparationSessionId) {
+      // An interrupted preparation has no attempt and no native request, so the
+      // desktop history of its reserved identity is the only fact left to read.
+      // Reading it is deliberate: nothing here creates, wakes or messages a
+      // session, and an unreadable history records only that it was unreadable.
+      store.operations.observePreparation(view.operation.operationId, this.coordinator.preparationEvidence(view.operation.preparationSessionId));
     }
     return this.readOperationRecovery(targetOperationId);
   }
@@ -368,6 +450,47 @@ export class TaskApplicationService {
     return task;
   }
   requireTask(taskId: string) { return this.coordinator.requireTask(taskId); }
+  /**
+   * Read-path reconcile for F-LEDGER-2. A worker can report and be durably
+   * stopped in its run journal while the task row still says queued/working,
+   * because only an operator-driven get/wait call runs sync. Advance those rows
+   * wherever a human is already looking at the ledger, so reconnecting and
+   * listing shows the truth without a second call.
+   *
+   * Bounded and best effort by design: it never throws, never touches a task
+   * whose native stop is unconfirmed, and must never run inside the persistent
+   * service pump (an awaited sync there freezes the pump while the native bridge
+   * is busy — measured 2026-11-08).
+   */
+  async advanceStoppedAttempts(options: { limit?: number; budgetMs?: number } = {}): Promise<{ advanced: string[]; skipped: number }> {
+    const limit = Math.max(1, options.limit ?? 5);
+    const deadline = Date.now() + Math.max(0, options.budgetMs ?? 3_000);
+    const advanced: string[] = [];
+    let skipped = 0;
+    const candidates = this.listTasks(Math.max(limit, 20)).filter(task => (task.state === "queued" || task.state === "working") && task.attemptId);
+    for (const task of candidates.slice(0, limit)) {
+      // The budget is checked before each row so a slow ledger never holds the
+      // list open across the whole batch. No timeout races the sync: the local
+      // desktop queue reads its own journal, and a sync left running after the
+      // response would keep writing next to the caller (F-LEDGER-2).
+      if (Date.now() >= deadline) { skipped += 1; continue; }
+      // The row object can be the store's own instance, and sync writes through
+      // that instance. Capture the state before the call or a real transition
+      // reads back as "unchanged" and the caller is told nothing moved.
+      const before = task.state;
+      try {
+        if (!this.coordinator.advanceGate(task.taskId)) continue;
+        if (!this.executionStatus(task.taskId).remoteStopped) continue;
+        const synced = await this.sync(task.taskId);
+        // Report only a real transition: a sync that agrees with the stored
+        // state proves nothing and must not look like a reconcile.
+        const after = synced?.state ?? before;
+        if (after !== before) advanced.push(task.taskId);
+      } catch { /* the next reader retries; a failed advance never fails the list */ }
+    }
+    return { advanced, skipped };
+  }
+
   executionStatus(taskId: string) { return this.dshFor(taskId)?.executionStatus(taskId) ?? this.coordinator.executionStatus(taskId); }
   listTasks(limit: number) { return this.coordinator.store.listTasks({ limit }); }
   listTasksByCreatedCursor(options: { limit: number; afterTaskId?: string }) { return this.coordinator.store.listTasksByCreatedCursor(options); }
@@ -412,6 +535,9 @@ export class TaskApplicationService {
       remoteStopped: stopped,
       allowedActions,
       lastObservedAt: execution.observedAt ?? null,
+      expectedRevision: task.revision ?? null,
+      expectedAttemptId: task.attemptId ?? null,
+      reviewOperation: { operationId: null, expectedRevision: task.revision ?? null, expectedAttemptId: task.attemptId ?? null },
     };
   }
 }

@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import vm from "node:vm";
 import type { Config } from "../src/config.js";
-import { NativeDesktopRpcTrigger, RENDERER_BRIDGE, nativeModelPolicy, rendererBridgeForFreeModel, type NativeDesktopProcessControl } from "../src/native-desktop-trigger.js";
+import { NativeDesktopRpcTrigger, RENDERER_BRIDGE, desktopLaunchEnv, nativeModelPolicy, rendererBridgeForFreeModel, type NativeDesktopProcessControl } from "../src/native-desktop-trigger.js";
 
 type Envelope = { id: string; type: string; channel: string; args: unknown[]; result?: unknown; error?: { message: string } };
 type Frame = { kind: string; json?: Envelope; text?: string };
@@ -369,6 +369,19 @@ test("terminal session flags do not hide unfinished raw tools, team work or back
   assert.equal(f.sends().length,0);
 });
 
+test("a busy session names the exact signal that keeps it busy, without becoming stop evidence", async t => {
+  const f = await fixture(t);
+  f.session = {sessionId:f.sessionId,cwd:f.workspace,status:"failed",isProcessing:false,hasActiveToolCalls:false,
+    eventHistory:[{update:{sessionUpdate:"tool_call",toolCallId:"replayed-tool",status:"pending"}}]};
+  const native = await f.bridge.inspect(f.sessionId) as {state:string;diagnostics?:{stillBusy?:string[];pendingToolCalls?:Array<{toolCallId:string;status:string}>;requiredUpstreamEvidence?:string[]}};
+  assert.equal(native.state,"busy");
+  assert.ok(native.diagnostics?.stillBusy?.includes("unfinishedTools"),"the stuck flag is named instead of a generic active message");
+  assert.equal(native.diagnostics?.pendingToolCalls?.length,1,"the unresolved call is listed");
+  assert.equal(native.diagnostics?.pendingToolCalls?.[0]?.toolCallId,"replayed-tool");
+  assert.ok((native.diagnostics?.requiredUpstreamEvidence?.length ?? 0) > 0,"the observation states what upstream proof is still missing");
+  // Diagnostics are descriptive: they never unlock a wake or a stop.
+  assert.equal((await f.bridge.wakeIdle(f.sessionId,WAKE_B,wakePrompt(WAKE_B))).accepted,false);
+});
 const invocationMeta = {
   "codebuddy.ai/toolName": "Bash",
   "codebuddy.ai/conversationRequestId": "fixture-conversation",
@@ -743,4 +756,45 @@ test("native cancellation targets only the verified latest session turn",async()
  f.event(`session:event:${f.sessionId}`,{sessionId:f.sessionId,update:{sessionUpdate:"user_message_chunk",content:[{type:"text",text:"manual unrelated task"}]}});await new Promise(r=>setTimeout(r,0));
  await assert.rejects(()=>(f.bridge as any).cancelAttempt(f.sessionId,wake,f.workspace),/user turn changed/);
  assert.equal(f.requests.filter(r=>r.channel==="session:cancel").length,1);f.close();
+});
+
+test("a desktop launch drops the CLI Electron-as-Node switch", () => {
+  const env = desktopLaunchEnv(18491, { ELECTRON_RUN_AS_NODE: "1", PATH: "C:\\Windows", WORKBUDDY_CONFIG_DIR: "C:/cfg" });
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(env.WORKBUDDY_REMOTE_DEBUGGING_PORT, "18491");
+  assert.equal(env.PATH, "C:\\Windows");
+  assert.equal(env.WORKBUDDY_CONFIG_DIR, "C:/cfg");
+});
+
+test("a desktop launch always states the port it was asked for", () => {
+  const env = desktopLaunchEnv(9333, {});
+  assert.deepEqual(Object.keys(env), ["WORKBUDDY_REMOTE_DEBUGGING_PORT"]);
+  assert.equal(env.WORKBUDDY_REMOTE_DEBUGGING_PORT, "9333");
+});
+
+/**
+ * WB04: four ownership samples decide whether the native session is still busy.
+ * Only a terminal result bound to the same invocation may close a replayed call;
+ * anything whose ownership cannot be proven stays busy and keeps blocking
+ * accept, rework and new dispatch.
+ */
+test("the four ownership samples close only work a terminal result binds", async t => {
+  const f = await fixture(t);
+  const samples = [
+    { name: "a replay from a finished turn", events: completedArgumentHistory(), activity: {}, expected: "idle" },
+    { name: "a pending call in the current turn", events: [{ update: { sessionUpdate: "tool_call", toolCallId: "current-tool", status: "pending", _meta: invocationMeta } }], activity: {}, expected: "busy", flag: "unfinishedTools" },
+    { name: "background descendants of an earlier turn", events: [], activity: { hasRunningBackgroundTasks: true, hasActiveChildAgents: true }, expected: "busy", flag: "hasRunningBackgroundTasks" },
+    { name: "the user's own new work in the same session", events: [{ update: { sessionUpdate: "tool_call", toolCallId: "user-tool", status: "in_progress", _meta: { ...invocationMeta, "codebuddy.ai/messageRequestId": WAKE_B } } }], activity: { isProcessing: true }, expected: "busy", flag: "isProcessing" },
+  ];
+  for (const sample of samples) {
+    f.session = { sessionId: f.sessionId, cwd: f.workspace, status: "failed", eventHistory: sample.events, ...sample.activity };
+    const native = await f.bridge.inspect(f.sessionId) as { state: string; diagnostics?: { stillBusy?: string[]; requiredUpstreamEvidence?: string[] } };
+    assert.equal(native.state, sample.expected, sample.name);
+    if (sample.flag) assert.ok(native.diagnostics?.stillBusy?.includes(sample.flag), `${sample.name} names ${sample.flag}`);
+    if (sample.expected === "busy") {
+      assert.ok((native.diagnostics?.requiredUpstreamEvidence?.length ?? 0) > 0, `${sample.name} states the proof it is missing`);
+      assert.equal((await f.bridge.wakeIdle(f.sessionId, WAKE_B, wakePrompt(WAKE_B))).accepted, false, `${sample.name} may not be woken`);
+    }
+  }
+  assert.equal(f.sends().length, 0);
 });

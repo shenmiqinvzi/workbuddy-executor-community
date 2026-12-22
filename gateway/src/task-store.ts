@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteBusyTimeoutMs } from "./sqlite-busy.js";
 import type { LocalMessage } from "./workbuddy-client.js";
 import { persistedTaskContract, validateSupportedTaskContract, verifyPersistedContract, type PersistedTaskContract, type TaskContractIntegrity, type TaskContractPolicy, type TaskContractRejection } from "./task-contract.js";
 import { AdmissionError, CollaborationRegistry, enforceModelPolicy, verifySelectedModel, type ModelPolicy, type ModelObservation } from "./collaboration.js";
 import { QuotaStore } from "./quota-observation.js";
+import { UsageLedger } from "./usage-attribution.js";
 import { CreditBalanceStore } from "./credit-balance.js";
 import { OperationAdmission } from "./operation-admission.js";
 import { TaskReviews } from "./task-reviews.js";
@@ -132,6 +134,15 @@ export interface AttemptReservation {  attemptId: string;
   modelObservation?: ModelObservation;
 }
 
+export interface SelectionObservation {
+  taskId: string;
+  attemptId: string;
+  executor: string | null;
+  sessionId: string;
+  modelId: string;
+  selectedModel: string;
+  observedAt: string;
+}
 export interface StoredAttempt {
   taskId: string;
   attemptId: string;
@@ -157,12 +168,33 @@ export class TaskStore {
   readonly collaboration: CollaborationRegistry;
   readonly quotas: QuotaStore;
   readonly creditBalances: CreditBalanceStore;
+  /**
+   * The upstream usage ledger. It records what a request was, never how much it
+   * cost: this build cannot see token or credit amounts, so a row says
+   * `unavailable` with a null value instead of inventing a zero.
+   *
+   * Created on first use, not at open: a store whose owner never dispatches must
+   * keep reporting "no ledger" to the read-only statistics path instead of
+   * materialising the table on every open.
+   */
+  private usageLedger?: UsageLedger;
+  get usage(): UsageLedger {
+    this.usageLedger ??= new UsageLedger(this.db);
+    return this.usageLedger;
+  }
   readonly dshBindings: DshBindingStore;
   readonly operations: OperationAdmission;
   readonly recoveries: RecoveryStore;
   readonly workspaceProtection: WorkspaceProtection;
   readonly reviews: TaskReviews;
   readonly stopDeclarations: NativeStopDeclarations;
+
+  /**
+   * The shared connection, for modules that own their own tables (automation policies and
+   * decisions). Schema changes stay in this file; callers only use it to share the WAL write lock
+   * so their writes join the same transaction boundary.
+   */
+  get database(): DatabaseSync { return this.db; }
 
   constructor(readonly file: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -174,7 +206,7 @@ export class TaskStore {
     // Opening a status client must never change an existing Windows ACL.
     if (process.platform !== "win32") fs.chmodSync(file, 0o600);
     this.db.exec(`
-      PRAGMA busy_timeout = 5000;
+      PRAGMA busy_timeout = ${sqliteBusyTimeoutMs()};
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS tasks (
         task_id TEXT PRIMARY KEY,
@@ -396,6 +428,18 @@ export class TaskStore {
     return row !== undefined;
   }
 
+  /**
+   * The two outcome facts for one attempt, in stream order: its recorded result
+   * and its confirmed native stop. Selected by task and attempt on the server,
+   * so a task with a long event history never hides the current attempt's
+   * outcome behind the first page of the stream (F2).
+   */
+  attemptOutcomeEvents(taskId: string, attemptId: string): StoredTaskEvent[] {
+    const rows = this.db.prepare(`SELECT * FROM task_events WHERE task_id = ? AND attempt_id = ? AND type IN ('result','native_stop_confirmed','cancelled','failed','task_closed') ORDER BY event_id ASC LIMIT 200`)
+      .all(taskId, attemptId) as Array<Record<string, unknown>>;
+    return rows.map(eventRowToEvent);
+  }
+
   createOrGet(task: Omit<StoredTask, "createdAt" | "updatedAt"> & { createdAt?: string }): { task: StoredTask; created: boolean } {
     return this.transaction(() => {
       const existing = this.get(task.taskId);
@@ -572,6 +616,21 @@ export class TaskStore {
   }
 
   /**
+   * Oldest-first in-flight tasks for the background convergence pump
+   * (`src/task-convergence.ts`). `listTasks` keeps its documented
+   * `updated_at DESC` order for the MCP list; this read exists because a pump
+   * that always looked at the newest rows would starve the task whose record
+   * stopped moving — exactly the A10 symptom. Read-only: no write, no repair.
+   */
+  listConvergenceCandidates(states: readonly TaskState[], limit: number): StoredTask[] {
+    const boundedStates = states.filter((state): state is TaskState => typeof state === "string" && state.length > 0);
+    if (!boundedStates.length) return [];
+    const rows = this.db.prepare(`SELECT * FROM tasks WHERE state IN (${boundedStates.map(() => "?").join(",")})
+      ORDER BY updated_at ASC, task_id ASC LIMIT ?`).all(...boundedStates, boundedLimit(Math.max(1, limit))) as Array<Record<string, unknown>>;
+    return rows.map(rowToTask);
+  }
+
+  /**
    * Stage read path for the stable list contract: `created_at` ascending with
    * `task_id` as the tiebreaker, bounded by a keyset cursor instead of an
    * offset, so concurrent updates cannot shift rows between pages.
@@ -585,6 +644,12 @@ export class TaskStore {
    * Read-only: it writes nothing, never repairs stored timestamps and never
    * touches the filesystem.
    */
+  listRecentTasks(limit: number): StoredTask[] {
+    const bounded = Math.min(Math.max(Math.floor(limit), 1), 500);
+    const rows = this.db.prepare("SELECT * FROM tasks ORDER BY created_at DESC, task_id DESC LIMIT ?").all(bounded) as Array<Record<string, unknown>>;
+    return rows.reverse().map(rowToTask);
+  }
+
   listTasksByCreatedCursor(options: { limit: number; afterTaskId?: string }): { tasks: StoredTask[]; anchorFound: boolean } {
     const bounded = Math.min(Math.max(Math.floor(options.limit), 1), 500);
     if (options.afterTaskId === undefined) {
@@ -735,6 +800,43 @@ export class TaskStore {
   listAttempts(taskId: string): StoredAttempt[] {
     const rows = this.db.prepare("SELECT snapshot_json FROM task_attempts WHERE task_id = ? ORDER BY attempt ASC").all(taskId) as Array<{ snapshot_json: string }>;
     return rows.map((row) => JSON.parse(row.snapshot_json) as StoredAttempt);
+  }
+
+  /**
+   * The per-attempt model declarations the gateway actually recorded, newest
+   * first. Routing evidence reports how many exist so "an execution declared a
+   * selection" stops being a constant: it is read from the admissions rows the
+   * coordinator wrote, and each one is digest-checked before it is counted.
+   * A row that fails its digest is skipped and counted instead of being shown.
+   */
+  listSelectionObservations(limit = 20): { observations: SelectionObservation[]; skipped: number } {
+    const bounded = Math.max(1, Math.min(200, Math.floor(limit)));
+    const rows = this.db.prepare(`SELECT a.body_json, a.digest, a.task_id, t.runtime_source FROM task_attempt_admissions a
+      LEFT JOIN tasks t ON t.task_id = a.task_id ORDER BY a.rowid DESC LIMIT ?`).all(bounded) as Array<Record<string, unknown>>;
+    const observations: SelectionObservation[] = [];
+    let skipped = 0;
+    for (const row of rows) {
+      try {
+        const value = JSON.parse(String(row.body_json)) as {
+          taskId?: unknown; attemptId?: unknown;
+          model?: { sessionId?: unknown; modelId?: unknown; selectedModel?: unknown; observedAt?: unknown };
+        };
+        const canonical = createHash("sha256").update(JSON.stringify(value)).digest("hex");
+        if (canonical !== row.digest) { skipped += 1; continue; }
+        const model = value.model;
+        if (!model || typeof model.modelId !== "string" || typeof model.observedAt !== "string") { skipped += 1; continue; }
+        observations.push({
+          taskId: String(value.taskId ?? row.task_id),
+          attemptId: String(value.attemptId ?? ""),
+          executor: typeof row.runtime_source === "string" ? row.runtime_source : null,
+          sessionId: String(model.sessionId ?? ""),
+          modelId: model.modelId,
+          selectedModel: typeof model.selectedModel === "string" ? model.selectedModel : model.modelId,
+          observedAt: model.observedAt,
+        });
+      } catch { skipped += 1; }
+    }
+    return { observations, skipped };
   }
 
   addMessages(taskId: string, messages: LocalMessage[]): number {

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { leaseLabel, receiptStatusText, receiptStillPending } from '../dispatch.mjs';
+import { leaseLabel, receiptStatusText, receiptStillPending, receiptMessage } from '../dispatch.mjs';
+
+test('only a failed capacity refusal explains the original workflow and next step', () => {
+    const text = receiptMessage({ state: 'failed', code: 'CAPACITY_OCCUPIED', message: 'generic failure' });
+    assert.match(text, /派工被拒绝/);
+    assert.match(text, /不会自动重派/);
+    assert.match(text, /停止及验收状态/);
+    assert.equal(receiptMessage({ state: 'outcome_unknown', code: 'CAPACITY_OCCUPIED', message: '结果不明' }), '结果不明');
+    assert.equal(receiptMessage({ state: 'failed', code: 'OTHER', message: '其他错误' }), '其他错误');
+});
 
 test('a pending receipt is reported as a request that was sent, never as work in progress', () => {
     assert.equal(receiptStatusText('dispatching'), '派工请求已发出，等待回执');

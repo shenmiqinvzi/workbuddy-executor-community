@@ -12,6 +12,13 @@ export interface OperationOptions {
 export type OperationState = "reserved" | "effect_started" | "succeeded" | "rejected" | "outcome_unknown";
 export interface OperationReceipt { operationId: string; operationState: OperationState; outcomeCode?: "OUTCOME_UNKNOWN" }
 export interface PreparationBinding { taskId: string; workspace: string; sessionId: string | null; model: string; workerKey: string | null; title: string | null }
+/**
+ * What the native desktop history says about the identity reserved before an
+ * interrupted preparation. It is an observation of one named session, not a
+ * claim about native work: `absent` only ever names the session that does not
+ * exist, and `unverifiable` keeps the preparation open for another query.
+ */
+export interface PreparationObservation { state: "registered" | "absent" | "unverifiable"; sessionId: string; workspace?: string | null; observedAt: string; reason?: string }
 export interface OperationRecord {
   operationId: string; kind: string; taskId: string; attemptId: string | null;
   parameterDigest: string; expectedRevision: string | null; expectedAttemptId: string | null;
@@ -24,12 +31,27 @@ export interface OperationRecord {
   phaseVersion?: 1;
   dispatchEnteredAt?: string;
   preparationCompletedAt?: string;
-  createdAt: string; updatedAt: string; result?: unknown; error?: { code: string; message: string };
+  preparationObservation?: PreparationObservation;
+  createdAt: string; updatedAt: string; result?: unknown; error?: { code: string; message: string; detail?: string };
 }
 export class OperationOutcomeError extends AdmissionError {
   constructor(readonly operationId: string, readonly operationState: OperationState) {
     super("OUTCOME_UNKNOWN", "Observe the original operation and task; execution will not be retried automatically.");
   }
+}
+
+/**
+ * A failed operation that is not an AdmissionError keeps its generic code, but the
+ * operator still needs the reason: without it "inspect its stored task and binding"
+ * names nothing to inspect. The text is bounded and single-line so a record stays
+ * readable and copyable, and it never becomes proof that native work stopped.
+ */
+export function failureDetail(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const flat = raw.replace(/\s+/g, " ").trim();
+  const named = error instanceof Error && error.name && error.name !== "Error" ? `${error.name}: ` : "";
+  const text = `${named}${flat}` || "the operation failed without an error message";
+  return text.length > 300 ? `${text.slice(0, 297)}...` : text;
 }
 
 /** JSON data only; never hash transport metadata by accident or omit unknown behavior fields. */
@@ -45,6 +67,51 @@ export function operationDigest(value: unknown): string {
     throw new AdmissionError("INVALID_OPERATION", "Operation parameters must be finite JSON data.");
   };
   return createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
+}
+
+/** One SELECT against the single capacity slot, from any read-only connection.
+ *
+ * An absent table is unreadable, not free: a reader that never saw the slot must
+ * report unavailability instead of claiming the workflow is idle. An empty table
+ * is a saved fact and reads as `null`.
+ */
+export function readCapacityOccupant(db: DatabaseSync): { taskId: string; executor: string; operationId: string } | null {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_capacity'").get()) throw new Error("resource_storage_missing:workflow_capacity");
+  const row = db.prepare("SELECT * FROM workflow_capacity WHERE slot=1").get();
+  return row ? { taskId: String(row.task_id), executor: String(row.executor), operationId: String(row.operation_id) } : null;
+}
+
+export interface CapacityClosure { closed: boolean; taskState: string | null; attemptId: string | null }
+
+/** The closure evidence a claim would accept, read without writing anything.
+ *
+ * `claim` releases a slot whose previous owner is closed, so a reader that
+ * reports the slot as a blocker has to apply the same rule. Reading the task
+ * row and its closure event is what makes "closed" provable; a missing table,
+ * a missing attempt or a missing stop fact stays unproven and keeps blocking.
+ */
+export function capacityClosure(db: DatabaseSync, taskId: string): CapacityClosure {
+  let row: Record<string, unknown> | undefined;
+  try {
+    row = db.prepare("SELECT state, attempt_id, run_evidence_digest FROM tasks WHERE task_id=?").get(taskId) as Record<string, unknown> | undefined;
+  } catch { return { closed: false, taskState: null, attemptId: null }; }
+  if (!row) return { closed: false, taskState: null, attemptId: null };
+  const taskState = row.state == null ? null : String(row.state);
+  const attemptId = row.attempt_id == null ? null : String(row.attempt_id);
+  if (!attemptId || !["accepted", "cancelled", "failed"].includes(taskState ?? "")) return { closed: false, taskState, attemptId };
+  const closedEvent = (sourceRef?: string): boolean => {
+    try {
+      return sourceRef === undefined
+        ? Boolean(db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id=? AND type='task_closed'").get(taskId, attemptId))
+        : Boolean(db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id=? AND type='task_closed' AND source_ref=?").get(taskId, attemptId, sourceRef));
+    } catch { return false; }
+  };
+  if (closedEvent(`never_dispatched:${attemptId}`)) return { closed: true, taskState, attemptId };
+  try {
+    const evidence = JSON.parse(String(row.run_evidence_digest ?? "")) as { stopped?: unknown; attemptId?: unknown };
+    if (evidence?.stopped === true && evidence?.attemptId === attemptId && closedEvent()) return { closed: true, taskState, attemptId };
+  } catch { /* an unreadable digest is unproven closure */ }
+  return { closed: false, taskState, attemptId };
 }
 
 /** SQLite is the arbiter. The local promises only let same-process callers await a receipt. */
@@ -67,8 +134,17 @@ export class OperationAdmission {
       return record;
     } catch { throw new AdmissionError("CONTRACT_INTEGRITY", "The operation record is invalid; execution remains blocked."); }
   }
-  listUnfinished(): OperationRecord[] {
-    return this.db.prepare("SELECT operation_id FROM task_operations WHERE state IN ('reserved','effect_started','outcome_unknown') ORDER BY rowid").all().map(row => this.get(String(row.operation_id))!).filter(op => !this.store.recoveries.forOperation(op.operationId) && !this.store.recoveries.closure(op.taskId));
+  /** True when a task's operation may already own native work.
+   *
+   * A preparation that crossed the native boundary can leave a session behind even
+   * though it never produced an attempt row. Recording closure for such a task would
+   * silently hide that possibility, so this stays true until an operator resolves the
+   * original operation.
+   */
+  unresolvedForTask(taskId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM task_operations WHERE task_id=? AND state IN ('reserved','effect_started','outcome_unknown')").get(taskId));
+  }
+  listUnfinished(): OperationRecord[] {    return this.db.prepare("SELECT operation_id FROM task_operations WHERE state IN ('reserved','effect_started','outcome_unknown') ORDER BY rowid").all().map(row => this.get(String(row.operation_id))!).filter(op => !this.store.recoveries.forOperation(op.operationId) && !this.store.recoveries.closure(op.taskId));
   }
   forTask(taskId: string): OperationRecord[] { return this.db.prepare("SELECT operation_id FROM task_operations WHERE task_id=? ORDER BY rowid").all(taskId).map(row => this.get(String(row.operation_id))!); }
   preparationReturned(operationId: string): void {
@@ -141,35 +217,151 @@ export class OperationAdmission {
       this.save({ ...this.get(operation.operationId)!, ...(enter ? { preparationEnteredAt: new Date().toISOString() } : {}), ...(resolvedSessionId ? { preparationSessionId: resolvedSessionId } : {}), updatedAt: new Date().toISOString() });
     });
   }
+  /**
+   * Persist the identity reserved before the native call, so an interrupted
+   * preparation still names exactly one session. The reservation writes it, not
+   * the native reply: a client that disconnects mid-preparation must not leave an
+   * anonymous native creation behind.
+   */
+  preparationIdentity(operationId: string | undefined, sessionId: string): void {
+    this.store.atomic(() => {
+      const operation = operationId ? this.get(operationId) : null;
+      if (!operation || operation.kind !== "send" || operation.executor !== "workbuddy") throw new AdmissionError("OPERATION_REQUIRED", "A reserved native identity requires the coordinator's original send operation.");
+      if (!operation.preparationEnteredAt) throw new AdmissionError("OPERATION_REQUIRED", "The original native preparation has not entered its adapter.");
+      if (operation.preparationSessionId === sessionId) return;
+      if (operation.preparationSessionId) throw new AdmissionError("MODEL_BINDING_CHANGED", "Preparation cannot switch its original resolved session.");
+      this.save({ ...operation, preparationSessionId: sessionId, updatedAt: new Date().toISOString() });
+    });
+  }
+  /**
+   * Record a read-only observation of the reserved identity. Recording never
+   * advances the preparation: only `proof()` decides what an observation can
+   * close, and an unreadable history leaves every recovery option closed.
+   */
+  observePreparation(operationId: string, evidence: { state: PreparationObservation["state"]; sessionId: string; workspace?: string | null; reason?: string }): PreparationObservation | null {
+    return this.store.atomic(() => {
+      const operation = this.get(operationId);
+      if (!operation || operation.kind !== "send" || operation.preparationSessionId !== evidence.sessionId) return null;
+      if (operation.preparationCompletedAt || operation.dispatchEnteredAt) return null;
+      const workspace = evidence.workspace ?? null, previous = operation.preparationObservation;
+      if (previous && previous.state === evidence.state && (previous.workspace ?? null) === workspace && previous.reason === evidence.reason) return previous;
+      const observation: PreparationObservation = { state: evidence.state, sessionId: evidence.sessionId, workspace, observedAt: new Date().toISOString(), ...(evidence.reason ? { reason: evidence.reason } : {}) };
+      this.save({ ...operation, preparationObservation: observation, updatedAt: observation.observedAt });
+      return observation;
+    });
+  }
   /** Closing requires all existing durable facts, never idle/TTL or a business label alone. */
   isClosed(task: StoredTask): boolean {
+    // An attempt-less preparation has no attempt identity to carry a stop proof,
+    // so its own marker is the only closure that can ever apply (R2). It is
+    // checked before the recovery branch because a close authorized with
+    // `preparation_failed` writes this marker, not `recovery:<id>`.
+    if (!task.attemptId && this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id IS NULL AND type='task_closed' AND source_ref=?").get(task.taskId, `preparation_failed:${task.taskId}`)) return true;
     const recovery = this.store.recoveries.closure(task.taskId);
     if (recovery && task.state === "cancelled" && recovery.attemptId === (task.attemptId ?? null)) return !!this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id IS ? AND type='task_closed' AND source_ref=?").get(task.taskId, recovery.attemptId, `recovery:${recovery.operationId}`);
-    if (!task.attemptId || !["accepted", "cancelled", "failed"].includes(task.state)) return false;
+    // A send whose native preparation failed never began an attempt, so there is
+    // no attempt identity to carry a stop proof. Only an explicitly recorded
+    // closure counts here; an untouched preparation row stays open for replay and
+    // is kept out of the shared-slot decision by claim() instead.
+    if (!task.attemptId) return false;
+    if (!["accepted", "cancelled", "failed"].includes(task.state)) return false;
+    // A workflow the gateway refused before its native boundary never ran
+    // natively, so its closure is the recorded refusal, not a stop proof
+    // (F-CAP-1). Only the never-dispatched closure event authorises this path.
+    if (this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id=? AND type='task_closed' AND source_ref=?").get(task.taskId, task.attemptId, `never_dispatched:${task.attemptId}`)) return true;
     try {
       const evidence = JSON.parse(task.runEvidenceDigest ?? "");
       return evidence.stopped === true && evidence.attemptId === task.attemptId && !!this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND attempt_id=? AND type='task_closed'").get(task.taskId, task.attemptId);
     } catch { return false; }
   }
-  occupant(): { taskId: string; executor: string; operationId: string } | null {
-    const row = this.db.prepare("SELECT * FROM workflow_capacity WHERE slot=1").get();
-    return row ? { taskId: String(row.task_id), executor: String(row.executor), operationId: String(row.operation_id) } : null;
-  }
+  occupant(): { taskId: string; executor: string; operationId: string } | null { return readCapacityOccupant(this.db); }
   /** Called under BEGIN IMMEDIATE, also used by compatibility queue/worker gates. */
   claim(taskId: string, executor: string, operationId: string): void {
     this.store.recoveries.assertOpen(taskId);
     const owner = this.occupant();
     if (owner && owner.taskId !== taskId) {
       const previous = this.store.get(owner.taskId);
-      if (!previous || !this.isClosed(previous)) throw new AdmissionError("CAPACITY_OCCUPIED", "An original workflow remains open or uncertain.");
+      if (!previous || !this.isClosed(previous)) throw new AdmissionError("CAPACITY_OCCUPIED", `An original workflow remains open or uncertain (task ${owner.taskId}); continue or cancel that task before sending another.`);
       this.db.prepare("DELETE FROM workflow_capacity WHERE slot=1").run();
     } else if (owner && owner.executor !== executor) throw new AdmissionError("EXECUTOR_UNAVAILABLE", "The workflow cannot change its original executor.");
-    // Check ALL historical rows, including preparations with no attempt. Migration invents no stop facts.
+    // Check ALL historical rows, including preparations with no attempt: an
+    // unknown legacy row is refused, never silently treated as idle. A row only
+    // passes once its own closure evidence was recorded (R1).
     for (const row of this.db.prepare("SELECT task_id FROM tasks WHERE task_id<>?").all(taskId)) {
       if (!this.isClosed(this.store.get(String(row.task_id))!)) throw new AdmissionError("CAPACITY_OCCUPIED", "A historical workflow has no verified closure.");
     }
     this.store.dshBindings.assertNoOpen(taskId);
     this.db.prepare("INSERT OR IGNORE INTO workflow_capacity VALUES (1,?,?,?)").run(taskId, executor, operationId);
+  }
+  /**
+   * True only when the whole original task, not just the occupying send, never
+   * crossed a native boundary (R1). The first refusal really does leave no
+   * native work, but the same task can be continued afterwards: rework, queue
+   * or prepare operations may already have entered the native adapter while the
+   * occupying send still looks untouched. Every durable operation and event of
+   * the task therefore has to agree that nothing was dispatched; missing
+   * records, an in-flight admission or any boundary mark means "unproven" and
+   * keeps the workflow on the recovery path.
+   */
+  neverDispatched(taskId: string, attemptId?: string | null): boolean {
+    const owner = this.occupant();
+    if (!owner || owner.taskId !== taskId) return false;
+    const task = this.store.get(taskId);
+    if (!task || !task.attemptId) return false;
+    if (attemptId && task.attemptId !== attemptId) return false;
+    const operations = this.forTask(taskId);
+    if (operations.length === 0) return false;
+    for (const operation of operations) {
+      if (operation.state === "effect_started" || operation.state === "outcome_unknown" || operation.state === "reserved") return false;
+      if (operation.effectStartedAt || operation.dispatchEnteredAt || operation.preparationEnteredAt) return false;
+    }
+    // Positive evidence is required as well: a refusal always records its own
+    // admission (`send`) and queues the attempt. Missing records stay unproven
+    // instead of reading as a clean refusal, and any native claim or rework says
+    // the task went further than that first refusal.
+    if (!operations.some(operation => operation.kind === "send")) return false;
+    const events = this.db.prepare("SELECT type FROM task_events WHERE task_id=? AND (attempt_id IS NULL OR attempt_id=?)").all(taskId, task.attemptId).map(row => String(row.type));
+    if (!events.includes("attempt_queued")) return false;
+    if (events.includes("native_claimed") || events.includes("rework_requested")) return false;
+    return !this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND type='task_closed'").get(taskId);
+  }
+  /**
+   * Close a workflow that never reached its native side effect and release the
+   * shared capacity. The closure event names its provenance so no reader can
+   * mistake it for a native stop; a native attempt needs recovery instead.
+   */
+  closeNeverDispatched(taskId: string, attemptId: string, reason: string, actor = "codex"): void {
+    this.store.atomic(() => {
+      const task = this.store.get(taskId);
+      if (!task || task.attemptId !== attemptId) throw new AdmissionError("STALE_ATTEMPT", "Only the current attempt can be closed.");
+      if (!this.neverDispatched(taskId, attemptId)) throw new AdmissionError("OPERATION_OUTCOME_UNKNOWN", "Native execution may have started; it needs recovery, not closure.");
+      const now = new Date().toISOString();
+      this.store.update(taskId, { state: "cancelled", blockingReason: null, cancelNote: reason });
+      this.store.appendTaskEvent({ taskId, attemptId, type: "task_closed", occurredAt: now, observedAt: now, actor, payload: { closedAs: "cancelled", closure: "never_dispatched", reason }, sourceRef: `never_dispatched:${attemptId}` });
+      const owner = this.occupant();
+      if (owner?.taskId === taskId) this.db.prepare("DELETE FROM workflow_capacity WHERE slot=1").run();
+    });
+  }
+  /**
+   * Close a workflow whose native preparation failed before any attempt existed.
+   * `beginAttempt` is what writes an attempt id, so a row without one provably
+   * never crossed a native boundary: nothing ran, nothing needs recovery, and
+   * the shared slot must be released instead of blocking every later send.
+   */
+  closePreparationFailure(taskId: string, reason: string, actor = "codex"): void {
+    this.store.atomic(() => {
+      const task = this.store.get(taskId);
+      if (!task || task.attemptId) return;
+      if (this.db.prepare("SELECT 1 FROM task_events WHERE task_id=? AND type='task_closed'").get(taskId)) return;
+      const now = new Date().toISOString();
+      // The business state stays exactly as the operator saw it (blocked): this
+      // records closure evidence only, so the row is still inspectable and still
+      // replayable, while admission stops reading it as an open workflow.
+      this.store.update(taskId, { blockingReason: reason });
+      this.store.appendTaskEvent({ taskId, attemptId: null, type: "task_closed", occurredAt: now, observedAt: now, actor, payload: { closedAs: "preparation_failed", closure: "preparation_failed", reason }, sourceRef: `preparation_failed:${taskId}` });
+      const owner = this.occupant();
+      if (owner?.taskId === taskId) this.db.prepare("DELETE FROM workflow_capacity WHERE slot=1").run();
+    });
   }
   private admit(kind: string, taskId: string, executor: string, parameters: unknown, options: OperationOptions, binding: unknown, capacity: boolean): { record: OperationRecord; fresh: boolean } {
     const legacy = options.operationId === undefined;
@@ -276,7 +468,7 @@ export class OperationAdmission {
         try { this.store.atomic(() => {
           const current = this.get(record.operationId)!;
           const uncertain = current.state === "effect_started" || current.state === "outcome_unknown";
-          this.save({ ...current, state: uncertain ? "outcome_unknown" : "rejected", error: { code: error instanceof AdmissionError ? error.code : "OPERATION_FAILED", message: "The original operation failed; inspect its stored task and binding." }, updatedAt: new Date().toISOString() });
+          this.save({ ...current, state: uncertain ? "outcome_unknown" : "rejected", error: { code: error instanceof AdmissionError ? error.code : "OPERATION_FAILED", message: error instanceof AdmissionError ? error.message : "The original operation failed; inspect its stored task and binding.", ...(error instanceof AdmissionError ? {} : { detail: failureDetail(error) }) }, updatedAt: new Date().toISOString() });
           if (!uncertain && !this.store.get(taskId) && this.occupant()?.operationId === record.operationId) this.db.prepare("DELETE FROM workflow_capacity WHERE slot=1").run();
         }); } catch {
           // Failure to save the failure is never evidence that native work did not occur.
@@ -342,7 +534,7 @@ export class OperationAdmission {
         return value;
       } catch (error) {
         failure = error;
-        this.save({ ...record, state: "rejected", error: { code: error instanceof AdmissionError ? error.code : "OPERATION_FAILED", message: "The original review operation was rejected; inspect its binding." }, updatedAt: new Date().toISOString() });
+        this.save({ ...record, state: "rejected", error: { code: error instanceof AdmissionError ? error.code : "OPERATION_FAILED", message: error instanceof AdmissionError ? error.message : "The original review operation was rejected; inspect its binding.", ...(error instanceof AdmissionError ? {} : { detail: failureDetail(error) }) }, updatedAt: new Date().toISOString() });
         return undefined;
       }
     });

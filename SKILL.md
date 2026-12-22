@@ -5,47 +5,35 @@ description: 将适合的本地开发、修复、测试及资料整理交给桌�
 
 # WorkBuddy 执行官
 
-通过 `workbuddy` MCP 的 Windows desktop-queue 派工。Codex 定义目标、边界与验收，WorkBuddy 定位、实现、自测和常规修错。模型政策与本机入口见 [连接与恢复](references/setup.md#本机部署与模型政策)；本技能不路由到 Agent Hub。
+通过 WorkBuddy MCP 协作。Codex 定目标、可改范围和验收标准，负责监督与独立验收。执行器负责实现、自测、回报和范围内修正。执行器标识为 `workbuddy`（WorkBuddy desktop-queue）和 `dsh`（DeepSeek Harness），连接与桌面入口见 [连接与恢复](references/setup.md)。
 
-## 桌面工作台
+## 1. 判断与确认
 
-实际开始使用本技能处理任务时，按连接与恢复说明中的网关目录运行 `node <网关目录>/scripts/open-workbench.mjs`，自动打开独立桌面窗口。已有或新取得 taskId 后再用 `--task-id <taskId>` 激活同一窗口并定位任务。启动结果 `launch_requested` 仅表示已请求打开，不证明窗口就绪或任务执行成功。桌面程序未安装、数据目录未找到或启动失败时简短说明，继续原有任务流程；不为打开窗口准备模型、重派任务或修改账号与网关配置。构建与运行要求见网关的 `docs/WORKBENCH.md`。
-
-若本机同时保留旧 MCP 任务库和新版独立任务库，应使用已配置的 `scripts/open-workbench-router.mjs --routes-file <本机绝对配置路径>`，并以同一入口附加 `--task-id <taskId>`。它仅在声明的库中只读定位任务；库内复用窗口，跨库分别定位。编号冲突或库不可读时停止定位，不迁移、复制或重新派工。自动打开/定位本身不调用模型，桌面手动派工仍须另行明确选择和原生确认。
-
-## 1. 判断与准备
-
-按已有需求判断，不为估算交接成本扫描整套代码。目标和位置清楚、低风险的一次局部修改默认直接处理；用户指定 WorkBuddy 或测试协作时照常委派，不重复劝阻。已有 taskId 先恢复原任务，不能因工作量小而重派或直接接管。
-
-复用已答复信息，只对改变功能含义、权限或数据处理范围的实质歧义问一轮必要问题。普通可逆细节沿项目惯例，代码位置等技术问题交 WorkBuddy 调查。
-
-一次交付一个可独立验收的功能或完整阶段，一次只派一个任务，不与 WorkBuddy 同时编辑业务代码。网关或技能自修由 Codex 在隔离副本完成，不委派给正在修复的链路；普通业务故障不自动扩大成网关改造。
+- 先查原 taskId、operationId 和轮次，再决定是否需要新任务。清楚、低风险的小改默认由 Codex 完成。按用户要求委派；网关或技能自修由 Codex 在隔离副本完成。一次只派一个可独立验收的任务，避免双方并行编辑业务代码。
+- 读取目录不准备模型、不自动选最新模型、会话或项目。评估建议只有 `direct`、`delegate`、`wait`，建议本身不授权派工。
+- 派工前只读列出实际可用的执行器、来源、精确模型、推理档位和已知费用，等待用户实际选择并确认。费用未知要明示；没有默认模型或默认免费要求。模型不可用、快照漂移或用户要求来源无法保证的硬费用上限时阻塞。保留历史准入和现有约束，改选需要重新确认。
+- 桌面入口可只读打开或定位原任务。手动派工和控制要用本机一次性确认编号。自动派工默认关闭，只接受本机操作者授权的政策及运行时武装，每次仍须经同一事务准入。授权范围、原回执与排障见 [连接与恢复](references/setup.md)。
 
 ## 2. 派工
 
-- 每个新任务先展示实际可用模型及已知费用，让用户选择精确模型；不得默认某个模型或要求必须免费。费用未知时明示未知，付费或未知费用均须用户了解后确认。用户尚未选择时只查询，不准备模型或派工；明确选定且已授权的同一任务无需重复询问。
-- send_task 显式传用户选定的 model，返工沿用原任务已授权模型。不可用、限流或模型读回不符时阻塞，不擅自换模型；更换选择须重新确认且不能绕过旧任务的停止与预算限制。“只用免费模型”仅在用户主动设置时生效，已有任务或部署的限制不自动取消。
-- 新任务使用稳定 taskId，直接向 send_task 提交真实项目目录与已选模型；模型准备在持久操作和共享容量准入之后进行。独立 ensure_workspace/Hub bind 已拒绝原生准备。已有身份先 get_task/wait；OUTCOME_UNKNOWN 用原 operationId 查询 get_operation，不换键、复制项目或换会话重发。
-- 显式操作使用稳定 operationId；新 send 的 expectedRevision/expectedAttemptId 均为 null，返工带当前实际 revision/attemptId。旧参数调用仍经过持久兼容准入；重复相同反馈只重放，需要再执行同一反馈须提供新的操作身份和当前版本。needs_review 仍占用名额，直到真实关闭与停止证明齐备。
-- 约定目标、可改范围、可观察的验收、必要假设及期限，保留用户已有改动。关键歧义以 blocked 回报；常规修错由 WorkBuddy 完成。
-- 编辑任务须在新 send 的 scope 或完整契约中提供精确文件/directory/** 与最小 permittedMetadata；自由文本不授予写权限，未声明 scope 的新调用只读。原有 dirty/暂存/未跟踪文件仍受保护，不在返工后扩大范围或刷新原基线。
+- 新任务使用稳定 taskId、operationId，初次提交的 expectedRevision 和 expectedAttemptId 为 null。显式指定项目、目标、精确可改范围、验收和期限。未声明写范围默认为只读，保护既有 dirty、暂存和未跟踪文件。
+- WorkBuddy 在 send_task 顶层传精确 model。DSH 先对工作区精确查会话，用本机已授权的 vnext-2 契约绑定 sessionId 和 execution，保持顶层模型、范围与检查参数为空。先持久准入再准备模型。参数、示例、兼容调用和窗口字段见 [派工与审查](references/dispatch.md)。
+- 结果不明时用原 operationId 查 get_operation。保留任务、会话、原操作和占用；禁止重发、换键或另开会话。独立 ensure_workspace 不授予原生准备权限。
 
-首次编写派工约定或需要完整工具示例时读 [正常派工示例](references/dispatch.md)。执行、回报与验证格式见 [执行规范](references/execution.md)。
+## 3. 监督与停止
 
-## 3. 监督
-
-默认 `detail: brief`，用45–55秒有界 wait；重连可用 sinceEventSeq 延续游标，不以反复 get 和扫文件替代进度。queued 是排队，working 且 runtimeSource=desktop_queue 才是原生接单，needs_review 是待验收，accepted 才是独立验收通过。
-
-使用返回的 claimDeadline、reportBy、deadline；休眠和失联不延长绝对期限，不能擅自重试。阶段变化或约60秒有意义进展时由 WorkBuddy 回报，不靠文件修改频率判断挂起。
-
-取消用 cancel_task。cancellationRequested 只是请求，remoteStopped 才是停止证明；stop_unconfirmed 时禁止新派工、重叠返工和验收。失联、查询锁冲突、启动超时或归属不明时读 [连接与恢复](references/setup.md)，不按进程名清理或重启整个 WorkBuddy。
+- 优先用 workbuddy_wait，默认 detail: brief，每次等待 45–55 秒。重连可带 sinceEventSeq。遵守 claimDeadline、reportBy 和 deadline，休眠或失联不延长绝对期限。核对 taskId、attemptId、sessionId 和 runtimeSource 与原轮一致。
+- 取消用 cancel_task。确认 remoteStopped 和原执行器的绑定停止证据后才允许验收、返工或释放占用。WorkBuddy 需要原生空闲或可证未派工，DSH 需要原请求的持久终态。证据不全保持 stop_unconfirmed 或 blocked。原生失败、恢复与字段判据见 [执行与证据](references/execution.md#报告认证与原生停止字段)。
 
 ## 4. 验收与返工
 
-仅 needs_review 且有真实报告、原生停止证据时验收。核对 taskId、attemptId、sessionId、runtimeSource=desktop_queue、remoteStopped；end_turn、队列取消或结果文件本身都不证明原生停止。Codex 不代领、代写或代交 WorkBuddy 成功报告。
+- 仅 needs_review、当前轮已认证报告及原生停止同时成立才开始验收。独立核对增量和约定。必要时用 run_review_command 执行原约定的命令。用 check_task 保存服务端检查批次，record_inspection 保存文件检查，review_task 保存不可变 reviewId，然后用 accept_task 提交当前 operationId、revision 和 attempt。必需检查未知或失败时不得接受。命令项必须是五键 JSON CommandSpec，精确工作区路径及非空 inputs 按 [派工与审查](references/dispatch.md#命令规格与审查记录的版本绑定)。
 
-检查本次实际增量与相关边界，区分源码检查、Mock、本地浏览器样本和真实环境。基线检查不替代改动后验证；核对命令退出码、证据与当前源码。修改后重跑受影响检查，可信且对应当前修改的验证无需整套重跑。网关能检查所引用记录的状态和哈希，验证覆盖是否足够、功能是否正确仍由 Codex 判断。
+```json
+{"executable":"<node>","args":["-p","require('fs').readFileSync('RESULT.md','utf8')"],"cwd":"<工作区绝对路径>","timeoutSeconds":60,"inputs":["RESULT.md"]}
+```
 
-先用 check_task 保存服务端程序批次；需要语义检查时，以 record_inspection 记录实际文件检查，再用 review_task 引用原约定的 semantic 项和检查证据，取得不可变 reviewId。accept_task 只接受该 reviewId 和当前 operationId/revision/attempt；旧 note/evidence/artifactPaths 调用不能绕过。命令必需项须有可匹配的真实命令记录，原约定为精确 JSON CommandSpec 时可显式调用 run_review_command 复核，不调用模型。详情见 [派工与审查示例](references/dispatch.md)。需要修正且确认原生停止后，沿原任务 continue_task，保留会话与失败历史；默认首次加两轮返工，不换键绕过限制。超时的认证迟到报告可供审查，任务仍是 blocked，不能直接验收。
+用 `node -p process.execPath` 的绝对路径和已选工作区替换示例占位符。将整段 JSON 作为 acceptanceCommands 的一个字符串元素。
 
-最终报告真实交付状态、成果入口、实际验证及影响使用的遗留问题。评估效率时记录监督调用、回报字节数、耗时和人工干预；没有对照实测，不宣称节省 token 或时间。
+- 返工沿原任务、已确认停止的原会话和已授权模型提交当前版本，保留历史、原写范围及轮次预算。Codex 不代领或代交成功报告。
+- 报告实际交付、成果入口、验证退出码与遗留问题，区分源码检查、模拟、桌面窗口与真实验收。没有证据的结论保持未知。回报和有界验证见 [执行与证据](references/execution.md)。

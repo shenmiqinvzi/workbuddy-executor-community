@@ -36,6 +36,17 @@ interface Binding { digest: string; agreement: ReviewRecord["agreement"]; scopeD
 interface Batch { id: string; taskId: string; attemptId: string; runsDir: string; binding: Binding; checks: ReviewCheck[] }
 interface Inspection { id: string; taskId: string; attemptId: string; bindingDigest: string; note: string; files: Record<string, string>; actor: "independent_reviewer"; channel: "trusted_local_coordinator" }
 interface CommandRecord { id: string; taskId: string; attemptId: string; checkId: string; inventoryDigest: string; status: CheckStatus; path: string; sha256: string }
+/** The fields of a saved command record the panel may show. Optional because a
+ * stored record written by an older build may not carry them all. */
+interface CommandRecordBody { exitCode?: number; reason?: string; cleanupConfirmed?: boolean; processStarted?: boolean; stdout?: string; stderr?: string; after?: Record<string, string> }
+/** A command record as the panel reads it: facts plus whether the bytes on disk
+ * still match the digest the record was saved with. */
+export interface CommandEvidenceView {
+  recordId: string; checkId: string; attemptId: string; status: CheckStatus | null;
+  recordPath: string; evidenceCurrent: boolean; readable: boolean;
+  exitCode: number | null; reason: string | null; cleanupConfirmed: boolean | null; processStarted: boolean | null;
+  stdoutRef: string | null; stderrRef: string | null; inputCount: number;
+}
 const fail = (code: string, message: string): never => { throw new AdmissionError(code, message); };
 const id = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 const text = (value: unknown, max = 4000): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -64,6 +75,32 @@ export class TaskReviews {
     return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => this.read<ReviewRecord>(String(row.id), taskId, "review"));
   }
   get(taskId: string, reviewId: string) { return this.read<ReviewRecord>(reviewId, taskId, "review"); }
+  /**
+   * Read-only view of the independent command records saved for a task. Nothing
+   * here verifies or re-runs anything: it reports what a stored record says and
+   * whether its bytes still match, so the panel can show an exit code next to a
+   * machine check instead of only an opaque evidence reference.
+   */
+  commands(taskId: string): CommandEvidenceView[] {
+    return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='command' ORDER BY rowid").all(taskId).map(row => {
+      const record = this.read<CommandRecord>(String(row.id), taskId, "command");
+      let current = true;
+      try { current = this.fileHash(record.path) === record.sha256; } catch { current = false; }
+      let detail: Partial<CommandRecordBody> = {}, readable = true;
+      try { detail = JSON.parse(fs.readFileSync(record.path, "utf8")) as CommandRecordBody; } catch { readable = false; }
+      return {
+        recordId: record.id, checkId: record.checkId, attemptId: record.attemptId, status: record.status ?? null,
+        recordPath: record.path, evidenceCurrent: current, readable,
+        exitCode: typeof detail.exitCode === "number" ? detail.exitCode : null,
+        reason: typeof detail.reason === "string" ? detail.reason : null,
+        cleanupConfirmed: typeof detail.cleanupConfirmed === "boolean" ? detail.cleanupConfirmed : null,
+        processStarted: typeof detail.processStarted === "boolean" ? detail.processStarted : null,
+        stdoutRef: typeof detail.stdout === "string" ? detail.stdout : null,
+        stderrRef: typeof detail.stderr === "string" ? detail.stderr : null,
+        inputCount: detail.after && typeof detail.after === "object" ? Object.keys(detail.after).length : 0,
+      };
+    });
+  }
   /** Advice from stored facts only. Actual accept always rechecks external evidence. */
   storedAcceptanceReady(task: StoredTask): boolean {
     const review = this.list(task.taskId).at(-1);
@@ -130,6 +167,52 @@ export class TaskReviews {
   private check(checkId: string, kind: ReviewCheck["kind"], task: StoredTask, status: CheckStatus, evidenceRefs: string[], inputHashes: Record<string, string>, note: string): ReviewCheck {
     return { id: id("check"), checkId, kind, status, attemptId: task.attemptId!, actor: "program", evidenceRefs, inputHashes: Object.values(inputHashes), fileHashes: inputHashes, note, checkedAt: new Date().toISOString(), checkerVersion: "t6-1" };
   }
+  /**
+   * How a review check status maps onto an observable call outcome.
+   *
+   * `not_applicable` maps to null: the check was never run, so publishing a
+   * zero-duration success would invent a call that did not happen. `unknown`
+   * and `checker_error` map to `outcome_unknown`, not to failure: the service
+   * could not tell what the call did, which is a different fact.
+   */
+  private static readonly callOutcome: Record<CheckStatus, "succeeded" | "failed" | "outcome_unknown" | null> = {
+    passed: "succeeded", failed: "failed", checker_error: "outcome_unknown", unknown: "outcome_unknown", not_applicable: null,
+  };
+  /** Real on-disk sizes and elapsed time of one bounded command, when measured. */
+  private static outputSizes(command: { stdout?: unknown; stderr?: unknown; durationMs?: unknown }) {
+    const size = (value: unknown) => {
+      if (typeof value !== "string") return undefined;
+      try { const stat = fs.statSync(value); return stat.isFile() ? stat.size : undefined; } catch { return undefined; }
+    };
+    const stdout = size(command.stdout), stderr = size(command.stderr);
+    const durationMs = command.durationMs;
+    return {
+      durationSeconds: typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? Math.round(durationMs) / 1000 : null,
+      bytes: { ...(stdout === undefined ? {} : { stdout }), ...(stderr === undefined ? {} : { stderr }) },
+    };
+  }
+  /**
+   * Publish one trusted local-check call fact into the task event stream.
+   *
+   * `calls` in the statistics view is only as trustworthy as its producers: this
+   * event is derived from a check THIS service actually performed or refused to
+   * trust, never from worker text. `sourceRef` is the dedup key, so a replayed
+   * operation or a repeated `sync` appends nothing.
+   */
+  private publishCallFact(task: StoredTask, sourceRef: string, fact: { checkId: string; kind: ReviewCheck["kind"]; status: CheckStatus; occurredAt: string; durationSeconds?: number | null; bytes?: { stdout?: number; stderr?: number } }) {
+    const outcome = TaskReviews.callOutcome[fact.status];
+    if (!outcome) return;
+    const bytes = fact.bytes && (fact.bytes.stdout !== undefined || fact.bytes.stderr !== undefined) ? { ...fact.bytes } : null;
+    const payload: Record<string, unknown> = {
+      checkId: fact.checkId, kind: fact.kind, checkStatus: fact.status, channel: "local_check", outcome,
+      ...(typeof fact.durationSeconds === "number" && Number.isFinite(fact.durationSeconds) && fact.durationSeconds >= 0 ? { durationSeconds: fact.durationSeconds } : {}),
+      ...(bytes ? { bytes } : {}),
+    };
+    this.store.appendTaskEvent({
+      taskId: task.taskId, attemptId: task.attemptId!, type: "local_check_finished",
+      occurredAt: fact.occurredAt, observedAt: new Date().toISOString(), actor: "program", payload, sourceRef,
+    });
+  }
   /** Explicit write: collect existing authenticated command records and re-use T5 inventory. */
   checks(input: ReviewOptions, runsDir: string) {
     exact(input, ["taskId", "operationId", "expectedRevision", "expectedAttemptId"]);
@@ -138,8 +221,12 @@ export class TaskReviews {
       const scope = this.store.workspaceProtection.review(task.taskId, task.attemptId!);
       task = this.task(task.taskId);
       const binding = this.binding(task, runsDir);
+      // A failed scope check must say which paths were not authorized: a bare
+      // "failed" leaves the operator with no actionable fact (F-ACC-1).
+      const unauthorized = scope.changes.filter(change => change.category === "unauthorized").map(change => `${change.kind} ${change.path}`).slice(0, 5);
+      const scopeNote = scope.error ?? (unauthorized.length ? `Unauthorized workspace changes: ${unauthorized.join(", ")}` : "T5 inventory and original user changes");
       const checks = [this.check("$provenance", "provenance", task, "passed", ["authenticated_report", "native_stop"], { evidence: binding.evidenceDigest }, "Authenticated current report and explicit native stop verified"),
-        this.check("$scope", "scope", task, scope.status, ["workspace_inventory"], { baseline: scope.baselineDigest, inventory: scope.inventoryDigest ?? "unknown" }, scope.error ?? "T5 inventory and original user changes")];
+        this.check("$scope", "scope", task, scope.status, ["workspace_inventory"], { baseline: scope.baselineDigest, inventory: scope.inventoryDigest ?? "unknown" }, scopeNote)];
       for (const required of this.terms(task).checks.filter(check => check.kind === "command")) {
         const records: Array<{ path: string; sha256: string; status?: CheckStatus; inventoryDigest?: string }> = [];
         for (const row of this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='command' ORDER BY rowid DESC").all(task.taskId)) {
@@ -171,6 +258,11 @@ export class TaskReviews {
       const batch: Batch = { id: id("machine"), taskId: task.taskId, attemptId: task.attemptId!, runsDir, binding, checks };
       this.save(batch.id, task.taskId, "machine", batch);
       this.changed(task, "program_checks_recorded", { machineCheckIds: [batch.id] }, "program");
+      // One call fact per evaluated check. The batch id is part of the dedup key:
+      // replaying the same batch is idempotent, while a genuinely new verification
+      // pass is a new observed check. No byte figures here: this pass verifies
+      // existing outputs instead of producing new ones.
+      for (const check of checks) this.publishCallFact(task, `review-call:batch:${batch.id}:${check.id}`, { checkId: check.checkId, kind: check.kind, status: check.status, occurredAt: check.checkedAt });
       return { machineCheckIds: [batch.id], checks, revision: this.store.get(task.taskId)!.revision! };
     });
   }
@@ -202,7 +294,9 @@ export class TaskReviews {
       const verified = status === "passed" ? readValidationEvidence(this.config(runsDir), task.attemptId!, [result.record])[0]! : { path: result.record, sha256: this.fileHash(result.record) };
       const record: CommandRecord = { id: id("command"), taskId: task.taskId, attemptId: task.attemptId!, checkId: check.id,
         inventoryDigest: crypto.createHash("sha256").update(JSON.stringify(guard.inventory)).digest("hex"), status, ...verified };
-      this.store.atomic(() => { this.store.operations.assertTaskVersion(operation); this.save(record.id, task.taskId, "command", record); this.changed(task, "independent_command_recorded", { evidenceId: record.id, status }, "program"); });
+      this.store.atomic(() => { this.store.operations.assertTaskVersion(operation); this.save(record.id, task.taskId, "command", record); this.changed(task, "independent_command_recorded", { evidenceId: record.id, status }, "program");
+        const measured = TaskReviews.outputSizes(result);
+        this.publishCallFact(task, `review-call:command:${record.id}`, { checkId: check.id, kind: "command", status, occurredAt: new Date().toISOString(), durationSeconds: measured.durationSeconds, bytes: measured.bytes }); });
       return { ok: result.cleanupConfirmed, evidenceId: record.id, status, exitCode: result.exitCode, cleanupConfirmed: result.cleanupConfirmed, reason: result.reason, revision: this.store.get(task.taskId)!.revision! };
     });
   }
@@ -224,7 +318,7 @@ export class TaskReviews {
     const { taskId, operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
     return this.store.operations.local("review", taskId, { ...parameters, runsDir }, input, () => {
       const task = this.task(taskId), binding = this.binding(task, runsDir);
-      if (!text(input.note) || !Array.isArray(input.machineCheckIds) || input.machineCheckIds.length !== 1 || !Array.isArray(input.semanticChecks) || input.semanticChecks.length > 100) return fail("INVALID_REVIEW", "Reference one complete program check batch and bounded semantic checks.");
+      if (!text(input.note) || !Array.isArray(input.machineCheckIds) || input.machineCheckIds.length !== 1 || !Array.isArray(input.semanticChecks) || input.semanticChecks.length > 100) return fail("INVALID_REVIEW", "Reference one complete program check batch and bounded semantic checks; call workbuddy_check_task first to create that batch.");
       const batch = this.read<Batch>(input.machineCheckIds[0]!, taskId, "machine");
       if (batch.attemptId !== task.attemptId || batch.runsDir !== runsDir || batch.binding.digest !== binding.digest) return fail("REVIEW_STALE", "Program checks belong to different source, attempt or evidence.");
       this.verifyHashes(batch.checks);

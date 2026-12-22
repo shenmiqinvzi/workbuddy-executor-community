@@ -9,13 +9,13 @@ import { loadConfig, type Config } from "../src/config.js";
 import { DesktopQueue, assertDesktopCaller, ownedCommandStopReason, windowsWorkerCommand } from "../src/desktop-queue.js";
 import { TaskStore } from "../src/task-store.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
-import { TaskCoordinator } from "../src/coordinator.js";
+import { TaskCoordinator, type JournalFiles } from "../src/coordinator.js";
 import { RunJournal } from "../src/run-journal.js";
 import { readWorkerResult } from "../src/worker-result.js";
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-queue-unit-"));
-  const config: Config = { ...loadConfig(), backend: "desktop-queue", dbFile: path.join(dir, "tasks.sqlite"), workbuddyConfigDir: dir, runsDir: path.join(dir, "runs") };
+  const config: Config = { ...loadConfig(), backend: "desktop-queue", dbFile: path.join(dir, "tasks.sqlite"), workbuddyConfigDir: dir, runsDir: path.join(dir, "runs"), serviceConfigFile: path.join(dir, "persistent-service.json") };
   const native = new DatabaseSync(path.join(dir, "workbuddy.db"));
   native.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY, cwd TEXT, is_playground INTEGER, deleted_at INTEGER)");
   native.prepare("INSERT INTO sessions VALUES (?, ?, 1, NULL)").run("unit-session", dir);
@@ -288,8 +288,191 @@ test("a rejected queue dispatch remains inspectable and can be corrected without
   assert.equal((await f.queue.claim("unit-session", 0)).status, "task");
 });
 
+test("a cancellation before native dispatch closes the workflow and frees shared capacity", async (t) => {
+  const f = fixture(t);
+  const refused = await f.coordinator.send({ model: "synthetic-user-choice", taskId: "refused-before-native", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  assert.equal(refused.ok, false);
+  const blocked = await f.coordinator.sync("refused-before-native");
+  assert.equal(blocked.state, "blocked");
+  const attemptId = blocked.attemptId!;
+  const cancelled = await f.coordinator.cancel("refused-before-native", "No native work was requested");
+  assert.ok("closed" in cancelled, "a refusal that never entered the native boundary closes on cancel");
+  if (!("closed" in cancelled)) throw new Error("Expected a closure");
+  assert.equal(cancelled.capacityReleased, true);
+  assert.equal(cancelled.remoteStopped, false, "closing an undelivered task is not native stop proof");
+  assert.equal((await f.coordinator.sync("refused-before-native")).state, "cancelled");
+  const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 0);
+  const closed = db.prepare("SELECT source_ref FROM task_events WHERE type='task_closed'").all() as Array<{ source_ref: string }>;
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0]!.source_ref, `never_dispatched:${attemptId}`);
+  db.close();
+  await f.send("after-refusal");
+  assert.equal((await f.queue.claim("unit-session", 0)).status, "task");
+});
 
 
+
+
+test("a preparation that never began an attempt blocks the slot until its closure is recorded", async (t) => {
+  const f = fixture(t);
+  f.store.createOrGet({ taskId: "prep-failed", submissionHash: "synthetic-preparation", messageId: "pending-prep-failed", objective: "Fixture task", workspace: f.dir, constraints: [], acceptanceCommands: [], state: "queued", sessionId: "unit-session" });
+  f.store.operations.claim("prep-failed", "workbuddy", "compat:send:prep-failed:synthetic-preparation");
+  const prepared = f.store.get("prep-failed")!;
+  assert.equal(prepared.attemptId, undefined, "preparation failed before beginAttempt wrote an attempt id");
+  assert.equal(f.store.operations.isClosed(prepared), false);
+  // An unrecorded preparation is uncertain work, never an idle slot.
+  assert.throws(() => f.store.operations.claim("next-task", "workbuddy", "compat:send:next-task:synthetic-preparation"), { code: "CAPACITY_OCCUPIED" });
+  // Recording the closure frees the slot without inventing a stop proof or
+  // rewriting the business state the operator is looking at.
+  f.store.operations.closePreparationFailure("prep-failed", "Contract preparation failed; this workflow never reached a native attempt.");
+  assert.equal(f.store.get("prep-failed")!.state, "queued");
+  assert.equal(f.store.operations.isClosed(f.store.get("prep-failed")!), true);
+  f.store.operations.claim("next-task", "workbuddy", "compat:send:next-task:synthetic-preparation");
+  assert.equal(f.store.operations.occupant()?.taskId, "next-task");
+});
+
+test("recorded preparation closure carries no attempt identity and clears the capacity row", async (t) => {
+  const f = fixture(t);
+  f.store.createOrGet({ taskId: "prep-closed", submissionHash: "synthetic-preparation", messageId: "pending-prep-closed", objective: "Fixture task", workspace: f.dir, constraints: [], acceptanceCommands: [], state: "queued", sessionId: "unit-session" });
+  f.store.operations.claim("prep-closed", "workbuddy", "compat:send:prep-closed:synthetic-preparation");
+  f.store.operations.closePreparationFailure("prep-closed", "Contract preparation failed; this workflow never reached a native attempt.");
+  const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 0);
+  const events = db.prepare("SELECT source_ref, attempt_id, payload_json FROM task_events WHERE type='task_closed'").all() as Array<{ source_ref: string; attempt_id: string | null; payload_json: string }>;
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.source_ref, "preparation_failed:prep-closed");
+  assert.equal(events[0]!.attempt_id, null, "a failed preparation closes without an attempt identity");
+  assert.equal((JSON.parse(events[0]!.payload_json) as { closedAs: string }).closedAs, "preparation_failed");
+  db.close();
+  f.store.operations.claim("next-2", "workbuddy", "compat:send:next-2:synthetic-preparation");
+  assert.equal(f.store.operations.occupant()?.taskId, "next-2");
+});
+
+function journalFailure(target: string, operation: "stat" | "readdir" | "readfile", code: string): JournalFiles {
+  const failed = (file: string) => path.resolve(file) === path.resolve(target);
+  const error = () => Object.assign(new Error(`synthetic ${code}`), { code });
+  return {
+    statSync(file) { if (operation === "stat" && failed(file)) throw error(); return fs.statSync(file); },
+    readdirSync(file) { if (operation === "readdir" && failed(file)) throw error(); return fs.readdirSync(file); },
+    readFileSync(file, encoding) { if (operation === "readfile" && failed(file)) throw error(); return fs.readFileSync(file, encoding); },
+  };
+}
+
+test("an unreadable attempt journal never proves that a task was undelivered", async (t) => {
+  const failures: Array<{ operation: "stat" | "readdir" | "readfile"; code: string }> = [
+    { operation: "stat", code: "EACCES" },
+    { operation: "stat", code: "EPERM" },
+    { operation: "stat", code: "EIO" },
+    { operation: "stat", code: "ENOTDIR" },
+    { operation: "stat", code: "UNKNOWN" },
+    { operation: "readdir", code: "EACCES" },
+    { operation: "readdir", code: "EIO" },
+  ];
+  for (const failure of failures) {
+    const f = fixture(t);
+    await f.coordinator.send({ model: "synthetic-user-choice", taskId: "unreadable-journal", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+    const blocked = await f.coordinator.sync("unreadable-journal");
+    assert.equal(blocked.state, "blocked");
+    const attemptId = blocked.attemptId!;
+    const directory = path.join(f.config.runsDir!, attemptId);
+    const target = failure.operation === "readfile" ? path.join(directory, "state.json") : directory;
+    const guarded = new TaskCoordinator(f.config, f.store, new WorkBuddyClient(f.config), undefined, undefined, journalFailure(target, failure.operation, failure.code));
+    const cancelled = await guarded.cancel("unreadable-journal", "Synthetic unreadable journal");
+    assert.equal("closed" in cancelled, false, `${failure.operation} ${failure.code} must not close the workflow`);
+    assert.equal((await guarded.sync("unreadable-journal")).state === "cancelled", false, `${failure.operation} ${failure.code} must not cancel`);
+    const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+    assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 1, `${failure.operation} ${failure.code} must keep capacity`);
+    db.close();
+    assert.equal((cancelled as { executionState?: string }).executionState, "stop_unconfirmed", "the cancellation stays a stop request, never a closure");
+  }
+});
+
+test("only a genuinely absent journal directory still allows an undelivered closure", async (t) => {
+  const f = fixture(t);
+  await f.coordinator.send({ model: "synthetic-user-choice", taskId: "absent-journal", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  const blocked = await f.coordinator.sync("absent-journal");
+  assert.equal(blocked.state, "blocked");
+  const directory = path.join(f.config.runsDir!, blocked.attemptId!);
+  const gone = new TaskCoordinator(f.config, f.store, new WorkBuddyClient(f.config), undefined, undefined, journalFailure(directory, "stat", "ENOENT"));
+  const cancelled = await gone.cancel("absent-journal", "No journal was ever created");
+  assert.ok("closed" in cancelled, "ENOENT is the one read failure that may still prove a refusal");
+  if (!("closed" in cancelled)) throw new Error("Expected a closure");
+  assert.equal(cancelled.capacityReleased, true);
+  const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 0);
+  db.close();
+});
+
+test("a refusal continued into a native claim is cancelled for real, never closed as undelivered", async (t) => {
+  const f = fixture(t);
+  const refused = await f.coordinator.send({ model: "synthetic-user-choice", taskId: "continued-refusal", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  assert.equal(refused.ok, false);
+  assert.equal((await f.coordinator.sync("continued-refusal")).state, "blocked");
+  // R1: the same task can be continued after the refusal. The rework and queue
+  // operations then cross the native boundary even though the occupying send
+  // still looks untouched.
+  await f.coordinator.continue({ taskId: "continued-refusal", feedback: "Use the native desktop model already selected" });
+  assert.equal((await f.queue.claim("unit-session", 0)).status, "task");
+  const current = f.store.get("continued-refusal");
+  assert.ok(f.store.operations.forTask("continued-refusal").some(operation => operation.effectStartedAt || operation.dispatchEnteredAt), "the continued attempt crossed the native boundary");
+  assert.equal(f.store.operations.neverDispatched("continued-refusal", current.attemptId), false, "a dispatched rework is never an undelivered refusal");
+  const cancelled = await f.coordinator.cancel("continued-refusal", "Stop the native turn");
+  assert.equal("closed" in cancelled, false, "a claimed task needs a real cancellation, not a closure");
+  assert.equal(cancelled.executionState, "stop_unconfirmed");
+  assert.equal(cancelled.remoteStopped, false);
+  assert.equal(cancelled.cancellationRequested, true);
+  const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 1, "capacity stays with the unstopped native turn");
+  assert.equal((db.prepare("SELECT count(*) AS n FROM task_events WHERE type='task_closed'").get() as { n: number }).n, 0);
+  db.close();
+  assert.equal(fs.existsSync(path.join(f.config.runsDir, current.attemptId!, "cancel.json")), true, "the original cancellation request is persisted");
+});
+
+test("missing durable records or an uncertain operation never prove a task was undelivered", async (t) => {
+  const f = fixture(t);
+  await f.coordinator.send({ model: "synthetic-user-choice", taskId: "missing-records", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  const attemptId = (await f.coordinator.sync("missing-records")).attemptId!;
+  const db = new DatabaseSync(f.config.dbFile);
+  db.prepare("DELETE FROM task_events WHERE task_id=?").run("missing-records");
+  db.close();
+  assert.equal(f.store.operations.neverDispatched("missing-records", attemptId), false, "absent records can never prove that nothing ran");
+  const cancelled = await f.coordinator.cancel("missing-records", "Records are missing");
+  assert.equal("closed" in cancelled, false);
+  const after = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((after.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 1, "an unproven refusal keeps the shared slot");
+  after.close();
+});
+
+test("an operation whose outcome is unknown keeps the workflow on the recovery path", async (t) => {
+  const f = fixture(t);
+  await f.coordinator.send({ model: "synthetic-user-choice", taskId: "uncertain-operation", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  const attemptId = (await f.coordinator.sync("uncertain-operation")).attemptId!;
+  const db = new DatabaseSync(f.config.dbFile);
+  const record = db.prepare("SELECT operation_id, body_json FROM task_operations WHERE task_id=?").get("uncertain-operation") as { operation_id: string; body_json: string };
+  const body = JSON.parse(record.body_json) as { state: string; effectStartedAt: string | null };
+  body.state = "outcome_unknown";
+  body.effectStartedAt = new Date().toISOString();
+  db.prepare("UPDATE task_operations SET state='outcome_unknown', body_json=? WHERE operation_id=?").run(JSON.stringify(body), record.operation_id);
+  db.close();
+  assert.equal(f.store.operations.neverDispatched("uncertain-operation", attemptId), false, "an uncertain operation may already have run");
+  const cancelled = await f.coordinator.cancel("uncertain-operation", "Outcome unknown");
+  assert.equal("closed" in cancelled, false);
+  assert.equal((await f.coordinator.sync("uncertain-operation")).state, "blocked");
+});
+
+test("a journal that already recorded a claim blocks the undelivered closure even when the database looks idle", async (t) => {
+  const f = fixture(t);
+  await f.coordinator.send({ model: "synthetic-user-choice", taskId: "journal-claim", objective: "Fixture task", workspace: f.dir, sessionId: "unit-session", sessionMode: "new" });
+  const attemptId = (await f.coordinator.sync("journal-claim")).attemptId!;
+  assert.equal(f.store.operations.neverDispatched("journal-claim", attemptId), true, "the database alone still reads as undelivered");
+  fs.writeFileSync(path.join(f.config.runsDir, attemptId, "claim.json"), JSON.stringify({ claimedAt: new Date().toISOString() }));
+  const cancelled = await f.coordinator.cancel("journal-claim", "Journal shows a claim");
+  assert.equal("closed" in cancelled, false, "the attempt journal overrides an idle-looking database");
+  const db = new DatabaseSync(f.config.dbFile, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM workflow_capacity").get() as { n: number }).n, 1);
+  db.close();
+});
 
 test("a supervisor that never started a process cannot block a native stop", () => {
   // D-4: a blocked supervisor script (execution policy) or an unlaunchable executable leaves no
@@ -300,4 +483,92 @@ test("a supervisor that never started a process cannot block a native stop", () 
   assert.equal(ownedCommandStopReason({ endedAt: "2026-11-02T08:00:00.000Z", processStarted: true, cleanupConfirmed: false }), "cleanup_unconfirmed", "a started command with unproven cleanup still blocks");
   assert.equal(ownedCommandStopReason({ endedAt: "2026-11-02T08:00:00.000Z", processStarted: true, cleanupConfirmed: true }), null);
   assert.equal(ownedCommandStopReason({ endedAt: "2026-11-02T08:00:00.000Z", cleanupConfirmed: false }), "cleanup_unconfirmed", "legacy records without a start marker keep the strict behaviour");
+});
+test("a result whose cursor was passed by a later frame still converges the business state", async (t) => {
+  // FC11-D3: a real desktop task received result(needs_review) and a native stop,
+  // but a later status frame had already advanced lastEventSeq past the result, so
+  // updateAttempt dropped the whole patch — state included — and the task stayed
+  // "working" forever while its artifacts sat on disk. The recorded facts must
+  // converge the business state on a later sync even with nothing left to read.
+  const f = fixture(t);
+  await f.send();
+  const claim = await f.queue.claim("unit-session", 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  const attemptId = claim.attemptId;
+  const now = new Date().toISOString();
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "result", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { status: "needs_review", eventSeq: 3, text: "TASK_STATUS: needs_review\nTEST_RESULT: converged report" }, sourceRef: `${attemptId}:result` });
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "native_stop_confirmed", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { stopReason: "end_turn" }, sourceRef: `${attemptId}:native_stop_confirmed` });
+  // Simulate the cursor that a later status frame pushed ahead of the result.
+  f.store.updateAttempt("unit-task", attemptId, { lastEventSeq: 7 });
+  assert.equal(f.store.get("unit-task")!.state, "queued");
+  const converged = await f.coordinator.sync("unit-task");
+  assert.equal(converged.state, "needs_review", "a recorded result plus a native stop converge the state");
+  assert.equal(converged.blockingReason ?? null, null);
+  assert.match(converged.report?.rawText ?? "", /converged report/);
+  // A second sync is idempotent and never reopens or duplicates.
+  assert.equal((await f.coordinator.sync("unit-task")).state, "needs_review");
+});
+
+test("a result without a confirmed native stop does not converge on its own", async (t) => {
+  // The stop proof is what makes the report terminal; without it the task must
+  // keep waiting rather than pretend the run finished.
+  const f = fixture(t);
+  await f.send();
+  const claim = await f.queue.claim("unit-session", 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  const attemptId = claim.attemptId;
+  const now = new Date().toISOString();
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "result", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { status: "needs_review", eventSeq: 3 }, sourceRef: `${attemptId}:result` });
+  f.store.updateAttempt("unit-task", attemptId, { lastEventSeq: 7 });
+  assert.equal((await f.coordinator.sync("unit-task")).state, "queued", "a pending run keeps waiting while no stop proof exists");
+});
+
+test("a result behind more than one page of history still converges the business state", async (t) => {
+  // FC11-D3 second form: the old reader asked for the first page of task events
+  // (limit 200) and filtered by attempt afterwards, so a long-lived task could
+  // never see the result of its own attempt. The reader now asks the store for
+  // this attempt's outcome events directly.
+  const f = fixture(t);
+  await f.send();
+  const claim = await f.queue.claim("unit-session", 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  const attemptId = claim.attemptId;
+  const now = new Date().toISOString();
+  for (let index = 0; index < 240; index += 1) {
+    f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "status", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { index, text: `progress ${index}` }, sourceRef: `${attemptId}:status:${index}` });
+  }
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "result", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { status: "needs_review", eventSeq: 3, text: "TASK_STATUS: needs_review\nTEST_RESULT: late report" }, sourceRef: `${attemptId}:result` });
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "native_stop_confirmed", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { stopReason: "end_turn" }, sourceRef: `${attemptId}:native_stop_confirmed` });
+  f.store.updateAttempt("unit-task", attemptId, { lastEventSeq: 7 });
+  const converged = await f.coordinator.sync("unit-task");
+  assert.equal(converged.state, "needs_review", "the attempt's own result is found regardless of how much history precedes it");
+  assert.match(converged.report?.rawText ?? "", /late report/);
+});
+
+test("an outcome recorded for another attempt never converges this one", async (t) => {
+  const f = fixture(t);
+  await f.send();
+  const claim = await f.queue.claim("unit-session", 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  const attemptId = claim.attemptId;
+  const other = "run-00000000-0000-4000-8000-000000000000";
+  const now = new Date().toISOString();
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId: other, type: "result", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { status: "needs_review", eventSeq: 3, text: "TASK_STATUS: needs_review\nTEST_RESULT: foreign report" }, sourceRef: `${other}:result` });
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId: other, type: "native_stop_confirmed", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { stopReason: "end_turn" }, sourceRef: `${other}:native_stop_confirmed` });
+  f.store.updateAttempt("unit-task", attemptId, { lastEventSeq: 7 });
+  assert.equal((await f.coordinator.sync("unit-task")).state, "queued", "another attempt's report cannot authenticate this one");
+});
+
+test("a closure recorded after the result keeps the task out of needs_review", async (t) => {
+  const f = fixture(t);
+  await f.send();
+  const claim = await f.queue.claim("unit-session", 0);
+  if (claim.status !== "task") throw new Error("Expected claim");
+  const attemptId = claim.attemptId;
+  const now = new Date().toISOString();
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "result", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { status: "needs_review", eventSeq: 3, text: "TASK_STATUS: needs_review\nTEST_RESULT: superseded report" }, sourceRef: `${attemptId}:result` });
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "native_stop_confirmed", occurredAt: now, observedAt: now, actor: "workbuddy", payload: { stopReason: "end_turn" }, sourceRef: `${attemptId}:native_stop_confirmed` });
+  f.store.appendTaskEvent({ taskId: "unit-task", attemptId, type: "task_closed", occurredAt: now, observedAt: now, actor: "operator", payload: { closedAs: "cancelled" }, sourceRef: `${attemptId}:task_closed` });
+  f.store.updateAttempt("unit-task", attemptId, { lastEventSeq: 7 });
+  assert.equal((await f.coordinator.sync("unit-task")).state, "queued", "a later closure supersedes the recorded result");
 });

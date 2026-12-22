@@ -181,7 +181,7 @@ test("HTTP authentication, Host/Origin checks, SDK waiting, SSE reconnect, files
   assert.deepEqual(await client.models('native/session'),{models:[{id:'fast',name:'Fast'}],sessionId:'native/session'});
   assert.deepEqual(await client.workspaces(),{workers:[]});
   assert.deepEqual(await client.bindWorkspace({workspace:f.directory,sessionId:'native/session',model:'fast'}),{ok:true,workspace:f.directory,sessionId:'native/session',model:'fast'});
-  await assert.rejects(()=>client.bindWorkspace({workspace:f.directory,model:''}),/at least 1 character/);
+  await assert.rejects(() => client.bindWorkspace({ workspace: f.directory, model: "" }), { code: "INVALID_REQUEST", httpStatus: 400 });
   const { run } = await client.submit({ task: "http", output: "artifacts" });
   const queued = await client.request<HubRun>(`/v1/runs/${run.id}/wait?timeoutSeconds=1`); assert.equal(queued.status, "queued");
   const controller = new AbortController();
@@ -192,7 +192,7 @@ test("HTTP authentication, Host/Origin checks, SDK waiting, SSE reconnect, files
   const downloaded = await fetch(`${url}/v1/runs/${run.id}/artifacts/0`, { headers: { authorization: `Bearer ${token}` } }); assert.equal(await downloaded.text(), "fixture content");
   fs.rmSync(file); fs.symlinkSync(path.join(f.directory, "hub.sqlite"), file);
   const swapped = await fetch(`${url}/v1/runs/${run.id}/artifacts/0`, { headers: { authorization: `Bearer ${token}` } }); assert.notEqual(swapped.status, 200);
-  await assert.rejects(() => client.submit({ task: "different", idempotencyKey: "key", output: "invalid" }), /Invalid enum/);
+  await assert.rejects(() => client.submit({ task: "different", idempotencyKey: "key", output: "invalid" }), { code: "INVALID_REQUEST", httpStatus: 400 });
   assert.throws(() => new AgentHubClient("https://example.com", token), /loopback/);
 });
 

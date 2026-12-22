@@ -41,3 +41,12 @@ test("R12 dispatch-lease evidence reaches the panel view and derivation flags or
  const entry=list.tasks.find((task:any)=>task.taskId==="panel-task");
  assert.equal(entry.view.runOrphaned,true);
 });
+
+test("recent panel route returns recorded tasks and serves the refresh module", async t => {
+ const f = await fixture(t), before = f.db.prepare("PRAGMA data_version").get();
+ const response = await fetch(f.base + "/workbench/v1/panel/tasks?limit=50&recent=1");
+ const body = await response.json() as any;
+ assert.equal(response.status, 200); assert.equal(body.tasks.at(-1).taskId, "panel-task");
+ assert.equal((await fetch(f.base + "/workbench/auto-refresh.mjs")).status, 200);
+ assert.deepEqual(f.db.prepare("PRAGMA data_version").get(), before);
+});

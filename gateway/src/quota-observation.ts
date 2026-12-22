@@ -1,14 +1,27 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { LocalStatisticsClient, StatisticsSourceError, type StatisticsErrorCode } from "./local-statistics-client.js";
+import { checkPayloadConformance, checkSourceConfiguration, sourceFreshness } from "./resource-source-capability.js";
+import type { SourceEvidenceEntry } from "./resource-source-evidence.js";
 
-export const QUOTA_RESOURCE_SCHEMA = "workbuddy-executor/quota-1";
+/** quota-2 adds each source's own reading to a merged pool row, so a caller can
+ *  see whether the sources agreed instead of trusting the winner. */
+export const QUOTA_RESOURCE_SCHEMA = "workbuddy-executor/quota-2";
+/** Documents written before per-source readings existed; still readable, and a
+ *  reader is told the readings are absent rather than handed invented ones. */
+export const QUOTA_LEGACY_SCHEMAS = ["workbuddy-executor/quota-1"] as const;
 type QuotaErrorCode=StatisticsErrorCode|"source_configuration_invalid";
 export interface QuotaObservation {
   scopeId: string; scopeKind: "gateway_pool"; shared: true; modelId: string; realm: string;
   unit: "tokens"; valueKind: "estimated" | "unavailable"; availability: "available" | "exhausted" | "unknown";
   used: number | null; budget: number | null; remaining: number | null; resetAt: string | null;
   method: string; limitations: string[];
+}
+/** One connection's own reading of a scope, kept next to the merged row. */
+export interface QuotaSourceReading {
+  connectionId: string; snapshotId: string; realm: string;
+  availability: "available" | "exhausted" | "unknown";
+  sourceObservedAt: string | null; used: number | null; budget: number | null; remaining: number | null;
 }
 export interface QuotaSnapshot {
   snapshotId: string; connectionId: string; collectedAt: string; sourceObservedAt: string | null; expiresAt: string;
@@ -44,6 +57,64 @@ function savedSnapshot(raw:string,id:string):QuotaSnapshot {
     }
     return value;
   }catch{throw new Error("resource_corrupt");}
+}
+
+/** A resource table that was never created is unreadable, not empty: a read-only
+ * caller must not translate it into "no quota configured" or a zero balance. */
+function present(db: DatabaseSync, table: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table));
+}
+
+/**
+ * The saved quota resource view, computed from any read-only connection.
+ *
+ * This is the one implementation of the resource semantics: the collecting
+ * store, the HTTP service and the desktop read-only facade all call it, so a
+ * desktop reading cannot drift from a gateway reading.
+ */
+export function readQuotaResources(db: DatabaseSync, options: { connectionId?: string; modelId?: string; limit?: number } = {}) {
+  if (!present(db, "quota_connections")) throw new Error("resource_storage_missing:quota_connections");
+  const limit = options.limit ?? 200;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid resource limit");
+  const rows = (options.connectionId ? db.prepare("SELECT * FROM quota_connections WHERE id=?").all(options.connectionId) : db.prepare("SELECT * FROM quota_connections ORDER BY id").all()) as unknown as ConnectionRecord[];
+  const connections = rows.map(row => {
+    const snapshot = row.snapshot_json ? savedSnapshot(row.snapshot_json, row.id) : null;
+    const freshness = !snapshot || !snapshot.sourceObservedAt ? "unavailable" : row.error_code || Date.parse(snapshot.expiresAt) <= Date.now() ? "stale" : "fresh";
+    return { connectionId: row.id, status: row.error_code ? "unavailable" : snapshot ? "observed" : "not_observed", errorCode: row.error_code,
+      snapshotId: snapshot?.snapshotId ?? null, collectedAt: snapshot?.collectedAt ?? null, sourceObservedAt: snapshot?.sourceObservedAt ?? null, expiresAt: snapshot?.expiresAt ?? null, freshness };
+  });
+  const candidates = rows.flatMap(row => {
+    const snapshot = row.snapshot_json ? savedSnapshot(row.snapshot_json, row.id) : null;
+    return (snapshot?.observations ?? []).filter(item => options.modelId === undefined || item.modelId === options.modelId).map(item => ({ ...item, connectionId: row.id, snapshotId: snapshot!.snapshotId, sourceObservedAt: snapshot!.sourceObservedAt, collectedAt: snapshot!.collectedAt }));
+  }).sort((a, b) => {
+    // A local collection time does not establish when the source observed data.
+    if (a.sourceObservedAt && !b.sourceObservedAt) return -1;
+    if (!a.sourceObservedAt && b.sourceObservedAt) return 1;
+    return (b.sourceObservedAt ?? b.collectedAt).localeCompare(a.sourceObservedAt ?? a.collectedAt);
+  });
+  const unique = new Map<string, (typeof candidates)[number] & { connectionIds: string[]; readings: QuotaSourceReading[] }>();
+  for (const item of candidates) {
+    const key = `${item.scopeId}:${item.modelId}`;
+    // Two connections reporting the same scope are a pool merge, so the
+    // individual readings travel with the merged row: a caller that needs to
+    // know whether the sources agreed cannot recover that from the winner.
+    const reading: QuotaSourceReading = {
+      connectionId: item.connectionId, snapshotId: item.snapshotId, realm: item.realm,
+      availability: item.availability, sourceObservedAt: item.sourceObservedAt,
+      used: item.used, budget: item.budget, remaining: item.remaining,
+    };
+    const prior = unique.get(key);
+    if (prior) { prior.connectionIds.push(item.connectionId); prior.readings.push(reading); }
+    else unique.set(key, { ...item, connectionIds: [item.connectionId], readings: [reading] });
+  }
+  for (const item of unique.values()) {
+    item.readings.sort((a, b) => a.connectionId.localeCompare(b.connectionId));
+    item.connectionIds.sort();
+  }
+  const observations = [...unique.values()].sort((a, b) => `${a.scopeId}:${a.modelId}`.localeCompare(`${b.scopeId}:${b.modelId}`));
+  // Explicitly partial; no pool total or spendable balance is inferred.
+  return { schemaVersion: QUOTA_RESOURCE_SCHEMA, readOnly: true as const, connections, observations: observations.slice(0, limit), truncated: observations.length > limit,
+    attribution: "connection_only" as const, actualTaskCredits: null, actualTaskTokens: null };
 }
 
 /** Stored resource observations are independent of task revision and lifecycle. */
@@ -82,34 +153,17 @@ export class QuotaStore {
     if(row.snapshot_json){
       let previous:QuotaSnapshot|undefined;
       try{previous=savedSnapshot(row.snapshot_json,id);}catch{/* only a verified background refresh may replace corrupt cache; GET still refuses it */}
-      if(previous?.sourceObservedAt && (!snapshot.sourceObservedAt || previous.sourceObservedAt>snapshot.sourceObservedAt))return false;
+      if(previous?.sourceObservedAt && (!snapshot.sourceObservedAt || previous.sourceObservedAt>snapshot.sourceObservedAt)){
+        this.failed(id,epoch,generation,"source_invalid");
+        return false;
+      }
     }
     return Number(this.db.prepare("UPDATE quota_connections SET snapshot_json=?,error_code=NULL WHERE id=? AND epoch=? AND generation=?").run(JSON.stringify(snapshot),id,epoch,generation).changes)===1;
   }
   failed(id:string,epoch:string,generation:number,code:QuotaErrorCode):void {
     this.db.prepare("UPDATE quota_connections SET error_code=? WHERE id=? AND epoch=? AND generation=?").run(code,id,epoch,generation);
   }
-  read(options:{connectionId?:string;modelId?:string;limit?:number}={}) {
-    const limit=options.limit??200;
-    if(!Number.isInteger(limit)||limit<1||limit>200)throw new Error("Invalid resource limit");
-    const rows=(options.connectionId ? this.db.prepare("SELECT * FROM quota_connections WHERE id=?").all(options.connectionId) : this.db.prepare("SELECT * FROM quota_connections ORDER BY id").all()) as unknown as ConnectionRecord[];
-    const connections=rows.map(row=>{
-      const snapshot=row.snapshot_json ? savedSnapshot(row.snapshot_json,row.id) : null;
-      const freshness=!snapshot || !snapshot.sourceObservedAt ? "unavailable" : row.error_code || Date.parse(snapshot.expiresAt)<=Date.now() ? "stale" : "fresh";
-      return {connectionId:row.id,status:row.error_code ? "unavailable" : snapshot ? "observed" : "not_observed",errorCode:row.error_code,
-        snapshotId:snapshot?.snapshotId??null,collectedAt:snapshot?.collectedAt??null,sourceObservedAt:snapshot?.sourceObservedAt??null,expiresAt:snapshot?.expiresAt??null,freshness};
-    });
-    const candidates=rows.flatMap(row=>{
-      const snapshot=row.snapshot_json ? savedSnapshot(row.snapshot_json,row.id) : null;
-      return (snapshot?.observations??[]).filter(item=>options.modelId===undefined||item.modelId===options.modelId).map(item=>({...item,connectionId:row.id,snapshotId:snapshot!.snapshotId,sourceObservedAt:snapshot!.sourceObservedAt,collectedAt:snapshot!.collectedAt}));
-    }).sort((a,b)=>(b.sourceObservedAt??b.collectedAt).localeCompare(a.sourceObservedAt??a.collectedAt));
-    const unique=new Map<string,(typeof candidates)[number]&{connectionIds:string[]}>();
-    for(const item of candidates){const key=`${item.scopeId}:${item.modelId}`;const prior=unique.get(key);if(prior)prior.connectionIds.push(item.connectionId);else unique.set(key,{...item,connectionIds:[item.connectionId]});}
-    const observations=[...unique.values()].sort((a,b)=>`${a.scopeId}:${a.modelId}`.localeCompare(`${b.scopeId}:${b.modelId}`));
-    // Explicitly partial; no pool total or spendable balance is inferred.
-    return {schemaVersion:QUOTA_RESOURCE_SCHEMA,readOnly:true as const,connections,observations:observations.slice(0,limit),truncated:observations.length>limit,
-      attribution:"connection_only" as const,actualTaskCredits:null,actualTaskTokens:null};
-  }
+  read(options:{connectionId?:string;modelId?:string;limit?:number}={}) { return readQuotaResources(this.db,options); }
   private connection(id:string):ConnectionRecord|undefined {
     return this.db.prepare("SELECT * FROM quota_connections WHERE id=?").get(id) as unknown as ConnectionRecord|undefined;
   }
@@ -131,6 +185,8 @@ export class WorkBuddyQuotaCollector {
   private timer?:ReturnType<typeof setTimeout>;
   private stopped=false;
   private failures=0;
+  /** What the last poll of /usage/remaining actually saw; null before the first one. */
+  private evidenceEntry: SourceEvidenceEntry | null = null;
   private nextDue=0;
   constructor(private readonly store:QuotaStore,source:WorkBuddyQuotaConnection) {
     this.statistics=new LocalStatisticsClient(source);
@@ -151,6 +207,11 @@ export class WorkBuddyQuotaCollector {
     this.timer=setTimeout(tick,0);this.timer.unref();
   }
   async stop():Promise<void> {this.stopped=true;if(this.timer)clearTimeout(this.timer);this.controller?.abort();await this.flight;}
+  /** The connection this collector reads, for the evidence document. */
+  get connectionId():string { return this.source.id; }
+  /** The last poll's evidence; a reader never triggers a poll to get one. */
+  get evidence():SourceEvidenceEntry | null { return this.evidenceEntry; }
+
   private async poll():Promise<void> {
     const generation=this.store.beginPoll(this.source.id,this.epoch);
     if(generation===null){this.stopped=true;return;}
@@ -162,11 +223,25 @@ export class WorkBuddyQuotaCollector {
       code="source_invalid";
       const snapshot=this.normalize(payload);
       if(!this.stopped)this.store.publish(this.source.id,this.epoch,generation,snapshot);
+      this.evidenceEntry={endpoint:"usage_remaining",collection:"collected",code:null,
+        configuration:checkSourceConfiguration(this.source),
+        conformance:checkPayloadConformance("usage_remaining",payload),
+        freshness:sourceFreshness({collectedAt:snapshot.collectedAt,sourceObservedAt:snapshot.sourceObservedAt,maxAgeMs:this.source.maxAgeMs??90000,now:new Date()}),
+        collectedAt:snapshot.collectedAt,sourceObservedAt:snapshot.sourceObservedAt,expiresAt:snapshot.expiresAt,
+        limitations:["routing_unverified","shared_pool","budget_estimated","gateway_observed_usage_only","task_attribution_unavailable"]};
       this.failures=0;this.nextDue=Date.now()+(this.source.intervalMs??30000);
     }catch(error) {
       if(error instanceof StatisticsSourceError)code=error.code;
       if(controller.signal.aborted)code="source_timeout";
-      if(!this.stopped){this.failures++;this.nextDue=Date.now()+Math.min(300000,(this.source.intervalMs??30000)*2**Math.min(this.failures-1,8));this.store.failed(this.source.id,this.epoch,generation,code);}
+      if(!this.stopped){this.failures++;this.nextDue=Date.now()+Math.min(300000,(this.source.intervalMs??30000)*2**Math.min(this.failures-1,8));this.store.failed(this.source.id,this.epoch,generation,code);
+        // A failed poll keeps the capability statement but publishes no reading: the
+        // freshness is unavailable, never the previous success dressed up as current.
+        this.evidenceEntry={endpoint:"usage_remaining",collection:"failed",code,
+          configuration:checkSourceConfiguration(this.source),
+          conformance:this.evidenceEntry?.conformance??null,
+          freshness:{status:"unavailable",ageSeconds:null,sourceSkewSeconds:null,reason:"not_collected"},
+          collectedAt:null,sourceObservedAt:null,expiresAt:null,
+          limitations:["routing_unverified","shared_pool","budget_estimated","gateway_observed_usage_only","task_attribution_unavailable"]};}
     }finally{clearTimeout(timeout);if(this.controller===controller)this.controller=undefined;}
   }
   private normalize(payload:{rows?:unknown;generated_at?:unknown}):QuotaSnapshot {

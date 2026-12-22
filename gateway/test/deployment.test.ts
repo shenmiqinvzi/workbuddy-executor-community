@@ -14,7 +14,7 @@ import { NativeDesktopRpcTrigger } from '../src/native-desktop-trigger.js';
 import { serviceProcessToStop, verifyServiceProcess } from '../src/service-cli.js';
 import { TaskStore } from '../src/task-store.js';
 import { RunJournal } from '../src/run-journal.js';
-import { loadConfig } from '../src/config.js';
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { checkDeploymentTask } from '../src/deployment-acceptance.js';
 import type { ServiceRegistration } from '../src/persistent-service.js';
 
@@ -35,7 +35,7 @@ function fixture(t: {after:(f:()=>void)=>void}) {
   return {temp,root,codexHome,config,app,env,dispose:(close:()=>void)=>cleanup.push(close),options:{root,codexHome,env,platform:'win32' as const,apply:true}};
 }
 test('Node floor matches package; invalid explicit paths never fall back',t=>{
-  assert.equal(supportedNode('22.12.9'),false);assert.equal(supportedNode('22.13.0'),true);assert.equal(supportedNode('24.0.0'),true);
+  assert.equal(supportedNode('22.13.0'),false);assert.equal(supportedNode('23.11.0'),false);assert.equal(supportedNode('24.0.0'),true);
   const f=fixture(t),missing=path.join(f.temp,'missing.exe');
   const found=discoverDesktopPaths({env:{...f.env,WORKBUDDY_CLI_ELECTRON:missing},runningExecutables:()=>[f.app]});
   assert.equal(found.executable.value,missing);assert.equal(found.executable.source,'environment');
@@ -141,7 +141,7 @@ test('service PID verification rejects reused identities and unrelated Node comm
   assert.throws(()=>serviceProcessToStop(registration,configFile,[row],-1),/Invalid/);
 });
 test('deployment report requires authentic saved evidence, matching identities and real rework count',t=>{
-  const f=fixture(t),config={...loadConfig(),dbFile:path.join(f.root,'tasks.sqlite'),runsDir:path.join(f.root,'runs')};
+  const f=fixture(t),config={...loadIsolatedConfig(f.root),dbFile:path.join(f.root,'tasks.sqlite'),runsDir:path.join(f.root,'runs')};
   const store=new TaskStore(config.dbFile);f.dispose(()=>store.close());
   const attemptId=RunJournal.newId(),result={status:'completed',text:'fixture report',artifacts:[]};
   store.createOrGet({taskId:'fixture-task',messageId:attemptId,state:'accepted',objective:'fixture',attemptId,attempt:2,sessionId:'fixture-session',runtimeSource:'desktop_queue',evidence:['fixture independent check']});

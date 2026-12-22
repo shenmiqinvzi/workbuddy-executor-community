@@ -82,83 +82,169 @@ internal sealed class WorkbenchWindow : Form
     private readonly CancellationTokenSource lifetime = new();
     private WebView2 web = CreateWebView();
     private static WebView2 CreateWebView() => new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(243, 246, 248) };
-    private readonly Label message = new() { Dock = DockStyle.Fill, Text = "正在连接本地任务记录…", TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Microsoft YaHei UI", 11), ForeColor = Color.FromArgb(65, 82, 95) };
+    private readonly Label message = new() { Dock = DockStyle.Fill, Text = "正在连接本地任务记录…", TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(40, 32, 40, 32), Font = new Font("Microsoft YaHei UI", 11), ForeColor = Color.FromArgb(65, 82, 95) };
     private readonly Button retry = new() { Text = "重新连接", AutoSize = true, Visible = false, Anchor = AnchorStyles.None };
-    private Process? host;
+    // The retry button lives in its own bottom strip. Floating it over the label made it land on top
+    // of a multi-line dependency message, so the operator read the button and not the instruction.
+    private readonly Panel failureBar = new() { Dock = DockStyle.Bottom, Height = 64, Visible = false, BackColor = Color.FromArgb(243, 246, 248) };
+    // Only the process this window started is ever owned here; a retry or an exit event can act on
+    // it only while this window still owns it, so an episode cannot stop its replacement.
+    private readonly OwnedHost<Process> host = new();
+    // Stage transitions, per-stage durations and the step currently being waited on. The ledger is
+    // what a status read reports while WebView2 creation is still pending.
+    private readonly StartupProgress progress = new();
+    private int episode;
     private DesktopCommandChannel? commands;
+    private NotifyIcon? tray;
+    // The native shell remembers which episode it already showed, so a duplicate frame from a
+    // reconnecting host cannot turn one episode into two banners. The ledger in Node is the
+    // authority; this set only prevents repainting the same id inside one window session.
+    private readonly HashSet<string> notifiedEpisodes = new(StringComparer.Ordinal);
     private bool confirming;
+    // Every confirmation window is recorded here: which window, which agreement, which checkbox
+    // state, which button. The gateway only accepts a commit that echoes the issued identity.
+    private readonly ConfirmationController confirmations;
     private Uri? origin;
     private string? currentTask;
-    private bool ready, closing, starting;
-    private string? failureCode;
-    private string startupStage = "created";
+    private bool ready, closing;
 
     public WorkbenchWindow(DesktopOptions options)
     {
         this.options = options; currentTask = options.TaskId;
+        confirmations = new ConfirmationController(options);
         Text = "WorkBuddy · 任务工作台";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1280, 860); MinimumSize = new Size(800, 600);
         BackColor = Color.FromArgb(243, 246, 248);
-        Controls.Add(web); Controls.Add(message); Controls.Add(retry);
+        Controls.Add(web); Controls.Add(message); Controls.Add(failureBar); failureBar.Controls.Add(retry);
         retry.Click += async (_, _) => await StartAsync();
-        Resize += (_, _) => retry.Location = new Point((ClientSize.Width - retry.Width) / 2, ClientSize.Height / 2 + 52);
+        failureBar.Resize += (_, _) => CenterRetry();
         Shown += async (_, _) => { _ = ListenAsync(); await StartAsync(); };
-        FormClosing += (_, _) => { closing = true; lifetime.Cancel(); StopHost(); };
+        FormClosing += (_, _) => { closing = true; lifetime.Cancel(); tray?.Dispose(); tray = null; StopHost(); };
+    }
+
+    // The commit carries the identity of the window that agreed. Everything else the page sent is
+    // copied verbatim, so the gateway still validates the draft and its digest exactly as before.
+    private static string WithConfirmationId(JsonElement parameters, string confirmationId)
+    {
+        var body = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in parameters.EnumerateObject()) body[property.Name] = property.Value.Clone();
+        using var value = JsonDocument.Parse(JsonSerializer.Serialize(confirmationId));
+        body["confirmationId"] = value.RootElement.Clone();
+        return JsonSerializer.Serialize(body);
     }
 
     private async Task StartAsync()
     {
-        if (starting || closing) return;
-        starting = true; ready = false; message.Visible = true; retry.Visible = false; message.Text = "正在连接本地任务记录…";
+        // One episode at a time: a retry pressed while a start is still pending starts nothing, so a
+        // slow environment cannot be raced by a second host or a second WebView window.
+        if (closing || !progress.TryBegin()) return;
+        var ownEpisode = ++episode;
+        ready = false; message.Visible = true; failureBar.Visible = false; retry.Visible = false; message.Text = "正在连接本地任务记录…";
         try
         {
-            failureCode = null; startupStage = "runtime";
             StopHost();
             if (web.CoreWebView2 is null && web.IsHandleCreated) { Controls.Remove(web); web.Dispose(); web = CreateWebView(); Controls.Add(web); web.SendToBack(); }
-            if (!File.Exists(options.NodeExecutable) || !File.Exists(Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs"))) throw new InvalidOperationException("缺少 Node.js 或工作台网关，请检查安装目录。");
-            // Detect the runtime without installing it or touching another app's profile.
-            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
-            startupStage = "host";
-            var start = DesktopCommandChannel.StartInfo(options.NodeExecutable, options.GatewayDirectory);
-            start.ArgumentList.Add(Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs"));
-            start.Environment["WORKBUDDY_DB_FILE"] = options.Database;
-            start.Environment["WORKBUDDY_RUNS_DIR"] = options.RunsDirectory;
-            host = Process.Start(start) ?? throw new InvalidOperationException("本地记录服务没有启动。");
-            var ownHost = host;
-            startupStage = "host_ready";
+            StartupStep.Run(progress, "runtime", () =>
+            {
+                if (!File.Exists(options.NodeExecutable)) throw new StartupFaultException("NodeMissing", "未找到 Node.js：" + options.NodeExecutable + "。请先安装 Node.js（>=24.0.0），或用 WORKBUDDY_NODE_EXE 指定 node.exe 的绝对路径，然后点“重新连接”。");
+                if (!File.Exists(Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs"))) throw new StartupFaultException("GatewayIncomplete", "网关目录不完整：缺少 " + Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs") + "。请重新解压预览包。");
+                // Detect the runtime without installing it or touching another app's profile.
+                _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            });
+            // The preview package ships without node_modules by design: name the directory and the
+            // recovery command before a host is started that cannot import its own modules.
+            var dependencies = StartupStep.Run(progress, "dependencies", () => GatewayDependencies.Inspect(options.GatewayDirectory));
+            if (!dependencies.Installed) throw new GatewayDependencyException(dependencies);
+            var ownHost = StartupStep.Run(progress, "host", StartHost);
+            host.Adopt(ownHost);
             // Drain stderr; never copy possibly sensitive upstream diagnostics into the UI or logs.
             _ = Task.Run(async () => { while (await ownHost.StandardError.ReadLineAsync() is { } diagnostic) { if (Environment.GetEnvironmentVariable("WORKBUDDY_WORKBENCH_DIAGNOSTICS") == "1") Console.Error.WriteLine(diagnostic); } });
-            var line = await ownHost.StandardOutput.ReadLineAsync(lifetime.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(20), lifetime.Token);
+            var line = await StartupStep.RunAsync(progress, "host_ready", StartupProgress.HostReadyBudgetMs, token => ownHost.StandardOutput.ReadLineAsync(token).AsTask(), lifetime.Token);
             if (line is null || line.Length > 4096) throw new InvalidOperationException("本地记录服务启动失败，请核对数据目录和网关版本。");
             using var reply = JsonDocument.Parse(line);
             if (reply.RootElement.GetProperty("event").GetString() != "desktop_host_ready" || !reply.RootElement.GetProperty("port").TryGetInt32(out var port) || port is < 1 or > 65535) throw new InvalidOperationException("本地记录服务的启动回报无效。");
             origin = new Uri("http://127.0.0.1:" + port);
-            startupStage = "webview";
+            progress.Enter("webview");
             commands = new DesktopCommandChannel(ownHost);
+            // One reader owns the host's stdout: the command channel hands every non-result frame to
+            // this handler. A second concurrent reader silently swallowed command results.
+            commands.Frame = HandleHostFrame;
             ownHost.EnableRaisingEvents = true;
-            ownHost.Exited += (_, _) => { try { if (!closing && host == ownHost && IsHandleCreated) BeginInvoke(() => ShowFailure("本地记录连接已结束。任务执行仍由原执行器管理，可以重新连接查看。")); } catch (InvalidOperationException) { } };
+            ownHost.Exited += (_, _) => { try { if (!closing && host.Owns(ownHost) && IsHandleCreated) BeginInvoke(() => { progress.Fail("host_exited", "the local recording service ended before the page was ready"); ShowFailure("本地记录连接已结束。任务执行仍由原执行器管理，可以重新连接查看。"); }); } catch (InvalidOperationException) { } };
             if (web.CoreWebView2 is null)
             {
-                Directory.CreateDirectory(options.ProfileDirectory);
+                StartupStep.Run(progress, "profile", () => Directory.CreateDirectory(options.ProfileDirectory));
                 // Diagnostics only: a loopback debugging port stays closed unless the operator opts in,
                 // because any local process could otherwise drive the page.
                 CoreWebView2EnvironmentOptions? environmentOptions = null;
                 if (int.TryParse(Environment.GetEnvironmentVariable("WORKBUDDY_WORKBENCH_DEBUG_PORT"), out var debugPort) && debugPort is > 0 and < 65536)
                     environmentOptions = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--remote-debugging-port=" + debugPort };
-                var environment = await CoreWebView2Environment.CreateAsync(null, options.ProfileDirectory, environmentOptions);
-                await web.EnsureCoreWebView2Async(environment);
+                // The environment and the controller are separate bounded steps: reporting a single
+                // "webview" stage cannot tell a stuck environment from a stuck controller.
+                var environment = await StartupStep.RunAsync(progress, "webview_environment", StartupProgress.WebViewEnvironmentBudgetMs, _ => CoreWebView2Environment.CreateAsync(null, options.ProfileDirectory, environmentOptions), lifetime.Token);
+                await StartupStep.RunAsync(progress, "controller", StartupProgress.ControllerBudgetMs, _ => web.EnsureCoreWebView2Async(environment), lifetime.Token);
                 ConfigureWebView();
             }
+            progress.Enter("navigate");
             web.CoreWebView2!.Navigate(DesktopOptions.PageUri(origin, currentTask).AbsoluteUri);
-            startupStage = "navigate";
+            _ = WatchNavigationAsync(ownEpisode);
         }
-        catch (OperationCanceledException) when (closing) { }
-        catch (WebView2RuntimeNotFoundException) { StopHost(); ShowFailure("需要 Microsoft Edge WebView2 Runtime。请安装微软官方运行组件后重试。"); }
-        catch (UnauthorizedAccessException error) { failureCode = "UnauthorizedAccessException"; if (Environment.GetEnvironmentVariable("WORKBUDDY_WORKBENCH_DIAGNOSTICS") == "1") Console.Error.WriteLine(error); StopHost(); ShowFailure("工作台无法创建本地应用数据。请检查当前 Windows 用户的文件夹访问权限，然后重新连接。"); }
-        catch (Exception error) { failureCode = error.GetType().Name; if (Environment.GetEnvironmentVariable("WORKBUDDY_WORKBENCH_DIAGNOSTICS") == "1") Console.Error.WriteLine(error); StopHost(); ShowFailure("工作台暂时无法连接。请检查 Node.js、数据目录、网关依赖及 WebView2 Runtime 后重试。"); }
-        finally { starting = false; }
+        catch (OperationCanceledException) when (closing) { progress.Close(); }
+        catch (StartupStepTimeoutException timeout)
+        {
+            // The step already recorded timeout: or interrupted: for its stage; a bound that expired
+            // is never reported as the operator cancelling or as the task stopping.
+            Report(timeout);
+            StopHost(); ShowFailure(TimeoutMessage(timeout));
+            Console.WriteLine(JsonSerializer.Serialize(Snapshot("status")));
+        }
+        catch (WebView2RuntimeNotFoundException error) { progress.Fail("WebView2RuntimeNotFound", "the WebView2 runtime is not installed"); Report(error); StopHost(); ShowFailure("需要 Microsoft Edge WebView2 Runtime。请安装微软官方运行组件后重试。"); }
+        catch (GatewayDependencyException missing) { progress.Fail("GatewayDependenciesMissing", "the gateway node_modules directory is missing or incomplete"); Report(missing); StopHost(); ShowFailure(missing.Message); }
+        catch (StartupFaultException fault) { progress.Fail(fault.Code, "startup precondition failed: " + fault.Code); Report(fault); StopHost(); ShowFailure(fault.Message); }
+        catch (UnauthorizedAccessException error) { progress.Fail("UnauthorizedAccessException", "the profile or data directory was refused"); Report(error); StopHost(); ShowFailure("工作台无法创建本地应用数据。请检查当前 Windows 用户的文件夹访问权限，然后重新连接。"); }
+        catch (Exception error) { progress.Fail(error.GetType().Name, "startup stopped at stage " + progress.Stage); Report(error); StopHost(); ShowFailure("工作台暂时无法连接。请检查 Node.js、数据目录、网关依赖及 WebView2 Runtime 后重试。"); }
+        finally { progress.End(); }
+    }
+
+    private Process StartHost()
+    {
+        var start = DesktopCommandChannel.StartInfo(options.NodeExecutable, options.GatewayDirectory);
+        start.ArgumentList.Add(Path.Combine(options.GatewayDirectory, "scripts", "workbench-desktop-host.mjs"));
+        start.Environment["WORKBUDDY_DB_FILE"] = options.Database;
+        start.Environment["WORKBUDDY_RUNS_DIR"] = options.RunsDirectory;
+        return Process.Start(start) ?? throw new InvalidOperationException("本地记录服务没有启动。");
+    }
+
+    private static void Report(Exception error)
+    {
+        if (Environment.GetEnvironmentVariable("WORKBUDDY_WORKBENCH_DIAGNOSTICS") == "1") Console.Error.WriteLine(error);
+    }
+
+    private static string TimeoutMessage(StartupStepTimeoutException timeout)
+    {
+        var waited = timeout.BoundMs / 1000;
+        return timeout.Stage switch
+        {
+            "host_ready" => $"本地记录服务在 {waited} 秒内没有回报就绪。可以重新连接；若重复出现，请保留阶段名 host_ready 与诊断日志。",
+            "webview_environment" => $"网页运行环境（WebView2 environment）在 {waited} 秒内没有创建成功。可以重新连接；若重复出现，请保留阶段名 webview_environment 与诊断日志。",
+            "controller" => $"网页运行环境已创建，但控制器在 {waited} 秒内没有就绪。可以重新连接；若重复出现，请保留阶段名 controller 与诊断日志。",
+            _ => $"工作台在 {timeout.Stage} 阶段等待 {waited} 秒仍未返回。可以重新连接；若重复出现，请保留阶段名 {timeout.Stage} 与诊断日志。",
+        };
+    }
+
+    /// <summary>
+    /// A page that never reports a successful navigation would otherwise sit on the navigate stage
+    /// forever. The watchdog records an explicit timeout for that stage instead.
+    /// </summary>
+    private async Task WatchNavigationAsync(int ownEpisode)
+    {
+        try { await Task.Delay(StartupProgress.NavigationBudgetMs, lifetime.Token); } catch (OperationCanceledException) { return; }
+        if (closing || ready || ownEpisode != episode || progress.IsFailed) return;
+        progress.TimeOut("navigate", StartupProgress.NavigationBudgetMs, "the page did not report a successful navigation within its bound");
+        StopHost(); ShowFailure($"工作台页面在 {StartupProgress.NavigationBudgetMs / 1000} 秒内没有报告载入完成。可以重新连接；若重复出现，请保留阶段名 navigate 与诊断日志。");
+        Console.WriteLine(JsonSerializer.Serialize(Snapshot("status")));
     }
 
     private void ConfigureWebView()
@@ -191,8 +277,11 @@ internal sealed class WorkbenchWindow : Form
         core.NavigationCompleted += (_, e) =>
         {
             if (closing) return;
-            if (!e.IsSuccess) { ShowFailure("工作台页面没有载入，可以重新连接。"); return; }
+            if (!e.IsSuccess) { progress.Fail("navigation", "the page reported a failed navigation"); ShowFailure("工作台页面没有载入，可以重新连接。"); return; }
+            // A page that loads after the recording service already ended is not a working page.
+            if (host.Current is not { HasExited: false }) { progress.Fail("host_gone", "the local recording service was no longer running when the page loaded"); ShowFailure("本地记录连接已结束。任务执行仍由原执行器管理，可以重新连接查看。"); return; }
             ready = true; message.Visible = false; retry.Visible = false; web.BringToFront();
+            progress.Ready();
             Console.WriteLine(JsonSerializer.Serialize(Snapshot("ready")));
         };
     }
@@ -236,8 +325,13 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("review", request.Parameters);
-                        if (!DesktopDispatchConfirmation.Show(this, draft)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
-                        result = await commands.CallAsync("commit", request.Parameters);
+                        var ticket = ConfirmationTicket.Read("dispatch", draft, "dispatch");
+                        var answer = confirmations.Ask(this, ticket, value => DesktopDispatchConfirmation.Show(this, draft, value));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
+                        // The identity the window just showed travels back with the commit, so the
+                        // gateway binds this dispatch to this confirmation instead of to the digest.
+                        using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
+                        result = await commands.CallAsync("commit", committed.RootElement);
                     }
                     finally { confirming = false; }
                 }
@@ -248,8 +342,69 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("control_review", request.Parameters);
-                        if (!DesktopControlConfirmation.Show(this, draft)) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
-                        result = await commands.CallAsync("control_commit", request.Parameters);
+                        var ticket = ConfirmationTicket.Read("control", draft, "control");
+                        var answer = confirmations.Ask(this, ticket, value => DesktopControlConfirmation.Show(this, draft, value));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
+                        using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
+                        result = await commands.CallAsync("control_commit", committed.RootElement);
+                    }
+                    finally { confirming = false; }
+                }
+                else if (request.Action == "productivity_export_save")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    confirming = true;
+                    try
+                    {
+                        var directory = request.Parameters.TryGetProperty("directory", out var chosen) ? chosen.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(directory))
+                        {
+                            using var picker = new FolderBrowserDialog { Description = "选择导出保存文件夹", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+                            if (picker.ShowDialog(this) != DialogResult.OK) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存导出，可以重新选择文件夹。");
+                            directory = picker.SelectedPath;
+                        }
+                        // The gateway does not gate this write on an identity, so the ticket is minted by
+                        // the window and the audit row says authority=window: what was shown and how it
+                        // ended, without pretending a server issued it.
+                        // Validate first: a stale fingerprint would only fail after the tick.
+                    await commands.CallAsync("productivity_export_check", request.Parameters);
+                    var ticket = ConfirmationTicket.Local("productivity_export_save", request.Parameters, "export");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowExportSave(this, request.Parameters, directory));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存导出，可以返回继续核对预览。");
+                        var parameters = JsonSerializer.SerializeToElement(new { taskId = request.Parameters.GetProperty("taskId").GetString(), digest = request.Parameters.GetProperty("digest").GetString(), directory });
+                        result = await commands.CallAsync("productivity_export_save", parameters);
+                    }
+                    finally { confirming = false; }
+                }
+                else if (request.Action == "productivity_template_archive")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    confirming = true;
+                    try
+                    {
+                        // Archiving bumps the template version and writes the file, so it asks
+                        // the person the same way saving does. The check runs first.
+                        var checkedArchive = await commands.CallAsync("productivity_template_archive_check", request.Parameters);
+                        var ticket = ConfirmationTicket.Local("productivity_template_archive", request.Parameters, "template");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowTemplateArchive(this, request.Parameters, checkedArchive));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未归档，模板保持原样。");
+                        result = await commands.CallAsync("productivity_template_archive", request.Parameters);
+                    }
+                    finally { confirming = false; }
+                }
+                else if (request.Action == "productivity_template_save")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    confirming = true;
+                    try
+                    {
+                        // Validate first: a tick on a template the gateway will refuse is a
+                        // signal about nothing, and it still writes a committed audit row.
+                        await commands.CallAsync("productivity_template_check", request.Parameters);
+                        var ticket = ConfirmationTicket.Local("productivity_template_save", request.Parameters, "template");
+                        var answer = confirmations.Ask(this, ticket, _ => DesktopProductivityConfirmation.ShowTemplateSave(this, request.Parameters));
+                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未保存模板，可以返回继续修改。");
+                        result = await commands.CallAsync("productivity_template_save", request.Parameters);
                     }
                     finally { confirming = false; }
                 }
@@ -267,14 +422,64 @@ internal sealed class WorkbenchWindow : Form
         finally { deferral.Complete(); }
     }
 
+    /// <summary>
+    /// Reads the host's event frames after the ready line. Only a banner is shown: the native shell
+    /// never approves, retries, extends a deadline or writes task state from a notification, and
+    /// closing the window does not remove any task evidence.
+    /// </summary>
+    private void HandleHostFrame(JsonElement frame)
+    {
+        try
+        {
+            if (!frame.TryGetProperty("event", out var kind) || kind.GetString() != "desktop_notification") return;
+            if (!frame.TryGetProperty("notification", out var notification) || notification.ValueKind != JsonValueKind.Object) return;
+            ShowNotification(notification);
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private void ShowNotification(JsonElement notification)
+    {
+        if (closing || !IsHandleCreated) return;
+        var id = notification.TryGetProperty("notificationId", out var identifier) ? identifier.GetString() : null;
+        if (string.IsNullOrWhiteSpace(id) || !notifiedEpisodes.Add(id)) return;
+        string Text(string name) => notification.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+        var title = Text("taskTitle");
+        var reason = Text("reason") switch
+        {
+            "input_requested" => "等待你提供信息",
+            "needs_review" => "已停止，等待验收",
+            "failed" => "执行失败",
+            "deadline" => "已超过约定时限",
+            _ => "任务有新进展",
+        };
+        var body = $"{(title.Length == 0 ? "任务" : title)}：{reason}\r\n任务编号 {Text("taskId")}。通知不改变任务状态；请回到工作台查看证据。";
+        BeginInvoke(() =>
+        {
+            if (closing) return;
+            tray ??= new NotifyIcon { Icon = SystemIcons.Application, Text = "WorkBuddy 任务通知", Visible = true };
+            tray.BalloonTipTitle = "WorkBuddy";
+            tray.BalloonTipText = body;
+            tray.BalloonTipIcon = ToolTipIcon.Info;
+            tray.ShowBalloonTip(8000);
+        });
+    }
+
+    private void CenterRetry() => retry.Location = new Point(Math.Max(0, (failureBar.ClientSize.Width - retry.Width) / 2), Math.Max(8, (failureBar.ClientSize.Height - retry.Height) / 2));
+
     private void ShowFailure(string text)
     {
         if (closing) return;
-        ready = false; message.Text = text; message.Visible = true; message.BringToFront(); retry.Visible = true; retry.BringToFront();
-        retry.Location = new Point((ClientSize.Width - retry.Width) / 2, ClientSize.Height / 2 + 52);
+        ready = false; message.Text = text; message.Visible = true; failureBar.Visible = true; retry.Visible = true; message.BringToFront(); failureBar.BringToFront();
+        CenterRetry();
     }
 
-    private object Snapshot(string state) => new { status = state, pid = Environment.ProcessId, windowHandle = Handle.ToInt64(), gatewayPid = host is { HasExited: false } ? host.Id : (int?)null, ready, taskId = currentTask, page = origin is null ? null : DesktopOptions.PageUri(origin, currentTask).AbsoluteUri, startupStage, failureCode };
+    /// <summary>
+    /// The status reply. <c>startupStage</c> and <c>failureCode</c> keep their previous meaning;
+    /// <c>startup</c> adds the bounded facts (per-stage durations, the step being waited on and its
+    /// bound) so a pending WebView2 step is distinguishable from a stopped shell.
+    /// </summary>
+    private object Snapshot(string state) => new { status = state, pid = Environment.ProcessId, windowHandle = Handle.ToInt64(), gatewayPid = host.Current is { HasExited: false } running ? running.Id : (int?)null, ready, taskId = currentTask, page = origin is null ? null : DesktopOptions.PageUri(origin, currentTask).AbsoluteUri, startupStage = progress.Stage, failureCode = progress.FailureCode, startup = progress.Describe() };
 
     private async Task ListenAsync()
     {
@@ -310,7 +515,8 @@ internal sealed class WorkbenchWindow : Form
     private void StopHost()
     {
         commands?.Dispose(); commands = null;
-        var own = host; host = null;
+        // Only a host this window still owns is stopped; an episode's replacement is never touched.
+        var own = host.Current is { } running ? host.ReleaseIfOwned(running) : null;
         if (own is null) return;
         try { if (!own.HasExited) { try { own.StandardInput.Close(); } catch (IOException) { } if (!own.WaitForExit(2500)) own.Kill(); } }
         catch (InvalidOperationException) { }

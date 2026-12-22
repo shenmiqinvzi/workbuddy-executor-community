@@ -47,6 +47,132 @@
 
 路径、范围与检查定义必须替换为实际约定；只支持精确文件或 directory/**。非契约 send 的 scope 仍受支持，但 acceptanceCommands 属于命令要求，不能用自然语言的“测试通过”替代可匹配的机器记录。原有用户修改即便落在范围内也不能覆盖。给 worker 的回报及停止约定见[执行规范](execution.md)。
 
+`acceptanceCommands` 的每个元素必须是一段 **JSON 文本**（CommandSpec），不是命令行字符串：
+
+```json
+"acceptanceCommands": [
+  "{\"executable\":\"<node>\",\"args\":[\"-p\",\"require('fs').readFileSync('RESULT.md','utf8')\"],\"cwd\":\"<工作区绝对路径>\",\"timeoutSeconds\":60,\"inputs\":[\"RESULT.md\"]}"
+]
+```
+
+`<node>` 用 `node -p process.execPath` 的输出替换——那是跑本技能的那个 Node，不是别人机器上的路径；`<工作区绝对路径>` 换成用户选定的工作区；`inputs` 写命令实际读取的文件（相对 `cwd`，或绝对路径但必须落在 `cwd` 与工作区内）。留占位符发出去会被拒（`COMMAND_SPEC_PATH`/`COMMAND_SPEC_REQUIRED`），不会执行，这是设计好的行为。上面这条命令只读一个结果文件、不写盘、不联网，是验收命令的默认形态；要跑测试或生成产物时，把写盘位置限定在工作区内，并把读取的文件全部列进 `inputs`。
+
+同一个工作区里的只读检查不需要额外 scope；要让模型改文件才需要 `scope`，并且必须逐条列出。派工前的 scope 预览显示的是保护范围内的旧修改将被如何对待，不是模型将要写什么。
+
+一次验收里 revision 只沿一个方向走：
+
+| 步骤 | 工具 | 对 revision 的影响 | 产出 |
+| --- | --- | --- | --- |
+| 定检查项 | `send_task` / `continue_task` | 新任务为 1，返工加一 | 约定哈希、检查项 |
+| 跑命令 | `check_task`（服务端批次）或 `run_review_command`（单条精确 spec） | 不变 | 绑定本次 attempt 的命令记录 |
+| 记语义检查 | `record_inspection` | 不变 | 检查证据 |
+| 出审查 | `review_task` | 不变 | 不可变 reviewId，绑定当时 revision/attempt |
+| 验收 | `accept_task` | 不变 | 只认上述 reviewId 与当前 revision/attempt |
+
+revision 或 attempt 一变（返工、取消后重提），此前那份 review 与命令记录都不再能用于验收，必须重走。
+
+五个键 `executable`/`args`/`cwd`/`timeoutSeconds`/`inputs` 缺一不可，`inputs` 不能为空、`cwd` 必须在工作区内、路径用正斜杠。写成裸命令会在派工前被拒（`COMMAND_SPEC_REQUIRED`，不发出任何原生请求）；只有历史上已落库的自由文本检查项仍判 `unknown`，accept 报 `CHECKS_REQUIRED`：`unknown`、`failed`、`checker_error`、`not_applicable` 都不能接受。发现写错时不要改键绕过——cancel 后以新的 taskId 重提，旧的 blocked/cancelled 记录留作证据。
+
+## 指定 DSH 执行器
+
+Codex 可以把任务摊派给 DeepSeek Harness，但要走三步，缺一步就会被拒。
+
+1. 确认能接：`workbuddy_list_executors` 看到 `dsh.reason = "ready"`，再用 `workbuddy_list_dsh_sessions({"workspace":"项目的绝对路径"})` 拿到 `matched` 的真实 sessionId。`ambiguous` 让用户指定，`no_matching_live_session` 就是该项目现在没有活着的会话，不要自己造一个。
+2. 起草 vnext-2 提案并让用户确认模型：`execution` 里 `executorId: "dsh"`、`connectionId` 用 `hosts[].hostId` 的实际值、`providerId`/`modelId`/`reasoningEffort` 必须是该 host 目录里真实存在的组合（`workbuddy_list_executors` 不报费率，费用仍要单独确认）。
+3. 由本机操作者授权计划，再派工。提案仍须是完整的 vnext-2 对象，创建前用 `"collaboration":{"planId":"proposal-only","expectedPlanRevision":"pending-local-authorization"}` 作占位。把提案保存为 `proposal.json`，在配套网关目录运行以下命令。
+
+```
+node scripts/plan.mjs create --contract @proposal.json --reason "用户在本轮对话里确认的模型与范围"
+node scripts/plan.mjs authorize <返回的 planId> <返回的 revision> --source "user-confirmed-in-chat"
+```
+
+然后把返回的 `planId` 与 `revision` 填进契约的 `collaboration: {planId, expectedPlanRevision}`，用 `workbuddy_send_task` 提交：`sessionId` 取第 1 步的真实值，`objective` 与契约一致，且不要再传 `model`/`scope`/`constraints`/`acceptanceCommands`/`timeoutSeconds`（DSH 判 TASK_CONFLICT）。计划是修订绑定的：`revision` 变了、提案条款变了或计划过期，都会 PLAN_STALE，重新走第 3 步。
+
+授权不是工具能力。agent 可以起草提案和参数，但不能自己创建或授权计划，也不能用非契约派工绕过去；用户没确认模型时停在准备阶段。计划只授权一次派工，`consumedBy` 记录它绑定的 taskId。
+
+## 推荐与排除原因
+
+“新建任务”里的“评估选择”给出可审计的解释，不调用模型、不准备原生会话、不建 attempt。口径是：只依据这次填的约定、当前目录快照、当前与原任务政策、以及已保存的统计；不为凑推荐去扫项目、不另调计费模型、不编造质量分。
+
+输出（`workbuddy-executor/recommendation-1`）的关键字段：
+
+```json
+{
+  "schemaVersion":"workbuddy-executor/recommendation-1",
+  "explanationVersion":1,
+  "readOnly":true,
+  "generatedAt":"2026-11-05T12:00:00.000Z",
+  "decision":"delegate",
+  "mode":"recommend",
+  "authorization":{"state":"none","requires":["preview","confirmation"]},
+  "attempt":null,
+  "nativeAttempt":"none",
+  "catalog":{"catalogId":"目录快照ID","observedAt":"...","expiresAt":"...","fresh":true},
+  "policy":{"version":"政策版本","requireFree":false,"selectionMode":"user_choice","allowedCount":0,"maxAttempts":3,"maxTimeoutSeconds":1800,"dispatchEnabled":true},
+  "decisionReason":{"code":"delegate_ranked_candidates","message":"...","codes":["..."]},
+  "userSelection":null,
+  "recommended":{"selection":{"executorId":"workbuddy","connectionId":"实际连接","providerId":"实际提供方","modelId":"实际模型","reasoningEffort":null},
+    "cost":{"credits":"x0.00","pricingVerified":true,"known":true,"zero":true,"label":"已核实零费率"},
+    "resources":{"status":"fresh","routingVerified":false},
+    "rank":{"tier":1,"rule":"tier_then_lexicographic"}},
+  "candidates":[],"excluded":[],"missing":[],
+  "history":{"status":"partial","code":"statistics_partial_coverage","window":{"from":"...","to":null},"sampleSize":12,
+    "coverage":{"tasksIncluded":12},"claims":{"savings":null,"superiority":null}},
+  "limitations":["recommendation_only","no_model_call","no_attempt_created","routing_unverified"],
+  "digest":"...","drift":null
+}
+```
+
+怎么读：
+
+- `decision=direct` 表示范围与验收都很小（精确文件、少量检查、单轮），建议 Codex 自己改；它不会创建原生轮次，`attempt` 恒为 `null`、`nativeAttempt` 恒为 `none`。这不是拒绝委派：用户指定 WorkBuddy 时照旧委派。
+- `decision=delegate` 表示建议交给执行器；`candidates` 的 `rank.tier` 只是分档（1 零费率且资源引用新鲜、2 零费率、3 已观测费率且资源新鲜、4 已观测费率、5 费用未知），同档按执行选择标识排序，**不是质量排名**，也没有 `score` 字段。
+- `decision=wait` 表示现在不该派：没有任何候选、用户选择不可用、或费用上限无法保证。`recommended` 为 `null` 时不挑“最便宜”的替代，等用户重新决定。`hard_cost_cap_unsupported` 就是“要一个硬费用上限”这一条：本模块不保证，别把未知价格当成零，也别当成硬限。
+- `userSelection` 记录你显式点的模型：命中就是 `available` 且 `user_selection_wins`；缺失或不可用时是 `user_selection_unavailable`，原因写在 `missing`，不静默换模型。
+- `excluded` 是逐项排除原因，常见 `policy_blocked`（原 allowlist/精确模型限制）、`policy_requires_free`、`source_not_online`、`source_not_dispatchable`、`dispatch_not_enabled`、`catalog_expired`、`free_only_not_verified`。分类只据结构判断，不把“在线”当“可执行”。
+- `resources` 来自 `/workbench/v1/resources/plan-reference`：`status=fresh|stale|unavailable`，`routingVerified` 恒为 `false`。声明的关联不是真实路由；`quotaRemaining=null` 表示未知，不是零或充足。
+- `history` 来自 `/workbench/v1/statistics`：`partial` 时照样给样本量与时间窗，并说明覆盖不全；不可用就写不可用，`claims.savings`/`claims.superiority` 恒为 `null`，没有对照实测就不宣称更省或更强。
+- `digest` 只由输入与快照内容决定（同一约定、同一快照重算得到同一 digest）。`previous` 参与评估时返回 `drift`：快照、政策、选择或过期状态变化会标 `blockedForDispatch`，此时确认按钮拦下，不按旧解释派工；一致时 `codes` 为空。
+
+采用候选只是把执行来源/模型/档位填回表单，仍要核对约定并在本机确认；推荐本身不授权，也不等于已经派工。宿主未实现该命令时面板隐藏，手工选择流程不受影响。
+
+
+
+## 自动政策下的派工
+
+自动政策启用后，派工不是由对话触发，而是由已保存的政策与本机命令决定。以下每一步都在本机 gateway 目录运行，来源参数必须指向真实操作者：
+
+```powershell
+node scripts/automation.mjs evaluate --contract tasks/guard.json --policy-id auto-gate --probe probe.json
+node scripts/automation.mjs decide --contract tasks/guard.json --policy-id auto-gate --probe probe.json
+node scripts/automation.mjs execute <决定编号> --operation-id <UUID> --confirmation <票据> --enable-dispatch
+node scripts/automation.mjs decisions --limit 20
+node scripts/automation.mjs recover
+```
+
+
+`decide` 会打印一张一次性票据 `confirmationId`：`execute` 少了它，或拿别的决定的票，都只会得到 `CONFIRMATION_REQUIRED`，不会创建派工计划。票据写在库里，所以可以在另一个进程里使用；用掉一次即作废。已保存的政策只收窄可能，它本身永远不是某一次派工的授权。
+
+`evaluate` 只读：它把政策、任务约定、当前模型政策与 `--probe` 提供的只读目录/额度快照放在一起解释，输出 `decision=delegate|wait`、`candidates`、`blocks`、`limits`、`cost`、`rounds` 与 `history`，不写决定行。`decide` 记录一条决定（`pending`）并返回它的编号，同一任务重放返回原记录；同一 `taskId` 已被别的决定占用时报 `TASK_CONFLICT`。`execute` 用决定编号在派工前于同一事务里重验政策版本与撤回、到期、范围、历史模型政策、费用与容量，成功才写 `dispatched`。
+
+怎么读：
+
+- `blocks` 非空就是没派工，`blockedCode` 是第一条。`MODEL_POLICY_BLOCKED`（该模型被当前政策挡住）、`QUOTA_UNAVAILABLE`/`QUOTA_EXHAUSTED`（额度未知或已耗尽）、`COST_CONTROL_UNAVAILABLE`（要硬上限但来源不保证）、`EXECUTOR_BUSY`（共享容量被占）、`POLICY_REVOKED`/`POLICY_EXPIRED`/`SCOPE_VIOLATION`（政策不再覆盖这个任务）都不能靠重试变成可派。
+- `evaluation.cost.mode` 决定费用语义：`free_only` 只看新鲜的 x0.00 证据；`known_cost` 只认真实可用的硬上限；`unknown_allowed` 允许未知价格，但 `limits` 里会写它不是硬上限，不能据此宣称省钱或封顶。
+- `dispatched` 只说明派工意图已提交，不等于执行成功；后续照常监督与独立验收。
+- 暂停用 `node scripts/automation.mjs pause --source user:<你的名字>`，恢复用 `resume`：暂停期间任何自动派工都报 `AUTOMATION_PAUSED`，而政策、决定、有效期和审计一条都不动，也不会自己恢复。`disable` 是另一回事（它连手动派工一起关）。
+- `outcome_unknown` 表示原操作结果不明：只观察原 `operationId`，不新建任务、不换执行器、不按超时释放占用。重启后停在 `executing` 的决定由 `recover` 标成同一状态，也不重派。
+- 撤回、到期或修订只影响之后符合条件的任务；已在执行的任务保留原操作与证据。
+
+## 桌面面板与原生确认
+
+面板（`node scripts/open-workbench.mjs`）把「验收要求」逐行变成约定的检查项，一行一项：
+
+- 普通文字 → `kind:"semantic"`，审查时由你人工核对。
+- 单行 JSON（`{"executable":…,"args":[…],"cwd":…,"timeoutSeconds":…,"inputs":[…]}`）→ `kind:"command"`，审查时**真实执行**，并记录退出码、输入哈希、stdout/stderr 与清理结果。五个键缺一不可，`cwd` 必须在项目内、路径用正斜杠；不合规的 spec 在**预览期**就被拒（`COMMAND_SPEC_PATH`/`COMMAND_SPEC_INVALID_VALUE`/`COMMAND_SPEC_UNKNOWN_FIELD`），不会等到原生确认之后才失败。多行美化 JSON 会被判为含控制字符，必须写成一行。
+
+确认窗口里勾选默认为关、勾选前确认按钮不可用、没有默认 Enter 批准；窗口顶部会标出这条约定是「命令·审查时将真实执行」还是「语义·由你人工核对」。窗口显示时会拿到一个确认编号（`confirmationId`），派工或控制操作必须带这个编号提交：它绑定 `draftId`+`digest`+动作，只能用一次，缺失时提交被拒（`CONFIRMATION_REQUIRED`）且不会产生任何原生准备。审计写在 `<LOCALAPPDATA>\WorkBuddyWorkbench\<InstanceKey>\confirmations.jsonl`（`schema:"desktop-confirmation/1"`），记录窗口与进程、勾选初值和终值、确认按钮前后状态、关闭原因。这些字段证明「这次弹窗被谁看过、勾选怎么变」，不证明操作者是人还是脚本——不要在记录里替操作者下结论。
+
 ## 等待与验收
 
 用 `workbuddy_wait({"taskId":"submit-guard-001","timeoutSeconds":50,"detail":"brief"})` 监督；有新进展时会提前返回。断线后恢复同一 taskId，不重做 ensure_workspace 或 send_task；需要完整报告时 get_task 使用 detail=full。
@@ -78,4 +204,45 @@
 
 OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查询原 operationId，不自动重发。示例中的版本占位符必须替换为任务实际值。
 
+上面的 `model` 只对 WorkBuddy 任务成立。DSH 任务的返工不要带 `model`、`scope`、`constraints` 或 `acceptanceCommands`：模型由原桥接会话与计划决定，改模型等于换执行条件，要重新走授权。DSH 的原生停止证据是 `turn/end` 或 `agent/inbox/spliced` 的 cancelled 事件，不是会话失活或窗口关闭。
+
 返工后重复监督与独立验收；不重发原任务。取消走 cancel_task，并继续确认 remoteStopped。异常处理见 [连接与恢复](setup.md)。
+
+## 桌面草稿与推荐字段
+
+“新建任务”只读目录：列出来源、精确模型、推理档位、原会话与观察费率，不准备模型、不创建原生会话、不自动选最新会话或最新项目。目录读取失败时按来源分别说明原因，来源为空不等于没有可用执行器。
+
+项目按目录身份选择：`projectId` 由目录的设备与 inode 派生，也可以直接填写绝对路径；预览时会重新核验，目录被替换（`PROJECT_IDENTITY_CHANGED`）、链接无法解析或同名歧义都会明确拒绝，不会退回最近使用或“最新”目录。
+
+核对后选“返回修改”保留原 taskId 与操作编号，再次核对生成下一版（`revision` 加一），旧版本的摘要立即失效且有效期不延长；**有效期一过，再核对待确认时就不是第 N 版了**——网关会建立新的任务身份（新的 taskId、`revision` 从 1 开始），面板会明说“已建立新的任务身份”并给出旧编号，`DRAFT_EXPIRED` 也带出原有效时刻；不要把过期重核说成“原约定第 2 版”，旧草稿在这之后也永远派不出工。换来源、模型或档位不算修订，必须重新读目录并重新确认费用（`MODEL_SWITCH_REQUIRES_PREVIEW`）。同一份约定（同项目、同模型、同范围、同验收、同预算与费率）只派工一次，第二个 taskId 会被 `PLAN_ALREADY_CONSUMED` 拒绝。
+
+派工仍须在本机确认窗口明确同意；确认前失败或被取消不产生原生轮次，结果不明时按原编号查询回执与恢复证据，不换编号重派。窗口显示时签发的确认编号（`confirmationId`）绑定当次 `draftId`+摘要+动作，只能用一次：派工与控制操作提交时都要带上，缺失会被拒（`CONFIRMATION_REQUIRED`）且不产生原生准备；勾选默认为关、勾选前确认按钮不可用、没有默认 Enter 批准。审计 `confirmations.jsonl` 记的是窗与进程、勾选初值终值、按钮前后状态与关闭原因，能证明“这个弹窗被谁看过、勾选怎么变”，不能替你判断操作者是人还是脚本。
+
+“评估选择”只给解释，不替你决定：它按本次约定、当前能力快照、原政策与已有统计给出 `direct`（小改可自行处理，不建原生轮次）、`delegate`（建议交给执行器）或 `wait`（先由人决定），并列出候选、排除原因、缺失信息、样本量与时间窗。候选顺序只是“费用是否已核实为零 + 资源引用是否新鲜”的分档，同档按标识排序，不是质量排名；没有统计就说没有，不推断哪家更好。资源引用只说明声明的关联与读数，`routingVerified` 恒为假，余量未知不等于零或充足。你显式选定的模型优先；它不可用时显示原因并等待，不自动换成更便宜的替代。要“保证不超过某个费用上限”时这套解释做不到，会明确说 `hard_cost_cap_unsupported`，不能把未知价格当成零或硬限。采用某个候选只是把来源/模型/档位填回表单，仍需核对约定并在本机确认；确认前若快照或政策变了，会以 `drift` 拦下并让人重新核对。宿主没有这个命令时面板隐藏，原来的手工选择流程照常可用。
+
+## 执行器发现与 DSH 契约限制
+
+派工前先确认这台网关能接哪种执行器：`workbuddy_list_executors` 返回 WorkBuddy 的后端类型和 DSH 适配器状态（`adapter_disabled` 表示网关没开 DSH，`native_bridge_not_registered` 表示没有活着的桥）。选择由契约的 `execution.executorId` 决定：`workbuddy` 走桌面队列，`dsh` 走 DeepSeek Harness。用户指定具体执行器时照办；没说时按任务性质默认 WorkBuddy，并在报告里写明实际执行器——面板的列表行、详情和筛选都按这个字段显示，不要凭任务名或会话猜。
+
+选 DSH 时先用 `workbuddy_list_dsh_sessions`（参数为该项目的绝对路径，可带精确 `sessionId`）取实时会话：返回 `matched` 才拿到可用 sessionId，`ambiguous` 要用户指定，`no_matching_live_session` 表示该项目当前没有活着的会话，`registry_missing` 表示这台机器没装 DSH。DSH 只接受 `workbuddy-executor/vnext-2` 契约，且计划必须已经由本机的 `node scripts/plan.mjs` 创建并授权——那是本地操作者的动作，不是工具能力：agent 可以起草 `execution` 与提案，但不能自己授权，也不要绕过它改用非契约派工。契约必须显式带 sessionId，且不能带 constraints/acceptanceCommands/scope/model/timeoutSeconds 或 `sessionMode: "new"`（这些由 DSH 自己管理，带了会被判 TASK_CONFLICT）；模型选择仍要先让用户确认真实可用与费用。发现是只读的：列会话不租约、不激活、不发模型请求，看到可用不等于已经派出去。
+
+## 准入参数和兼容调用约束
+
+- WorkBuddy 任务在 send_task 顶层显式传用户选定的 model；DSH 任务的模型只写在契约的 `execution`（`providerId`/`modelId`/`reasoningEffort`），顶层的 model/scope/constraints/acceptanceCommands/timeoutSeconds 一律不传，带了会被判 TASK_CONFLICT。返工沿用原任务已授权模型。不可用、限流或模型读回不符时阻塞，不擅自换模型；更换选择须重新确认且不能绕过旧任务的停止与预算限制。“只用免费模型”仅在用户主动设置时生效，已有任务或部署的限制不自动取消。
+- 新任务使用稳定 taskId，直接向 send_task 提交真实项目目录与已选模型；模型准备在持久操作和共享容量准入之后进行。独立 ensure_workspace/Hub bind 已拒绝原生准备。已有身份先 get_task/wait；OUTCOME_UNKNOWN 用原 operationId 查询 get_operation，不换键、复制项目或换会话重发。
+- 显式操作使用稳定 operationId；新 send 的 expectedRevision/expectedAttemptId 均为 null，返工带当前实际 revision/attemptId。旧参数调用仍经过持久兼容准入；重复相同反馈只重放，需要再执行同一反馈须提供新的操作身份和当前版本。needs_review 仍占用名额，直到真实关闭与停止证明齐备。
+- 编辑任务须在新 send 的 scope 或完整契约中提供精确文件/directory/** 与最小 permittedMetadata；自由文本不授予写权限，未声明 scope 的新调用只读。原有 dirty/暂存/未跟踪文件仍受保护，不在返工后扩大范围或刷新原基线。
+
+## 命令规格与审查记录的版本绑定
+
+先用 check_task 保存服务端程序批次；需要语义检查时，以 record_inspection 记录实际文件检查，再用 review_task 引用原约定的 semantic 项和检查证据，取得不可变 reviewId。accept_task 只接受该 reviewId 和当前 operationId/revision/attempt；旧 note/evidence/artifactPaths 调用不能绕过。命令必需项须有可匹配的真实命令记录：`send_task` 的 `acceptanceCommands` 元素必须是**一段 JSON 文本**（CommandSpec），不是命令行字符串，五个键缺一个都会被拒：
+
+```json
+{"executable":"<node>","args":["-p","require('fs').readFileSync('RESULT.md','utf8')"],"cwd":"<工作区绝对路径>","timeoutSeconds":60,"inputs":["RESULT.md"]}
+```
+
+把 `<node>` 换成 `node -p process.execPath` 打印出来的绝对路径（就是跑这个技能的那个 Node），`cwd` 换成用户选定的工作区绝对路径，`inputs` 写命令要读的文件（相对 `cwd`，或写绝对路径但要落在 `cwd` 与工作区内）。这三处不替换就发出去会被判 `COMMAND_SPEC_PATH`/`COMMAND_SPEC_REQUIRED`，不会执行——占位符不是合法路径，这是有意的。示例里的命令只读一个结果文件：它不写盘、不联网、不改工作区，这也是验收命令应有的默认形态；需要写盘或跑测试的命令要显式把产物写进工作区并在 `inputs` 里列出它读的文件。
+
+一次审查的 revision 变化是单向的：`send_task`/`continue_task` 定下检查项（revision 1，返工加一）→ `run_review_command` 或 check_task 执行并登记**命令记录**（不改 revision，但记录与本次 attempt 绑定）→ `record_inspection` 记语义检查（同样不改 revision）→ `review_task` 出不可变 reviewId（绑定当时的 revision/attempt）→ `accept_task` 只认这个 reviewId 与当前 revision/attempt。任何一步之后 revision 或 attempt 变了，之前那份 review 就作废，要重新走。
+
+写成裸命令（如 `node -p "..."`）现在会在派工时被拒（`COMMAND_SPEC_REQUIRED`，附出错位置、原因与可复制示例），不会发出任何原生请求；只有历史上已按自由文本落库的检查项仍保留可读记录、永远判 `unknown`，accept 时会以 `CHECKS_REQUIRED` 拒绝——`unknown` 与 `failed` 一样不可接受。`inputs` 不能为空、`cwd` 必须在工作区内、路径用正斜杠。原约定为精确 JSON CommandSpec 时可显式调用 run_review_command 复核，由网关自己执行并登记独立记录，不调用模型。详情见 [派工与审查示例](dispatch.md)。需要修正且确认原生停止后，沿原任务 continue_task，保留会话与失败历史；默认首次加两轮返工，不换键绕过限制。超时的认证迟到报告可供审查，任务仍是 blocked，不能直接验收。

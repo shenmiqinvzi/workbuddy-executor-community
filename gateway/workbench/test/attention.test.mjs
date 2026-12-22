@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionItems, attentionReason } from '../attention.mjs';
+import { attentionItems, attentionReason, offersDeclaration, evidenceFacts, reportAuthentication, UNREADABLE_JOURNAL } from '../attention.mjs';
 
+// The real panel record keeps the report on `presentation.report` (see
+// model.mjs proofs()); an authentication field on `view` does not exist, so
+// fixtures must not invent one where the reader could never find it.
 const record = (view, extra = {}) => ({
     ok: true,
     taskId: 'desktop-1',
-    view: { businessState: 'needs_review', displayState: 'needs_review', remoteStopped: true, revision: 'rev-1', attempt: { id: 'run-1', number: 1, limit: 1 }, timing: { nativeStoppedAt: '2026-11-02T12:00:00.000Z' }, reportAuthentication: 'authenticated', ...view },
+    view: { businessState: 'needs_review', displayState: 'needs_review', remoteStopped: true, revision: 'rev-1', attempt: { id: 'run-1', number: 1, limit: 1 }, timing: { nativeStoppedAt: '2026-11-02T12:00:00.000Z' }, ...view },
     reviews: [],
-    presentation: {},
+    presentation: { report: { text: '已完成', authentication: 'authenticated' } },
     ...extra
 });
 
@@ -113,4 +116,67 @@ test('R12 the attention fact sheet includes the lease line when dispatch evidenc
     // renderAttention returns null without a DOM; only assert the derived reason wiring here.
     const recordWithLease = record({ runOrphaned: true, dispatchLease: { state: 'dispatching', settlement: 'abandoned', reason: 'owner_exited', ownerAlive: false, heartbeatAgeMs: 999999, ownerPid: 5, ownerStartedAt: null, claimedAt: null, heartbeatAt: null } });
     assert.equal(attentionReason(recordWithLease).code, 'run_orphaned');
+});
+
+test('the fact sheet reads the lease from the record instead of an undefined scope', () => {
+    const value = { available: true, task: { state: 'working', reportPresent: false, reviewedAt: null }, stop: { status: 'working', nativeStoppedAt: null }, operationId: null, operationState: null, conclusion: null, dispatch: null, capacityHeld: false };
+    const withLease = evidenceFacts(value, record({ dispatchLease: { state: 'dispatching', settlement: 'abandoned', reason: 'owner_exited', ownerPid: 5, heartbeatAt: '2026-11-04T07:00:00.000Z' } }));
+    const leases = withLease.filter(([label]) => label === '派工租约');
+    assert.equal(leases.length, 1);
+    assert.match(leases[0][1], /owner_pid 5/);
+    // A record without a view (or a bare answer) must still render, never throw.
+    assert.equal(evidenceFacts(value).filter(([label]) => label === '派工租约').length, 0);
+    assert.equal(evidenceFacts(null, null).some(([, text]) => text === '未提供'), true);
+});
+
+test('the declaration entry follows the reason and the stop fact, not a missing view', () => {
+    assert.equal(offersDeclaration({ code: 'stop_unconfirmed' }, record({})), true);
+    assert.equal(offersDeclaration({ code: 'review_pending' }, record({ remoteStopped: false })), true);
+    assert.equal(offersDeclaration({ code: 'review_pending' }, record({ remoteStopped: true })), false);
+    assert.equal(offersDeclaration({ code: 'run_orphaned' }, record({})), false);
+    assert.equal(offersDeclaration(null, record({})), false);
+    assert.equal(offersDeclaration({ code: 'review_pending' }, { taskId: 'desktop-1' }), false);
+});
+
+test('the waiting_stop card reads authentication from the saved presentation', () => {
+    // Regression: the card used to look for view.presentation/view.reportAuthentication,
+    // which the panel never records, so an authenticated report read as 未提供.
+    const authenticated = record({ displayState: 'waiting_stop', businessState: 'needs_review', remoteStopped: false, timing: { nativeStoppedAt: null } });
+    const reason = attentionReason(authenticated);
+    assert.equal(reason.code, 'stop_unconfirmed');
+    assert.match(reason.why, /认证：通过/);
+    assert.doesNotMatch(reason.why, /认证：未提供/);
+});
+
+test('a missing or unauthenticated report is never shown as authenticated', () => {
+    const waiting = { displayState: 'waiting_stop', businessState: 'needs_review', remoteStopped: false, timing: { nativeStoppedAt: null } };
+    const absent = attentionReason(record(waiting, { presentation: {} }));
+    assert.match(absent.why, /认证：未提供/);
+    const textOnly = attentionReason(record(waiting, { presentation: { report: { text: '有正文但没认证字段' } } }));
+    assert.match(textOnly.why, /认证：未提供/);
+    const failed = attentionReason(record(waiting, { presentation: { report: { text: 'x', authentication: 'unauthenticated' } } }));
+    assert.match(failed.why, /认证：未通过/);
+    // A stray field on the view is not evidence, even if an older fixture put it there.
+    const stray = attentionReason(record({ ...waiting, reportAuthentication: 'authenticated' }, { presentation: {} }));
+    assert.match(stray.why, /认证：未提供/);
+});
+
+test('reportAuthentication reads only the recorded presentation shape', () => {
+    assert.equal(reportAuthentication(record({})), '通过');
+    assert.equal(reportAuthentication(record({}, { presentation: { report: { authentication: 'unauthenticated' } } })), '未通过');
+    assert.equal(reportAuthentication(record({}, { presentation: {} })), '未提供');
+    assert.equal(reportAuthentication(record({}, { presentation: { report: { authentication: 'weird' } } })), 'weird');
+    assert.equal(reportAuthentication(null), '未提供');
+    assert.equal(reportAuthentication({ view: { reportAuthentication: 'authenticated' } }), '未提供');
+});
+
+test('IR-A5 an unreadable journal is its own reason and offers neither retry nor close', () => {
+    const reason = attentionReason(record({ displayState: 'blocked', businessState: 'blocked' }, { presentation: { blockingReason: 'journal_unreadable' } }));
+    assert.equal(reason.code, UNREADABLE_JOURNAL);
+    assert.equal(reason.retryable, false);
+    assert.equal(reason.dismissible, false);
+    // It must not read as an outcome: the record is missing, not the work.
+    assert.match(reason.why, /既不是任务完成，也不是任务失败/);
+    assert.match(reason.next, /不提供重试或关闭入口/);
+    assert.match(reason.next, /unreadable-journal/);
 });

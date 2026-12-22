@@ -2,25 +2,32 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
+import path from "node:path";
 import { TaskStore } from "./task-store.js";
 import { WorkBuddyClient } from "./workbuddy-client.js";
-import { AcpLiveClient } from "./acp-live.js";
 import { TaskCoordinator } from "./coordinator.js";
 import { TaskApplicationService } from "./task-application-service.js";
 import { DesktopQueue } from "./desktop-queue.js";
-import { listDesktopSessions } from "./desktop-runtime.js";
 import { resultForDetail, type ResultDetail, type BriefResultOptions } from "./brief-result.js";
-import { serviceStatus } from "./service-cli.js";
-import { readServiceRegistration } from "./persistent-service.js";
-import path from "node:path";
 import { ensureWorkspace, listWorkspaces, listModels } from "./workspace-manager.js";
 import { loadDotEnv } from "./env.js";
 import { runtimeVersion } from "./runtime-version.js";
 import { progressDelta } from "./progress-summary.js";
 import { registerTaskProjectionTool } from "./task-view-reader.js";
+import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
+import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
+
+// The MCP schema stays a string array (a JSON CommandSpec is transported as
+// text), but every entry must parse as the five-field spec before dispatch.
+const COMMAND_SPEC_FIELD_DESCRIPTION = `Each entry must be one JSON CommandSpec with exactly executable, args, cwd, timeoutSeconds and inputs; free text, bare command lines and shell strings are rejected before any native preparation. inputs must be a nonempty list of workspace-relative files and cwd must be an absolute directory inside the task workspace. Example: ${COMMAND_SPEC_EXAMPLE}`;
 import { runsDirectory } from "./run-journal.js";
 import { AdmissionError } from "./collaboration.js";
 import { configuredDshCoordinator } from "./dsh-runtime.js";
+import { createReadOnlyProbe } from "./read-only-probe.js";
+import { healthReport } from "./health-report.js";
+
+import { desktopModelCatalog, readOnlyCatalogReaders } from "./desktop-dispatch-runtime.js";
+import { DSH_DISCOVERY_SCHEMA_VERSION, dshExecutorSummary, dshSessionsFor, summarizeDshHosts } from "./dsh-discovery.js";
 
 // Load this installation's .env so the MCP host does not have to export it or
 // run the POSIX launcher. Explicit host variables always win.
@@ -29,28 +36,37 @@ const config = loadConfig();
 const client = new WorkBuddyClient(config);
 const store = new TaskStore(config.dbFile);
 const coordinator = new TaskCoordinator(config, store, client);
-const tasks = new TaskApplicationService(coordinator, config.maxTaskAttempts ?? 3, runsDirectory(config), configuredDshCoordinator(store, runsDirectory(config)));
+const tasks = new TaskApplicationService(coordinator, config.maxTaskAttempts ?? 3, runsDirectory(config), configuredDshCoordinator(store, runsDirectory(config)), undefined, {
+  // D02 / IR-D1: the MCP process observes through the same read-only probe the local CLI uses --
+  // declared resource connections, the saved quota/credit tables and the visible executor/model
+  // catalog -- and it is never armed and gets no dispatcher, so nothing here can spend a credit or
+  // reach the native boundary. An observation that cannot be read says so and blocks; it never
+  // falls back to the saved policy as if that were a live reading.
+  probe: createReadOnlyProbe({ db: store.database, env: process.env, catalog: () => desktopModelCatalog(config, process.env, readOnlyCatalogReaders()) }),
+  probeKind: "read_only_local",
+  armed: false,
+});
 const server = new McpServer({ name: "codex-workbuddy-gateway", version: runtimeVersion.packageVersion });
 const timeout = z.number().int().positive().max(86_400).optional();
 const taskId = z.string().min(1).max(200);
 const operation = { operationId: z.string().min(1).max(512).optional(), expectedRevision: z.string().min(1).nullable().optional(), expectedAttemptId: z.string().min(1).nullable().optional() };
 const detail = z.enum(["full", "brief"]).optional().default("brief").describe("full preserves complete records. brief omits repeated goals/history/logs and clips the latest report to 2000 characters, while retaining identity, blockers and artifact paths. Brief summaries are not acceptance evidence.");
 
-server.tool("workbuddy_health", "Probe the configured transport. Online means a connection is available; it does not prove login, model/skill availability, desktop visibility or task success.", { sessionId: z.string().optional(), detail }, ({ sessionId, detail }) => guard(async () => {
-  const result = await client.health(sessionId);
-  let sessions: unknown[] = [];
-  if (config.backend === "desktop-acp") {
-    try { sessions = AcpLiveClient.listSessions(config).map((endpoint) => ({ sessionId: endpoint.sessionId, ready: endpoint.desktopVisible === true, workspace: endpoint.sessionCwd ?? endpoint.cwd, source: endpoint.runtimeSource })); } catch {}
-  }
-  if (config.backend === "desktop-queue") sessions = new DesktopQueue(config).listeners();
-  const registrationFile=config.serviceConfigFile??path.join(path.dirname(config.dbFile),"persistent-service.json");
-  const registration=config.backend==="desktop-queue"?readServiceRegistration(registrationFile):undefined;
-  const bound=registration&&path.resolve(registration.dbFile)===path.resolve(config.dbFile)&&(!sessionId||listWorkspaces(config).some(worker=>worker.sessionId===sessionId));
-  const persistentService=config.backend==="desktop-queue"?(bound?serviceStatus(registrationFile):{installed:false}):undefined;
-  const state=persistentService?.state as {updatedAt?:string;status?:string}|undefined;
-  const serviceAvailable=Boolean(persistentService?.installed&&persistentService.launchdLoaded&&persistentService.desktopRegistered&&state?.updatedAt&&Date.now()-Date.parse(state.updatedAt)<30_000);
-  return { ok: true, runtime: runtimeVersion, backend: config.backend, online: result.online, desktopSupervision: ["desktop-acp", "desktop-queue"].includes(config.backend), ready: result.ready ?? false, sessionId: result.sessionId??sessionId??persistentService?.sessionId, sessions, persistentService, workerCandidates: config.backend === "desktop-queue"&&!bound ? listDesktopSessions(config.workbuddyConfigDir) : undefined, status: result.online ? "transport_online" : serviceAvailable?(state?.status==="no_task"?"persistent_service_idle":"persistent_service_state"):"offline", message: serviceAvailable&&!result.online?(state?.status==="no_task"?"The persistent service is running. No temporary listener is needed while idle; queued tasks wake enrolled native WorkBuddy chats automatically.":"The persistent service is running; inspect its per-workspace state for active work, blockers or uncertain submission before any retry."):result.raw.msg, next: persistentService?.installed?"Pass workspace to send_task to create/reuse its native worker and route automatically. Queued/installed does not prove execution.":"After choosing a model, pass a stable taskId, workspace and that model to send_task for admitted native setup. Login and native permissions remain in WorkBuddy." };
-}, detail));
+server.tool("workbuddy_save_master_task", "Save the local collaboration result the user asked to display: a master task, explicitly associated task IDs and roles, and Codex's checked excerpts and final summary. Do not copy the whole chat. This does not dispatch or accept tasks. Reuse id to update; supplied subtasks replace the entire list.", {
+  id: z.string().min(1).max(200).describe("Stable master task ID; reuse to update."),
+  title: z.string().min(1).max(500).optional(),
+  objective: z.string().min(1).max(20000).optional(),
+  subtasks: z.array(z.object({
+    taskId: z.string().min(1).max(200),
+    role: z.string().min(1).max(5000),
+    resultExcerpt: z.string().min(1).max(20000).optional().describe("Brief result excerpt checked by Codex."),
+  }).strict()).max(2).optional(),
+  summary: z.string().min(1).max(100000).nullable().optional().describe("Codex's final summary, or null while pending."),
+}, input => guard(async () => ({ ok: true, masterTask: saveMaster(masterFile(config.dbFile), input) }), "full"));
+
+server.tool("workbuddy_list_master_tasks", "Read saved local collaboration master tasks and their explicitly linked task IDs and summaries. Does not synchronize, dispatch or accept tasks.", {}, () => guard(async () => ({ ok: true, masterTasks: listMasters(masterFile(config.dbFile)) }), "full"));
+
+server.tool("workbuddy_health", "Probe the configured transport. Online means a connection is available; it does not prove login, model/skill availability, desktop visibility or task success.", { sessionId: z.string().optional(), detail }, ({ sessionId, detail }) => guard(async () => healthReport({ config, client, sessionId }), detail));
 
 server.tool("workbuddy_ensure_workspace", "Compatibility entry. Standalone native preparation is refused; submit the user-selected model with a stable task identity through send_task to acquire shared admission first.", {
   workspaceId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$/).optional().describe("Optional stable project ID to register for immutable contract dispatch."),
@@ -65,6 +81,13 @@ server.tool("workbuddy_list_models", "Query models currently available in WorkBu
 
 server.tool("workbuddy_list_workspaces", "List registered project directories, selected execution sessions and native registration status. An installed worker does not prove task success.", {detail}, ({detail})=>guard(async()=>({ok:true,workers:listWorkspaces(config)}),detail));
 
+// Executor discovery is read-only: it reports what this gateway could accept,
+// never leases a session or dispatches work. A caller picks the executor with
+// the contract's execution.executorId, not by guessing from a task record.
+server.tool("workbuddy_list_executors", "Read-only: report which executors this installation can accept work for. WorkBuddy follows the configured backend; DSH requires WORKBUDDY_DSH_ENABLED=1 plus a live Codex bridge in DeepSeek Harness. Availability is not a fee quote and does not dispatch anything.", {detail}, ({detail})=>guard(async()=>({ok:true,readOnly:true,workbuddy:{executorId:"workbuddy",backend:config.backend,available:true,native:true},dsh:dshExecutorSummary()}),detail));
+
+server.tool("workbuddy_list_dsh_sessions", "Read-only: list live DeepSeek Harness sessions registered for one workspace so a DSH dispatch can name an exact sessionId. Discovery never leases, activates or prompts a session. Empty means no live session for that directory; start one in DeepSeek Harness and re-list.", {workspace:z.string().min(1).describe("Existing absolute project directory"),sessionId:z.string().min(1).optional().describe("Exact session ID, needed only when several live sessions share the workspace."),detail}, ({workspace,sessionId,detail})=>guard(async()=>({ok:true,readOnly:true,schemaVersion:DSH_DISCOVERY_SCHEMA_VERSION,...dshSessionsFor(path.resolve(workspace),sessionId),hosts:summarizeDshHosts(),dsh:dshExecutorSummary()}),detail));
+
 server.tool("workbuddy_prepare_worker", "Generate instructions for the selected real desktop chat. persistent:true installs a one-time native auto-wake service; false starts a temporary listener. Read-only: generating a prompt does not install or start anything.", { sessionId: z.string().min(1), persistent: z.boolean().optional().default(false) }, ({ sessionId, persistent }) => guard(async () => ({ ok: true, ...new DesktopQueue(config).prepare(sessionId, persistent) })));
 
 server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified WorkBuddy desktop conversation. Repeated taskId never dispatches twice. Keep polling with workbuddy_wait, independently inspect the result, then continue or accept.", {
@@ -72,7 +95,7 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
   sessionId: z.string().min(1).optional().describe("Real WorkBuddy desktop session ID. Required when several live sessions exist."),
   sessionMode: z.enum(["existing", "new"]).optional().default("existing").describe("Queue uses project routing with existing; pass workspace for automatic native creation or selection. ACP new is version-dependent."),
   model: z.string().trim().min(1).optional().describe("Exact model ID from workbuddy_list_models. The user must choose this exact model before dispatch; queue applies and verifies it at the next native wake."),
-  constraints: z.array(z.string()).max(30).optional(), acceptanceCommands: z.array(z.string()).max(30).optional(), timeoutSeconds: timeout,
+  constraints: z.array(z.string()).max(30).optional(), acceptanceCommands: z.array(z.string()).max(30).optional().describe(COMMAND_SPEC_FIELD_DESCRIPTION), timeoutSeconds: timeout,
   scope: z.object({ allowedChanges: z.array(z.string()).max(100), permittedMetadata: z.array(z.string()).max(100) }).strict().optional().describe("Immutable exact-file/directory/** write scope for a non-contract task. Missing scope grants read-only access. Existing user changes remain protected; cannot be combined with contract."),
   contract: z.unknown().optional().describe("Optional immutable vnext-1/vnext-2 contract. Requires a registered workspace; vnext-2 also requires a plan authorized through the trusted application service. Do not combine with constraints/check overrides."),
   detail,
@@ -83,7 +106,7 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
 
 server.tool("workbuddy_get_operation", "Read the original durable operation receipt. Unfinished operations never trigger a resend.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, operation: tasks.getOperation(operationId) })));
 server.tool("workbuddy_get_operation_recovery", "Read original recovery evidence, available local actions and immutable audits; no native calls or writes.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, recovery: tasks.readOperationRecovery(operationId) })));
-server.tool("workbuddy_observe_operation_recovery", "Explicitly collect the original source's existing report/stop events without dispatching, selecting models or cancelling. Human decisions require the local recovery console.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, recovery: await tasks.observeOperationRecovery(operationId) })));
+server.tool("workbuddy_observe_operation_recovery", "Explicitly collect the original source's existing report/stop events, and for an interrupted preparation the desktop-history state of its reserved session, without dispatching, selecting models or cancelling. Human decisions require the local recovery console.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, recovery: await tasks.observeOperationRecovery(operationId) })));
 
 server.tool("workbuddy_get_task", "Synchronize progress for the current attempt; includes source/session identity, blockers and real final report. A WorkBuddy turn ending is needs_review, not accepted.", {
   taskId, includeMessages: z.boolean().optional().default(true), limit: z.number().int().positive().max(100).optional().default(100), detail, sinceEventSeq:z.number().int().nonnegative().optional(),
@@ -112,11 +135,12 @@ server.tool("workbuddy_wait", "Wait up to 55 seconds for progress or a terminal/
   return { ok: true, task, statusView: tasks.statusView(task), execution, messages: tasks.listMessages(taskId, 100), next: pending() ? task.state === "needs_review" ? "Worker report received; use bounded wait calls until native stop is verified before rework or acceptance." : "Call wait again; continue supervision." : task.state === "needs_review" ? "Review actual output, then continue for corrections or accept with evidence." : task.state === "blocked" ? config.backend === "desktop-queue" ? "Read the blocker and execution state. Native permission/input stays in WorkBuddy's UI; do not resend or continue while execution is unresolved." : "Read the blocker. If waiting for input, use respond; inspect the original session before rework." : "Read the terminal result." };
 }, detail, {sinceEventSeq}));
 
-server.tool("workbuddy_list_tasks", "List durable task history after reconnecting. Use get/wait on active tasks to resume supervision; never automatically resend a disconnected task.", {
+server.tool("workbuddy_list_tasks", "List durable task history after reconnecting. Attempts whose native stop is already proven are advanced first, so a queued row can come back as needs_review without another wait call. Use get/wait on active tasks to resume supervision; never automatically resend a disconnected task.", {
   limit: z.number().int().positive().max(100).optional().default(20), detail,
 }, ({ limit, detail }) => guard(async () => {
+  const reconcile = await tasks.advanceStoppedAttempts();
   const listed = tasks.listTasks(limit);
-  return { ok: true, tasks: listed, statusViews: listed.map(task => tasks.statusView(task)) };
+  return { ok: true, tasks: listed, statusViews: listed.map(task => tasks.statusView(task)), ...(reconcile.advanced.length ? { reconciled: reconcile.advanced } : {}) };
 }, detail));
 
 server.tool("workbuddy_get_messages", "Synchronize and read current-attempt progress, tool updates and WorkBuddy report. Select an earlier attemptId to inspect history.", {
@@ -124,7 +148,7 @@ server.tool("workbuddy_get_messages", "Synchronize and read current-attempt prog
 }, ({ taskId, attemptId, limit, detail }) => guard(async () => ({ ok: true, task: await tasks.sync(taskId, 100), messages: tasks.listMessages(taskId, limit, attemptId) }), detail, { messageAttemptId: attemptId }));
 
 server.tool("workbuddy_continue_task", "Send specific review feedback to the same verified desktop session. Original objective, constraints and checks remain in force. Refuses an overlapping prompt or switching sessions.", {
-  ...operation, taskId, feedback: z.string().min(1).max(10_000), acceptanceCommands: z.array(z.string()).max(30).optional(), timeoutSeconds: timeout, model: z.string().min(1).optional(), detail,
+  ...operation, taskId, feedback: z.string().min(1).max(10_000), acceptanceCommands: z.array(z.string()).max(30).optional().describe(COMMAND_SPEC_FIELD_DESCRIPTION), timeoutSeconds: timeout, model: z.string().min(1).optional(), detail,
 }, ({ detail, ...input }) => guard(() => tasks.continue(input), detail));
 
 server.tool("workbuddy_reconcile_report", "Restore an existing authenticated, on-time worker report for review when a later native error overwrote it. Requires the current attempt, verified native idle and original turn ownership. Does not dispatch a task or accept a result.", {
@@ -132,11 +156,26 @@ server.tool("workbuddy_reconcile_report", "Restore an existing authenticated, on
 }, ({detail,...input})=>guard(()=>tasks.reconcileReport(input),detail));
 
 server.tool("workbuddy_respond_task", "Respond to an active WorkBuddy permission or form request. Only offered single-action permission choices are accepted; never grants permanent access. Use submit with content for elicitation.", {
-  taskId, decision: z.enum(["allow_once", "reject_once", "cancel", "submit"]), content: z.record(z.unknown()).optional(),
-}, ({ taskId, decision, content }) => guard(async () => tasks.respond(taskId, decision, content)));
+  taskId, decision: z.enum(["allow_once", "reject_once", "cancel", "submit"]), content: z.record(z.string(), z.unknown()).optional(),
+}, ({ taskId, decision, content }) => guard(async () => {
+  try { return await tasks.respond(taskId, decision, content); }
+  catch (error) {
+    // Answering one request twice is an idempotent refusal, not an internal
+    // failure: the first answer is kept and is never replaced by the second.
+    if (error instanceof Error && /was already answered; the first answer is kept/.test(error.message))
+      throw new AdmissionError("INPUT_ALREADY_ANSWERED", error.message);
+    throw error;
+  }
+}));
 
+// F-REVIEW-1: every verification tool takes this reference as three flat
+// fields. A status view prints the same values nested under `reviewOperation`,
+// so the flat requirement is spelled out in each tool description; accepting
+// the nested spelling as well would drop `expectedRevision` from the schema's
+// required list, which `test/mcp-entry.test.ts:38` treats as the contract that
+// the reference is always mandatory.
 const reviewOperation = { operationId: z.string().min(1).max(512), expectedRevision: z.string().min(1), expectedAttemptId: z.string().min(1) };
-server.tool("workbuddy_check_task", "Explicitly verify current provenance, native stop, T5 scope and existing command evidence; persists server-owned program check IDs. Does not dispatch a model.", {
+server.tool("workbuddy_check_task", "Explicitly verify current provenance, native stop, T5 scope and existing command evidence; persists server-owned program check IDs and returns the machineCheckIds that workbuddy_review_task requires. Does not dispatch a model.", {
   taskId, ...reviewOperation,
 }, input => guard(async () => ({ ok: true, ...tasks.reviewChecks(input) })));
 server.tool("workbuddy_run_review_command", "Run one exact JSON CommandSpec from the original agreement as independent bounded verification. No arbitrary command overrides, model requests or worker rounds.", {
@@ -145,7 +184,7 @@ server.tool("workbuddy_run_review_command", "Run one exact JSON CommandSpec from
 server.tool("workbuddy_record_inspection", "Record the trusted local coordinator's independent file inspection with current hashes. Worker reports cannot call this a program check.", {
   taskId, ...reviewOperation, note: z.string().trim().min(1).max(4000), files: z.array(z.string().min(1)).min(1).max(100),
 }, input => guard(async () => ({ ok: true, ...tasks.recordInspection(input) })));
-server.tool("workbuddy_review_task", "Create an immutable reviewId from a server program batch and original semantic requirements. Status is not acceptance; failed and checker_error reviews remain in history.", {
+server.tool("workbuddy_review_task", "Create an immutable reviewId from a server program batch (the batch from workbuddy_check_task) and original semantic requirements. Status is not acceptance; failed and checker_error reviews remain in history.", {
   taskId, ...reviewOperation, machineCheckIds: z.array(z.string().min(1)).length(1),
   semanticChecks: z.array(z.object({ checkId: z.string().min(1).max(100), status: z.enum(["passed", "failed", "unknown", "not_applicable", "checker_error"]), note: z.string().trim().min(1).max(4000), evidenceRefs: z.array(z.string().min(1)).min(1).max(100) }).strict()).max(100),
   note: z.string().trim().min(1).max(4000), supersedesReviewId: z.string().min(1).optional(),

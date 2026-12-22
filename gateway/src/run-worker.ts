@@ -46,7 +46,14 @@ export function acquireSessionLease(root: string, sessionId: string, attemptId: 
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const value = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: number };
       let alive = false;
-      if (value.pid) { try { process.kill(value.pid, 0); alive = true; } catch {} }
+      if (value.pid) {
+        try { process.kill(value.pid, 0); alive = true; }
+        catch (error) {
+          // EPERM proves the process exists under another owner; only an explicit
+          // ESRCH lets this reservation conclude that the previous worker is gone.
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") alive = true;
+        }
+      }
       if (alive) throw new Error("This WorkBuddy desktop conversation is already executing another bridge task. Wait for that task before continuing.");
       fs.unlinkSync(file);
     }
@@ -121,7 +128,10 @@ export async function runWorker(root: string, attemptId: string, config: Config,
           while (Date.now() < deadline) {
             if (journal.cancellationRequested()) return input.method === "elicitation/create" ? { action: "cancel" } : { outcome: { outcome: "cancelled" } };
             if (fs.existsSync(answerFile)) {
+              // Consume before interpreting: an identical request id issued later
+              // must never be satisfied by an earlier answer.
               const answer = JSON.parse(fs.readFileSync(answerFile, "utf8")) as { decision: string; content?: Record<string, unknown> };
+              fs.rmSync(answerFile, { force: true });
               if (input.method === "elicitation/create") {
                 if (answer.decision === "submit") return { action: "accept", content: answer.content ?? {} };
                 if (answer.decision === "cancel") return { action: "cancel" };

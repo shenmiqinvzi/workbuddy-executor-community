@@ -9,6 +9,7 @@ import type { Config } from "./config.js";
 import { DISPATCH_HEARTBEAT_MS } from "./dispatch-settlement.js";
 import { AdmissionError, defaultModelPolicy, type ModelPolicy } from "./collaboration.js";
 import { listModels } from "./workspace-manager.js";
+import { readOnlyWorkbuddyCatalog } from "./read-only-catalog.js";
 import { DshClient } from "./dsh-client.js";
 import { nativeModelPolicy } from "./native-desktop-trigger.js";
 import { TaskStore } from "./task-store.js";
@@ -18,6 +19,7 @@ import { TaskApplicationService } from "./task-application-service.js";
 import { configuredDshCoordinator } from "./dsh-runtime.js";
 import { runsDirectory } from "./run-journal.js";
 import { DesktopDispatchSession, desktopWorkspace, normalizedDesktopCatalog, type DesktopCatalogSource, type DesktopDraft } from "./desktop-dispatch.js";
+import { DesktopProjectStore } from "./desktop-projects.js";
 import { DesktopDispatchJournal } from "./desktop-dispatch-journal.js";
 import { collaborationTermsHash } from "./task-contract.js";
 
@@ -42,36 +44,85 @@ function policy(config: Config): ModelPolicy {
     return value;
   } finally { db.close(); }
 }
-export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv = process.env): Promise<DesktopCatalogSource> {
+/** Same bound the catalog admission check applies; keeping the source inside it keeps the page usable. */
+const SESSION_CATALOG_LIMIT = 200;
+type WorkbuddyCatalogReader = (config: Config) => Promise<{ models?: Array<{ id: string; credits?: unknown }> }>;
+export type CatalogReaders = { workbuddy: WorkbuddyCatalogReader; dsh: (registry?: string, host?: string) => Pick<DshClient, "resolveHostId" | "models" | "sessions"> };
+const catalogReaders: CatalogReaders = { workbuddy: listModels, dsh: (registry, host) => new DshClient(registry, host) };
+/**
+ * R1 — readers for observation-only callers. WorkBuddy is read through the non-launching catalog
+ * read, so an unarmed evaluation or a workbench probe cannot start, restart or reconfigure the
+ * native client just to look at it.
+ */
+export function readOnlyCatalogReaders(overrides: Partial<CatalogReaders> = {}): CatalogReaders {
+  return { workbuddy: readOnlyWorkbuddyCatalog, dsh: catalogReaders.dsh, ...overrides };
+}
+export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv = process.env, readers: CatalogReaders = catalogReaders): Promise<DesktopCatalogSource> {
   const pinned = nativeModelPolicy(env);
-  const source: DesktopCatalogSource = {models:[],sessions:[],policy:policy(config),requiredFreeModel:pinned.model||null,requireZeroRate:pinned.requireZeroRate,dispatchEnabled:env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED==="1",errors:[]};
+  const source: DesktopCatalogSource = {models:[],sessions:[],policy:policy(config),requiredFreeModel:pinned.model||null,requireZeroRate:pinned.requireZeroRate,dispatchEnabled:env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED==="1",errors:[],diagnostics:[]};
+  const diagnostic=(origin:"workbuddy"|"dsh",code:string,message:string)=>{source.diagnostics!.push({source:origin,code,message});source.errors.push(message);};
   if (source.dispatchEnabled) try { assertDesktopDispatchDatabase(config); } catch { source.dispatchEnabled=false;source.errors.push("现有网关需先完成部署核验；当前仅可准备任务。"); }
-  const observations = await Promise.allSettled([
-    (async()=>{
-      const result = await listModels(config) as unknown as {models?:Array<{id:string;credits?:unknown}>};
-      for(const model of result.models??[]) if(typeof model.id==="string") source.models.push({execution:{executorId:"workbuddy",connectionId:"local-workbuddy",providerId:"workbuddy-native",modelId:model.id,reasoningEffort:null},credits:typeof model.credits==="string"?model.credits:null,pricingVerified:typeof model.credits==="string"});
-    })(),
-    (async()=>{
-      if(env.WORKBUDDY_DSH_ENABLED!=="1")return;
-      const client=new DshClient(env.WORKBUDDY_DSH_REGISTRY_DIR,env.WORKBUDDY_DSH_HOST_ID),hostId=client.resolveHostId(env.WORKBUDDY_DSH_HOST_ID);
-      const catalog=await client.models(hostId);
+  // Sequential on purpose: the WorkBuddy read probes the native CDP port with a four
+  // second budget, and a concurrent DSH history read (hundreds of sessions) starves it
+  // into a timeout that would report the whole native source as unavailable.
+  const settle = async (read: () => Promise<void>): Promise<PromiseSettledResult<void>> => {
+    try { await read(); return { status: "fulfilled", value: undefined }; } catch (reason) { return { status: "rejected", reason }; }
+  };
+  const readWorkbuddy = async () => {
+      const result = await readers.workbuddy(config) as unknown as {models?:Array<{id:string;credits?:unknown}>};
+      if (!Array.isArray(result?.models)) throw new Error("invalid catalog");
+      for(const model of result.models) if(model&&typeof model.id==="string") source.models.push({execution:{executorId:"workbuddy",connectionId:"local-workbuddy",providerId:"workbuddy-native",modelId:model.id,reasoningEffort:null},credits:typeof model.credits==="string"?model.credits:null,pricingVerified:typeof model.credits==="string"});
+    };
+  const readDsh = async () => {
+      if(env.WORKBUDDY_DSH_ENABLED!=="1"){diagnostic("dsh","source_disabled","DSH 来源未启用；如需使用，请检查现有连接配置。");return;}
+      const client=readers.dsh(env.WORKBUDDY_DSH_REGISTRY_DIR,env.WORKBUDDY_DSH_HOST_ID);
+      let hostId:string;
+      try {hostId=client.resolveHostId(env.WORKBUDDY_DSH_HOST_ID);} catch(error) {
+        const code=typeof error==="object"&&error!==null&&"code" in error?String(error.code):"";
+        if(code==="HOST_AMBIGUOUS")diagnostic("dsh","host_ambiguous","DSH 宿主不唯一；请明确选择已有宿主后刷新。");
+        else if(code==="HOST_NOT_FOUND")diagnostic("dsh","host_missing","没有发现可用的 DSH 宿主；请检查已有桥接连接。");
+        else if(code==="HOST_DISCOVERY_UNAVAILABLE")diagnostic("dsh","registry_unverified","无法核验 DSH 私有注册；请检查注册状态后刷新。");
+        else diagnostic("dsh","source_unavailable","DSH 连接不可用；请检查已有桥接连接后刷新。");
+        return;
+      }
+      let catalog:Awaited<ReturnType<DshClient["models"]>>;
+      try {catalog=await client.models(hostId);if(!Array.isArray(catalog?.models)||catalog.models.some(model=>!model||typeof model.providerId!=="string"||typeof model.modelId!=="string"||!Array.isArray(model.reasoningEfforts)||model.reasoningEfforts.some(effort=>typeof effort!=="string")))throw new Error("invalid catalog");} catch {diagnostic("dsh","catalog_unavailable","无法读取 DSH 模型目录；请检查连接后刷新。");return;}
       for(const model of catalog.models) for(const effort of model.reasoningEfforts.length?model.reasoningEfforts:[null]) source.models.push({execution:{executorId:"dsh",connectionId:hostId,providerId:model.providerId,modelId:model.modelId,reasoningEffort:effort},credits:catalog.pricingVerified?model.credits:null,pricingVerified:catalog.pricingVerified&&typeof model.credits==="string"});
-      const {sessions}=await client.sessions(hostId);
-      source.sessions=sessions.filter(s=>typeof s.workspace==="string").map(s=>({hostId,sessionId:s.sessionId,workspace:s.workspace!,attached:s.attached===true,busy:s.busy!==false}));
-    })(),
-  ]);
-  observations.forEach((result,index)=>{if(result.status==="rejected"){if(process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS==="1")console.error("[desktop-catalog] source "+index+" failed: "+(result.reason instanceof Error?result.reason.message:String(result.reason)));source.errors.push(index===0?"无法读取 WorkBuddy 模型，请检查原应用连接后刷新。":"无法读取已配置的 DSH 来源，不会自动换用其他来源。");}});
+      try {const {sessions}=await client.sessions(hostId);
+        // The catalog bound exists so one source cannot flood the page. A long native history would
+        // exceed it and disable the whole catalog, so beyond the bound the sessions that can still
+        // receive a dispatch are offered first and the rest are cut with a stated count. Inside the
+        // bound the native order is preserved exactly as reported.
+        const known=sessions.filter(s=>typeof s.workspace==="string");
+        const attached=known.filter(s=>s.attached!==false);
+        const detached=known.filter(s=>s.attached===false);
+        const offered=known.length<=SESSION_CATALOG_LIMIT?known:attached.length>=SESSION_CATALOG_LIMIT?attached.slice(0,SESSION_CATALOG_LIMIT):[...attached,...detached.slice(0,SESSION_CATALOG_LIMIT-attached.length)];
+        if(offered.length<known.length)source.errors.push(`目录列出 ${offered.length} 个 DSH 会话（共 ${known.length} 个）；未列出的会话无法接收派工。`);
+        source.sessions=offered.map(s=>({hostId,sessionId:s.sessionId,workspace:s.workspace!,attached:s.attached===true,busy:s.busy!==false,
+          availability:s.attached===false?"disconnected":s.busy===true?"busy":s.attached===true&&s.busy===false?"idle":"unknown"}));
+      } catch {diagnostic("dsh","sessions_unavailable","无法读取 DSH 会话；请检查当前宿主连接后刷新。");}
+    };
+  const observations = [await settle(readWorkbuddy), await settle(readDsh)];
+  observations.forEach((result,index)=>{if(result.status==="rejected")diagnostic(index===0?"workbuddy":"dsh",index===0?"catalog_unavailable":"source_unavailable",index===0?"无法读取 WorkBuddy 模型目录，请检查原应用连接后刷新。":"DSH 来源不可用；请检查已有连接后刷新。");});
   return normalizedDesktopCatalog(source);
 }
-export function desktopJournal(config: Config, env: NodeJS.ProcessEnv = process.env) {
+function desktopStateDir(config: Config, env: NodeJS.ProcessEnv) {
   const configured=env.WORKBUDDY_DESKTOP_STATE_DIR;
   if(configured&&!path.isAbsolute(configured))throw new AdmissionError("INVALID_CONFIGURATION","桌面状态目录必须是绝对路径。");
   const root=configured??path.join(process.platform==="win32"?process.env.LOCALAPPDATA??os.homedir():path.join(os.homedir(),".local","state"),"WorkBuddyWorkbench","dispatch");
-  return new DesktopDispatchJournal(path.join(root,sha([gateway,config.dbFile,runsDirectory(config)]).slice(0,24),"requests.sqlite"));
+  return path.join(root,sha([gateway,config.dbFile,runsDirectory(config)]).slice(0,24));
+}
+export function desktopJournal(config: Config, env: NodeJS.ProcessEnv = process.env) {
+  return new DesktopDispatchJournal(path.join(desktopStateDir(config,env),"requests.sqlite"));
+}
+/** Remembered project identities live next to the dispatch journal, never in
+ * the shared task database: their schema is local to this surface. */
+export function desktopProjects(config: Config, env: NodeJS.ProcessEnv = process.env) {
+  return new DesktopProjectStore({file:path.join(desktopStateDir(config,env),"projects.json")});
 }
 export function createDesktopDispatchSession(config: Config, env: NodeJS.ProcessEnv=process.env) {
-  const journal=desktopJournal(config,env);
-  return new DesktopDispatchSession({catalog:()=>desktopModelCatalog(config,env),receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
+  const journal=desktopJournal(config,env),projects=desktopProjects(config,env);
+  return new DesktopDispatchSession({requireConfirmation:true,catalog:()=>desktopModelCatalog(config,env),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
     assertDesktopDispatchDatabase(config);
     const draft=journal.request(id);if(!draft||journal.receipt(id)?.state!=="submitted")throw new AdmissionError("OPERATION_PENDING","请先核对原派工回执。");
     const store=new TaskStore(config.dbFile);

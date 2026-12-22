@@ -2,7 +2,7 @@
 
 正常任务以 claim 返回的绝对路径和原样命令为准，不自行猜租约或会话。规范随每轮 prompt 重新给出，返工保留 taskId/sessionId 和原失败历史。
 
-文件范围按派工前冻结的基线与scope检查，原有用户改动、Git控制状态和链接别名不能修改。停止后的一次显式get_task/wait同步会保存程序范围检查，纯get_task_projection/HTTP GET只读已存workspaceScope。检查为failed/checker_error、缺失原基线或来源不匹配时不可凭人工note绕过验收；先核对实际问题，保留原失败，不回填白名单。库存不覆盖完整进程文件系统，未知shell外写不能宣称已全面阻止。
+文件范围按派工前冻结的基线与scope检查，原有用户改动、Git控制状态和链接别名不能修改。停止后的一次显式get_task/wait同步会保存程序范围检查，纯get_task_projection/HTTP GET只读已存workspaceScope。检查为failed/checker_error、缺失原基线或来源不匹配时不可凭人工note绕过验收；先核对实际问题，保留原失败，不回填白名单。库存不覆盖完整进程文件系统，未知shell外写不能宣称已全面阻止；这类检查是约定加外部哈希，不是操作系统沙箱。
 
 ## Worker 执行约定
 
@@ -57,4 +57,18 @@ status 按实际选 completed、blocked 或 failed。validationRecords 可选，
 
 先用 `workbuddy_get_operation_recovery({operationId})` 查看原证据与审计；需要收集原来源事件时显式调用 `workbuddy_observe_operation_recovery`。恢复查询不授权派工，找不到回执不能重发。人工处置通过本地 `node dist/recovery-cli.js show|observe|reconcile|close` 控制台，先展示原绑定与影响，再实际确认。reconcile 保留容量；close 需要可靠停止或无 attempt 的未派工证明，不接受报告、不虚构停止。历史缺证继续阻塞，不删除记录、不换身份或模型。部署与真实模型操作仍需原有授权。
 
+### 自动决定的观察
+
+自动政策派出的任务，记录里多一条决定：`policyId`/`policyRevision`/`policyVersion`、`taskId`、`planId`、`operationId`、`status`、`evaluation`（含 `blocks`、`candidates`、`cost`、`rounds`、`history`）与审计。派工前它已被写进持久意图，所以能解释“为什么这一个任务被派、当时看的是什么证据”。
+
+观察顺序：先 `automation.mjs decisions --limit 20` 或面板「自动政策」页看决定现状；`dispatched` 就走正常的 `wait`/`get_task` 与独立验收，`blocked` 只读阻塞码，不重试同样的请求。`executing` 或 `outcome_unknown` 时用决定里的 `operationId` 查原操作凭证（get_operation，或决定记录的 `effectOperation`），核对原生是否已收到提示，再决定是否需要人工恢复；不做“再派一次”“换个执行器再试”或按 TTL 释放占用。
+
+决定不是验收证据，也不替代报告、停止证明和独立检查。撤回或到期只影响之后的任务：之前已派出的任务仍按原任务政策与当前限制核对，缺证据照旧阻塞。审计只追加，不修改历史记录。
+
 T6 的 check_task / record_inspection / review_task / accept_task 都是显式写操作，必须带稳定 operationId 与当前 expectedRevision/expectedAttemptId。每次成功后读取返回的新 revision。程序批次只由后端生成；worker 的自报不具备 independent_reviewer 身份。完整语义检查必须使用原约定中声明的 semantic 项；非契约 acceptanceCommands 只作命令要求，不推测自然语言属于语义检查。源码、报告、停止/执行绑定或证据变动后重新检查并新增 review；不改旧记录。GET 与 get_reviews 只读已有事实。
+
+## 报告认证与原生停止字段
+
+仅 needs_review、认证报告与绑定本轮的原生停止证据都存在时验收。核对 taskId、attemptId、sessionId、runtimeSource 与契约执行器一致，以及 executionStatus 的 remoteStopped=true。WorkBuddy 的停止证据是 nativeStoppedAt 且 nativeStopSource 为 `native_idle`（原生会话经检查确认空闲后写入）或 `not_dispatched`（从未被原生领取，含领取前取消）；原生失败路径还须有 nativeFailure 到 stopControl 的完整时间链和至少两次空闲观察。worker 报告的 end_turn/blocked/failed/cancelled 只结束本轮租约，队列取消与 cancellationRequested 只是请求，都不能单独证明停止。DSH 要核对绑定原请求的终态事件：requestId 与 attemptId、sessionId、hostId 三者与快照一致，terminal 带 seq 与时间，rawType 为 `turn/end` 或 type=cancelled 且 rawType=`agent/inbox/spliced`，且 nativeStoppedAt 与该事件时间相等、nativeStopSource=`dsh_terminal_event`；只认事件名称不算。结果文件存在、进程消失或面板显示停止都不算。Codex 不代领、代写或代交成功报告。
+
+检查本次实际增量与相关边界，区分源码检查、Mock、本地浏览器样本和真实环境。基线检查不替代改动后验证；核对命令退出码、证据与当前源码。修改后重跑受影响检查，可信且对应当前修改的验证无需整套重跑。网关能检查所引用记录的状态和哈希，验证覆盖是否足够、功能是否正确仍由 Codex 判断。

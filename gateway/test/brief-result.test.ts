@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { resultForDetail } from "../src/brief-result.js";
 import { TaskStore, type StoredTask } from "../src/task-store.js";
 import type { LocalMessage } from "../src/workbuddy-client.js";
-import { loadConfig } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { DesktopQueue } from "../src/desktop-queue.js";
 import { RunJournal, writePrivateJson } from "../src/run-journal.js";
 
@@ -203,7 +203,7 @@ test("MCP schemas expose optional brief and full still retrieves complete durabl
   const missing = await call("workbuddy_get_task", { taskId: "missing", detail: "brief" });
   assert.equal(missing.ok, false);
   assert.match(missing.error, /Unknown task_id/);
-  const queue = new DesktopQueue({ ...loadConfig(), backend: "desktop-queue", dbFile: store.file, workbuddyConfigDir: directory, runsDir: path.join(directory, "runs") }, () => ({ desktopPid: process.pid }));
+  const queue = new DesktopQueue({ ...loadIsolatedConfig(directory), backend: "desktop-queue", dbFile: store.file, workbuddyConfigDir: directory, runsDir: path.join(directory, "runs") }, () => ({ desktopPid: process.pid }));
   const attemptId = RunJournal.newId();
   store.createOrGet({ taskId: "report-before-idle", messageId: attemptId, objective: "Fixture only", workspace: directory, sessionId: "native-session", state: "queued" });
   store.workspaceProtection.create("report-before-idle", directory, "synthetic-scope", { allowedChanges: [], permittedMetadata: [] }, path.join(directory, "runs"));

@@ -1,11 +1,14 @@
 import crypto from "node:crypto";
 import { AdmissionError } from "./collaboration.js";
 import { desktopExact } from "./desktop-dispatch.js";
+import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
 import type { DesktopControlDraft, DesktopControlKind, DesktopControlReceipt } from "./desktop-control-journal.js";
 
 export interface DesktopControlSnapshot {
   taskId: string; attemptId: string; revision: string; title: string; workspace: string;
   allowedActions: DesktopControlKind[]; remoteStopped: boolean;
+  /** What this process observed, so a refusal can explain itself instead of saying "not allowed". */
+  displayState: string;
   model: string | null; rate: string | null; attempt: number; attemptLimit: number;
   executorId: string; connectionId: string; providerId: string; reasoningEffort: string | null;
   currentReviewId: string | null;
@@ -20,6 +23,8 @@ export interface DesktopControlDependencies {
   receipt(requestId: string): DesktopControlReceipt | null;
   forAttempt(taskId: string, attemptId: string): DesktopControlReceipt[];
   observe?(taskId: string, attemptId: string): Promise<{taskId:string;attemptId:string}>;
+  /** Production sessions set this: a commit without a native confirmation is refused. */
+  requireConfirmation?: boolean;
   now?: () => number;
 }
 const hash=(value: unknown)=>crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -35,7 +40,9 @@ export class DesktopControlSession {
   private readonly previews=new Map<string,DesktopControlPreview>();
   private readonly commits=new Map<string,Promise<DesktopControlReceipt>>();
   private readonly now:()=>number;
-  constructor(private readonly dependencies:DesktopControlDependencies) {this.now=dependencies.now??Date.now;}
+  /** Every identity a control confirmation window displayed, and whether it was spent. */
+  private readonly confirmations:ConfirmationLedger;
+  constructor(private readonly dependencies:DesktopControlDependencies) {this.now=dependencies.now??Date.now;this.confirmations=new ConfirmationLedger(this.now);}
   async preview(input:unknown):Promise<DesktopControlPreview> {
     desktopExact(input,["kind","taskId","attemptId","revision","feedback","reviewId","inspectionFiles","semanticChecks"]);
     const kind=value(input.kind,20) as DesktopControlKind;
@@ -63,15 +70,32 @@ export class DesktopControlSession {
     this.previews.set(draft.requestId,preview);
     return structuredClone(preview);
   }
-  review(requestId:string,digest:string):DesktopControlPreview {
+  /**
+   * Reading the operation the confirmation window is about to show. The reply
+   * carries the identity of that one window; commit must echo it back.
+   */
+  review(requestId:string,digest:string):DesktopControlPreview&{confirmationId:string} {
+    const preview=this.checked(requestId,digest);
+    const confirmation=this.confirmations.issue({action:"control",subject:requestId,digest,taskId:preview.draft.taskId,revision:preview.draft.revision});
+    return {...structuredClone(preview),confirmationId:confirmation.confirmationId};
+  }
+  /** The read-only half of `review`, used before the window exists. */
+  private checked(requestId:string,digest:string):DesktopControlPreview {
     const preview=this.previews.get(requestId);
     if(!preview||preview.digest!==digest)return fail("DRAFT_CHANGED","操作确认已失效，请重新核对。");
     if(Date.parse(preview.expiresAt)<=this.now())return fail("DRAFT_EXPIRED","确认时间已过，请重新核对。");
     return structuredClone(preview);
   }
-  commit(requestId:string,digest:string):Promise<DesktopControlReceipt> {
-    const preview=this.review(requestId,digest);
+  /** The confirmation the window displayed, and whether it was spent. */
+  confirmation(confirmationId:string):DesktopConfirmation|null {return this.confirmations.read(confirmationId);}
+  commit(requestId:string,digest:string,confirmationId?:string):Promise<DesktopControlReceipt> {
     const existing=this.commits.get(requestId);if(existing)return existing;
+    // Checked before anything is queued: a refusal leaves no receipt and no worker.
+    try {this.confirmations.claim(confirmationId,{action:"control",subject:requestId,digest,required:this.dependencies.requireConfirmation===true});}
+    catch(error){return Promise.reject(error);}
+    let preview:DesktopControlPreview;
+    try {preview=this.checked(requestId,digest);} catch(error){return Promise.reject(error);}
+    this.confirmations.consume(requestId);
     const promise=this.commitOnce(preview);this.commits.set(requestId,promise);return promise;
   }
   private async commitOnce(preview:DesktopControlPreview) {
@@ -97,11 +121,11 @@ export class DesktopControlSession {
     return this.dependencies.observe(taskId,attemptId);
   }
   private assertCurrent(snapshot:DesktopControlSnapshot,request:{kind:DesktopControlKind;taskId:string;attemptId:string;revision:string;feedback:string|null;reviewId:string|null}) {
-    if(snapshot.taskId!==request.taskId||snapshot.attemptId!==request.attemptId)return fail("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");
-    if(snapshot.revision!==request.revision)return fail("STALE_REVISION","任务状态已变化，请刷新后重新核对。");
-    if(!snapshot.allowedActions.includes(request.kind))return fail("ACTION_UNAVAILABLE","当前任务状态不允许此操作，请刷新并查看停止与验收状态。");
-    if(request.kind!=="cancel"&&!snapshot.remoteStopped)return fail("STOP_UNCONFIRMED","原生执行尚未确认停止。");
-    if(request.kind==="rework"&&(!snapshot.model||snapshot.attempt>=snapshot.attemptLimit))return fail("BUDGET_EXCEEDED","原模型或剩余轮次无法核实。");
-    if(request.kind==="accept"&&snapshot.currentReviewId!==request.reviewId)return fail("REVIEW_REQUIRED","审查记录已变化，请重新核对。");
+    if(snapshot.taskId!==request.taskId||snapshot.attemptId!==request.attemptId)return fail("STALE_ATTEMPT","任务已进入其他轮次，请刷新详情页后再操作；本轮的新操作要基于当前 attempt 重新发起。");
+    if(snapshot.revision!==request.revision)return fail("STALE_REVISION","任务状态已变化，请刷新后重新核对；不要沿用旧页面上的按钮结果。");
+    if(!snapshot.allowedActions.includes(request.kind))return fail("ACTION_UNAVAILABLE",`当前任务状态不允许此操作（本机观察到 displayState=${snapshot.displayState}，可用操作=${snapshot.allowedActions.length?snapshot.allowedActions.join("/"):"无"}），请刷新并查看停止与验收状态。`);
+    if(request.kind!=="cancel"&&!snapshot.remoteStopped)return fail("STOP_UNCONFIRMED","原生执行尚未确认停止：先取消或等原生侧自己结束，拿到停止证据后再返工/审查/验收；这里不会因超时放行。");
+    if(request.kind==="rework"&&(!snapshot.model||snapshot.attempt>=snapshot.attemptLimit))return fail("BUDGET_EXCEEDED","原模型或剩余轮次无法核实：去任务详情确认当前模型与剩余轮次，或改走新的派工而不是在本轮返工。");
+    if(request.kind==="accept"&&snapshot.currentReviewId!==request.reviewId)return fail("REVIEW_REQUIRED","审查记录已变化，请重新核对：打开最新一份独立审查，确认 reviewId 后再验收。");
   }
 }

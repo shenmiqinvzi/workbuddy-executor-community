@@ -7,14 +7,14 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
-import { loadConfig } from "../src/config.js";
+import { buildIsolatedEnv, loadIsolatedConfig } from "./support/isolated-env.js";
 import { DurableRuns, RunJournal, writePrivateJson } from "../src/run-journal.js";
 import { acquireSessionLease, classifyResult, runWorker, type WorkerTransport } from "../src/run-worker.js";
 
 function fixture(t: { after(fn: () => void): void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wb-worker-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const config = { ...loadConfig(), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "desktop") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs"), workbuddyConfigDir: path.join(dir, "desktop") };
   const id = RunJournal.newId();
   const journal = new RunJournal(config.runsDir, id);
   writePrivateJson(path.join(journal.dir, "request.json"), { attemptId: id, taskId: "test-task", prompt: "Create output", workspace: dir, sessionId: "desktop-test", timeoutSeconds: 5 });
@@ -91,6 +91,31 @@ test("a pending single-action permission can be answered after the MCP client is
   assert.equal(journal.snapshot()?.status, "needs_review");
 });
 
+test("a repeated input request is never satisfied by an earlier answer", async (t) => {
+  const { config, id, journal } = fixture(t);
+  const answers: Array<Record<string, unknown> | undefined> = [];
+  const pending = path.join(journal.dir, "pending-input.json");
+  const params = { options: [{ kind: "allow_once", optionId: "first-edit" }, { kind: "reject_once", optionId: "decline" }] };
+  const transport: WorkerTransport = {
+    async run(_prompt, _sessionId, _timeout, options) {
+      options.onSession({ sessionId: "desktop-test", desktopVisible: true });
+      answers.push(await options.onRequest({ id: 7, method: "session/request_permission", params }));
+      answers.push(await options.onRequest({ id: 7, method: "session/request_permission", params }));
+      return { text: "Finished edit", stopReason: "end_turn" };
+    }, async cancel() {},
+  };
+  const running = runWorker(config.runsDir, id, config, transport);
+  await until(() => journal.snapshot()?.waitingInput === true);
+  new DurableRuns(config).respond(id, "allow_once");
+  // Same request id again: the answer already consumed must not settle it.
+  await until(() => answers.length === 1 && fs.existsSync(pending));
+  new DurableRuns(config).respond(id, "reject_once");
+  await running;
+  assert.deepEqual(answers[0], { outcome: { outcome: "selected", optionId: "first-edit" } });
+  assert.deepEqual(answers[1], { outcome: { outcome: "selected", optionId: "decline" } });
+  assert.deepEqual(fs.readdirSync(journal.dir).filter((name) => name.startsWith("input-")), []);
+});
+
 test("an actual detached worker survives its launcher exiting and writes its final evidence", async (t) => {
   const { dir, config, id, journal } = fixture(t);
   // Only a fixture ACP server is used here. No WorkBuddy application or model is invoked.
@@ -125,14 +150,18 @@ test("an actual detached worker survives its launcher exiting and writes its fin
   fs.rmSync(path.join(journal.dir, "request.json")); // DurableRuns owns initial reservation below.
   const moduleUrl = new URL("../dist/run-journal.js", import.meta.url).href;
   const code = `import {DurableRuns} from ${JSON.stringify(moduleUrl)}; import {loadConfig} from ${JSON.stringify(new URL("../dist/config.js", import.meta.url).href)}; await new DurableRuns(loadConfig()).start(${JSON.stringify(request)});`;
-  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, WORKBUDDY_BACKEND: "desktop-acp", WORKBUDDY_CONFIG_DIR: config.workbuddyConfigDir, WORKBUDDY_DB_FILE: config.dbFile, WORKBUDDY_RUNS_DIR: config.runsDir, WORKBUDDY_ACP_PERMISSION_MODE: "deny" } });
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env: buildIsolatedEnv(config.workbuddyConfigDir, { WORKBUDDY_BACKEND: "desktop-acp", WORKBUDDY_CONFIG_DIR: config.workbuddyConfigDir, WORKBUDDY_DB_FILE: config.dbFile, WORKBUDDY_RUNS_DIR: config.runsDir, WORKBUDDY_ACP_PERMISSION_MODE: "deny" }) });
   const reconnected = new DurableRuns(config);
   try { await until(() => journal.snapshot()?.status === "needs_review"); }
   catch (error) { assert.fail(`${String(error)}; snapshot=${JSON.stringify(journal.snapshot())}; promptCount=${promptCount}`); }
   assert.equal(promptCount, 1);
   assert.notEqual(journal.snapshot()?.pid, process.pid);
   assert.equal(journal.snapshot()?.sessionId, "desktop-test");
-  const messages = reconnected.messages(id);
-  assert.equal(messages.at(-1)?.metadata?.status, "needs_review");
-  assert.equal(messages.at(-1)?.content[0], "Fixture artifact complete");
+  // The worker publishes its terminal status just before it appends the result
+  // event for that status, so wait for the evidence itself instead of assuming
+  // the last event is already written when the status flips.
+  const last = () => reconnected.messages(id).at(-1);
+  try { await until(() => last()?.metadata?.status === "needs_review", 10000); }
+  catch (error) { assert.fail(`${String(error)}; last=${JSON.stringify(last()?.metadata)}`); }
+  assert.equal(last()?.content[0], "Fixture artifact complete");
 });

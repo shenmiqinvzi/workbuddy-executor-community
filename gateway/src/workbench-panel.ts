@@ -1,4 +1,5 @@
-import type { TaskStore } from "./task-store.js";
+import type { StoredAttempt, TaskStore } from "./task-store.js";
+import type { AttemptAdmission } from "./collaboration.js";
 import { readTaskProjection } from "./task-view-reader.js";
 import { stageTaskViewFromProjection, type StageTaskView } from "./task-view-stage.js";
 import { settleDispatch, type DispatchLease } from "./dispatch-settlement.js";
@@ -24,6 +25,44 @@ function withDispatchLease(view: StageTaskView, taskId: string, leaseReader?: (t
 }
 
 /** A separate, additive read DTO. Stage-2 retains its existing meaning. */
+export interface AttemptModelView {
+  attemptId: string; attempt: number; state: string; createdAt: string; deadlineAt: string | null;
+  model: {
+    sessionId: string; modelId: string; selectedModel: string; credits: string | null; observedAt: string;
+    level: "selected"; providerId: string | null; connectionId: string | null; reasoningEffort: string | null;
+  } | null;
+}
+
+/**
+ * One row per attempt, carrying the model observation *that attempt* recorded
+ * when it was admitted. A missing admission stays null: the panel never
+ * borrows the contract's selection, another attempt's observation, or the
+ * newest session in the file. Callers show "unknown" for null, which is not
+ * the same statement as "the model was X".
+ */
+export function projectAttemptModels(
+  attempts: readonly StoredAttempt[], admissions: readonly AttemptAdmission[],
+): AttemptModelView[] {
+  const byAttempt = new Map<string, AttemptAdmission>();
+  for (const admission of admissions) if (!byAttempt.has(admission.attemptId)) byAttempt.set(admission.attemptId, admission);
+  return [...attempts]
+    .sort((left, right) => left.attempt - right.attempt)
+    .map((attempt) => {
+      const admission = byAttempt.get(attempt.attemptId);
+      const model = admission?.model;
+      return {
+        attemptId: attempt.attemptId, attempt: attempt.attempt, state: attempt.state, createdAt: attempt.createdAt,
+        deadlineAt: admission?.deadlineAt ?? null,
+        model: model ? {
+          sessionId: model.sessionId, modelId: model.modelId, selectedModel: model.selectedModel,
+          credits: model.credits ?? null, observedAt: model.observedAt, level: model.level,
+          providerId: model.providerId ?? null, connectionId: model.connectionId ?? null,
+          reasoningEffort: model.reasoningEffort ?? null,
+        } : null,
+      };
+    });
+}
+
 export function readPanelTask(store: TaskStore, runsDir: string, taskId: string, detail = true, leaseReader?: (taskId: string) => DispatchLease | null) {
   if (!taskId || taskId.length > 200) return { ok: false as const, taskId, code: "invalid_task_id", field: "taskId", message: "Use a task identifier from the task list." };
   const projection = readTaskProjection({ store, runsDir }, taskId);
@@ -61,6 +100,16 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
         report: detail && task.report ? { status: task.report.status ?? null, authentication: projection.projection.facts?.report.state ?? "unknown", text: task.report.rawText.slice(0, 64000), truncated: task.report.rawText.length > 64000 } : null,
       },
       reviews: detail ? reviews : null,
+      // Independent command evidence stays machine-readable: the exit code and
+      // cleanup fact are shown next to the check instead of hiding inside a
+      // record file the operator would have to find and parse by hand.
+      commandChecks: detail ? (() => { try { return store.reviews.commands(taskId); } catch { return null; } })() : null,
+      // Per-attempt model observations, read back from what each attempt
+      // recorded. Null means no observation was stored: the panel says unknown
+      // rather than repeating the session-level or contract-level model.
+      attemptModels: detail ? (() => {
+        try { return projectAttemptModels(store.listAttempts(taskId), store.collaboration.listAttemptAdmissions(taskId)); } catch { return null; }
+      })() : null,
       reviewsTruncated: detail && saved.length > 50,
       reviewMeaning: "stored_acceptance_snapshot" as const,
     };

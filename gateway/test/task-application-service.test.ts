@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadConfig } from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskCoordinator, runEvidenceDigestOf } from "../src/coordinator.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
+import { commandSpec } from "./support/command-spec.js";
 import { TaskStore } from "../src/task-store.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
 import { reportDigest } from "../src/report-authentication.js";
@@ -27,7 +28,7 @@ class SnapshotClient extends WorkBuddyClient {
 
 test("two service instances reuse one task identity and dispatch only once", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-task-service-send-"));
-  const config = { ...loadConfig(), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-acp" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
   const firstStore = new TaskStore(config.dbFile);
   const secondStore = new TaskStore(config.dbFile);
   t.after(() => { secondStore.close(); firstStore.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -44,7 +45,7 @@ test("two service instances reuse one task identity and dispatch only once", asy
 
 test("separate entry point services agree and never offer review actions before matching stop proof", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-task-service-"));
-  const config = { ...loadConfig(), backend: "desktop-queue" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
+  const config = { ...loadIsolatedConfig(dir), backend: "desktop-queue" as const, dbFile: path.join(dir, "tasks.sqlite"), runsDir: path.join(dir, "runs") };
   const firstStore = new TaskStore(config.dbFile);
   const secondStore = new TaskStore(config.dbFile);
   t.after(() => { secondStore.close(); firstStore.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -635,7 +636,7 @@ function lifecycleFixture(t: { after: (fn: () => void) => void }) {
 
 test("the sync lifecycle records contract events in order, folds native stop proof into the revision and keeps cancelled tasks mirroring evidence (T2-R1/R2/R3)", async t => {
   const f = lifecycleFixture(t);
-  const sent = await f.coordinator.send({ model: "synthetic-user-choice", taskId: "lifecycle", objective: "drive the full lifecycle", workspace: f.dir, sessionId: "session-stage-1", constraints: ["keep scope"], acceptanceCommands: ["run check"], scope: { allowedChanges: ["out.mp4"], permittedMetadata: [] } });
+  const sent = await f.coordinator.send({ model: "synthetic-user-choice", taskId: "lifecycle", objective: "drive the full lifecycle", workspace: f.dir, sessionId: "session-stage-1", constraints: ["keep scope"], acceptanceCommands: [commandSpec(f.dir, { args: ["-p", "'run check'"] })], scope: { allowedChanges: ["out.mp4"], permittedMetadata: [] } });
   assert.ok(sent, "dispatch must return a result");
   assert.equal(sent.created, true);
   const taskId = "lifecycle";

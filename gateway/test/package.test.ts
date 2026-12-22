@@ -4,8 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { readZip } from "./support/read-zip.mjs";
-import { assertSafeContent, collectReleaseFiles, createPackage, createSkillPackage } from "../scripts/package.mjs";
+import { MIRRORED_DOCS, assertBuildIsFresh, assertSafeContent, collectReleaseFiles, createPackage, createSkillPackage } from "../scripts/package.mjs";
 import { createDesktopPackage } from "../scripts/package-desktop.mjs";
 
 
@@ -74,9 +75,25 @@ async function fixture() {
   }
   for (const name of ["operation-recovery", "recovery-console", "recovery-cli", "run-evidence"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; }
   files["bin/workbuddy-recovery.cmd"] = "@echo off\n"; files["docs/OPERATION_RECOVERY.md"] = "Recovery guide\n";
+  files["docs/DUAL_EXECUTOR.md"] = "# Dual executor\n";
+  files["src/master-tasks.ts"] = "export {};\n";
+  files["dist/master-tasks.js"] = "export {};\n";
   files["src/workspace-protection.ts"] = "export {};\n"; files["dist/workspace-protection.js"] = "export {};\n"; files["dist/workspace-protection.d.ts"] = "export {};\n";
   files["scripts/dsh-host-check.mjs"] = "// isolated host verification fixture\n";
-  for (const name of ["dsh-bindings", "dsh-client", "dsh-coordinator", "dsh-runtime", "dsh-rate-verifier", "dsh-inspect"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
+  files["scripts/plan.mjs"] = "// local plan authorization fixture\n";
+  files["scripts/resource-source-acceptance.mjs"] = "// read-only real-source acceptance fixture\n";
+  for (const name of ["candidate-installation", "delivery-baseline", "live-acceptance-fixture", "automation", "dual-executor", "service-control", "master-tasks"]) files[`scripts/${name}.mjs`] = "// read-only delivery tool fixture\n";
+  for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"], ["dist", "d.ts"]]) files[`${prefix}/installation-readiness.${suffix}`] = "export {};\n";
+  // The installed candidate diagnoses itself and bootstraps its own dependencies,
+  // so both entry points and their sources are part of the release contract.
+  files["scripts/readiness.mjs"] = "// read-only readiness fixture\n";
+  files["scripts/bootstrap.mjs"] = "// bounded bootstrap fixture\n";
+  // The first-run guidance points at this initializer, so it ships with the release.
+  files["scripts/init-state.mjs"] = "// task database initializer fixture\n";
+  for (const name of ["readiness", "installation-bootstrap"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
+  for (const name of ["installation-dependencies", "installation-rollback"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"], ["dist", "d.ts"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
+  for (const name of ["automation", "automation-http", "automation-cli"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
+  for (const name of ["dsh-bindings", "dsh-client", "dsh-coordinator", "dsh-runtime", "dsh-rate-verifier", "dsh-inspect", "plan"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
   for (const name of ["desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
   for (const name of ["contracts", "store", "workbuddy", "engine", "http", "client", "ui", "cli", "mcp"]) {
     files[`src/platform/${name}.ts`] = "export {};\n";
@@ -85,13 +102,13 @@ async function fixture() {
   }
   for (const name of ["bin/agent-hub", "bin/agent-hub-mcp", "docs/AGENT_HUB.md", "docs/AGENT_HUB_DESIGN.md"]) files[name] = "fixture\n";
   files["data/platform/api-token"] = "private platform token fixture\n";
-  for(const name of ["WINDOWS_ENV.example","RESTORE.md","scripts/zip.mjs","scripts/verify-release.mjs","scripts/setup.mjs","scripts/doctor.mjs","scripts/deployment-check.mjs","scripts/workbuddy-inspect.mjs","bin/workbuddy-gateway.cmd","docs/INSTALL_WINDOWS.md","docs/DEPLOYMENT_ACCEPTANCE.md","test/support/typescript-loader.mjs","test/support/read-zip.mjs","test/support/selected-model-client.ts",
+  for(const name of ["WINDOWS_ENV.example","RESTORE.md","scripts/zip.mjs","scripts/verify-release.mjs","scripts/setup.mjs","scripts/doctor.mjs","scripts/deployment-check.mjs","scripts/schema-report.mjs","scripts/workbuddy-inspect.mjs","bin/workbuddy-gateway.cmd","docs/INSTALL_WINDOWS.md","docs/DEPLOYMENT_ACCEPTANCE.md","test/support/typescript-loader.mjs","test/support/read-zip.mjs","test/support/selected-model-client.ts",
     ...["deployment-paths","deployment-safety","deployment-acceptance","setup","doctor","inspect-task"].flatMap(name=>[`src/${name}.ts`,`dist/${name}.js`])])files[name]="fixture\n";
   files["dist/platform/client.d.ts"] = "export {};\n";
   for (const name of ["index.mjs", "adapter.mjs", "events.mjs", "transport.mjs", "private-path.mjs", "private-path.d.mts", "package.json", "cordis.patch.yml", "README.md", "test/adapter.test.mjs", "test/events.test.mjs", "test/transport.test.mjs"]) files[`deepseek-plugin/${name}`] = "fixture\n";
-  for (const name of ["index.html", "style.css", "app.mjs", "model.mjs", "task-link.mjs", "dispatch.mjs", "dispatch.css", "attention.mjs", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
+  for (const name of ["index.html", "master-view.mjs", "master-view.css", "style.css", "app.mjs", "auto-refresh.mjs", "resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css", "model.mjs", "task-link.mjs", "dispatch.mjs", "plan-reference.mjs", "dispatch.css", "attention.mjs", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "statistics.mjs", "statistics.css", "productivity.mjs", "productivity.css", "automation.mjs", "automation.css", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
   for (const name of ["workbench-assets", "workbench-panel"]) for (const suffix of ["src/", "dist/"]) files[`${suffix}${name}.${suffix === "src/" ? "ts" : "js"}`] = "export {};\n";
-  for (const name of ["WorkBuddy.Workbench.csproj","Program.cs","DesktopPolicy.cs","DesktopCommands.cs","DesktopControlPolicy.cs","app.manifest","workbench.ico","packages.lock.json","WEBVIEW2-LICENSE.txt","test/PolicyTests.csproj","test/Program.cs"]) files[`desktop/${name}`] = "synthetic desktop source fixture\n";
+  for (const name of ["WorkBuddy.Workbench.csproj","Program.cs","ConfirmationController.cs","DesktopProductivityConfirmation.cs","DesktopPolicy.cs","DesktopCommands.cs","DesktopControlPolicy.cs","StartupProgress.cs","GatewayDependencies.cs","app.manifest","workbench.ico","packages.lock.json","WEBVIEW2-LICENSE.txt","test/PolicyTests.csproj","test/Program.cs"]) files[`desktop/${name}`] = "synthetic desktop source fixture\n";
   for (const name of ["build-desktop", "open-workbench", "open-workbench-router", "workbench-desktop-host", "workbench-desktop-commands", "workbench-dispatch-worker", "workbench-control-worker", "workbench-read-store", "package-desktop"]) files[`scripts/${name}.mjs`] = "export {};\n";
   files["desktop/app/private.dll"] = "must not enter the source gateway archive";
   files["workbench/private-notes.mjs"] = "private notes that must not ship\n";
@@ -99,6 +116,14 @@ async function fixture() {
     const target = path.join(source, name);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content);
+  }
+  // The acceptance inputs live beside the gateway in a real checkout, so the release
+  // mirrors them from the parent directory. The fixture keeps that shape instead of
+  // growing a second copy inside the gateway tree.
+  for (const name of ["docs/ACCEPTANCE.md", "docs/FRONTEND_TASK_PANEL_DESIGN.md", "docs/forward/ACCEPTANCE_MATRIX.md", "docs/forward/SCENARIO_INDEX.md"]) {
+    const target = path.join(root, name);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, `# mirrored fixture ${name}\n`);
   }
   return { root, source, output };
 }
@@ -113,6 +138,7 @@ test("release archive uses a file allowlist and hashes every included file", asy
     for(const name of ["WINDOWS_ENV.example","scripts/setup.mjs","scripts/doctor.mjs","scripts/deployment-check.mjs","scripts/zip.mjs","bin/workbuddy-gateway.cmd","docs/INSTALL_WINDOWS.md","docs/DEPLOYMENT_ACCEPTANCE.md"])assert.ok(selected.includes(name),name);
     assert.ok(selected.includes(".env.example"));
     assert.ok(selected.includes("docs/CODEX_WORKFLOW.md"));
+    assert.ok(selected.includes("scripts/resource-source-acceptance.mjs"), "the read-only real-source acceptance tool must ship with the gateway");
     assert.ok(selected.includes("bin/workbuddy-worker"));
     assert.ok(selected.includes("dist/desktop-worker-cli.js"));
     for (const filename of ["bin/workbuddy-service", "dist/persistent-service.js", "dist/service-cli.js", "dist/native-desktop-trigger.js"]) assert.ok(selected.includes(filename));
@@ -123,6 +149,7 @@ test("release archive uses a file allowlist and hashes every included file", asy
     for (const file of ["workbench/index.html", "workbench/fonts/plex-sans.woff2", "workbench/fonts/ibmplexsans-OFL.txt", "dist/workbench-assets.js", "dist/workbench-panel.js"]) assert.ok(selected.includes(file), file);
     for (const file of ["workbench/controls.mjs", "workbench/controls.css", "workbench/attention.mjs", "scripts/workbench-control-worker.mjs", "dist/desktop-control-runtime.js"]) assert.ok(selected.includes(file), file);
     assert.ok(!selected.includes("workbench/private-notes.mjs"));
+  assert.ok(selected.includes("workbench/plan-reference.mjs"));
     assert.ok(!selected.includes("desktop/app/private.dll"));
     assert.ok(selected.includes("scripts/workbench-read-store.mjs"));
     assert.ok(selected.includes("desktop/packages.lock.json"));
@@ -136,11 +163,13 @@ test("release archive uses a file allowlist and hashes every included file", asy
     const listing = [...(await readZip(result.archive)).keys()];
     const prefix = "codex-workbuddy-gateway-v0.2.0/";
     const files = listing.filter((name) => name && !name.endsWith("/")).map((name) => name.slice(prefix.length));
-    assert.deepEqual(files.sort(), [...selected, "RELEASE_MANIFEST.json"].sort());
+    // The archive also mirrors the design documents the matrix reads from beside the gateway.
+    assert.deepEqual(files.sort(), [...selected, ...MIRRORED_DOCS, "RELEASE_MANIFEST.json"].sort());
     const manifest = JSON.parse(await fs.readFile(result.manifest, "utf8"));
     assert.equal(manifest.videoAcceptance, "pending_user_verification");
     for (const entry of manifest.files) {
-      const bytes = await fs.readFile(path.join(value.source, entry.path));
+      const origin = MIRRORED_DOCS.includes(entry.path) ? value.root : value.source;
+      const bytes = await fs.readFile(path.join(origin, entry.path));
       assert.equal(entry.sha256, crypto.createHash("sha256").update(bytes).digest("hex"));
       assert.equal(entry.bytes, bytes.length);
     }
@@ -160,6 +189,19 @@ test("release collection requires the persistent service wrapper and complete na
       const content = await fs.readFile(filename);
       await fs.rm(filename);
       await assert.rejects(collectReleaseFiles(value.source), new RegExp(`Missing release file ${relative.replaceAll(".", "\\.")}`));
+      await fs.writeFile(filename, content);
+    }
+  } finally { await fs.rm(value.root, { recursive: true, force: true }); }
+});
+
+test("each resource page asset is required in a release", async () => {
+  const value = await fixture();
+  try {
+    for (const name of ["resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css"]) {
+      const filename = path.join(value.source, "workbench", name);
+      const content = await fs.readFile(filename);
+      await fs.rm(filename);
+      await assert.rejects(collectReleaseFiles(value.source), /Missing release file workbench\/resources/);
       await fs.writeFile(filename, content);
     }
   } finally { await fs.rm(value.root, { recursive: true, force: true }); }
@@ -198,6 +240,28 @@ test("standalone Harness skill archive includes instructions only and refuses un
     assert.equal(result.sha256, crypto.createHash("sha256").update(await fs.readFile(result.archive)).digest("hex"));
     await assert.rejects(createSkillPackage(value.source, value.output, "0.5.0", "unrelated"), /Unknown distributable skill/);
   } finally { await fs.rm(value.root, { recursive: true, force: true }); }
+});
+
+test("every fixture a shipped test imports travels with it", async () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const gateway = path.dirname(here);
+  const selected = new Set(await collectReleaseFiles(gateway));
+  const tests = (await fs.readdir(here)).filter(name => name.endsWith(".test.ts"));
+  assert.ok(tests.length > 50, "the suite is larger than a handful of files");
+  const missing: string[] = [];
+  for (const name of tests) {
+    if (!selected.has(`test/${name}`)) continue; // this file is not shipped either
+    const body = await fs.readFile(path.join(here, name), "utf8");
+    for (const match of body.matchAll(/from "\.\/support\/([A-Za-z0-9._-]+)"/g)) {
+      // TypeScript sources import the emitted name; the file on disk carries the source
+      // extension, so both spellings count as the same fixture.
+      const specifier = match[1] ?? "";
+      const head = specifier.replace(/\.(?:js|mjs|ts)$/, "");
+      const candidates = [`test/support/${head}.ts`, `test/support/${head}.mjs`, `test/support/${specifier}`];
+      if (!candidates.some(candidate => selected.has(candidate))) missing.push(`${name} -> test/support/${head}`);
+    }
+  }
+  assert.deepEqual(missing, [], "a test that ships must be able to resolve its own fixture");
 });
 
 test("release collection rejects symlinks so files cannot escape the allowlist", async () => {
@@ -267,5 +331,31 @@ test("desktop ZIP includes only fixed native artifacts and omits profiles and un
       assert.equal(crypto.createHash("sha256").update(data).digest("hex"), entry.sha256);
     }
     await assert.rejects(createDesktopPackage(value.source, value.output, "0.0.0-test"), /replace/);
+  } finally { await fs.rm(value.root, { recursive: true, force: true }); }
+});
+
+test("a stale dist is refused before anything is zipped", async () => {
+  const value = await fixture();
+  try {
+    // The freshness floor ignores tiny fixtures, so this case has to look like a real tree.
+    await fs.mkdir(path.join(value.source, "src/generated"), { recursive: true });
+    await fs.mkdir(path.join(value.source, "dist/generated"), { recursive: true });
+    for (let index = 0; index < 60; index += 1) {
+      await fs.writeFile(path.join(value.source, `src/generated/module-${index}.ts`), "export {};\n");
+      await fs.writeFile(path.join(value.source, `dist/generated/module-${index}.js`), "export {};\n");
+    }
+    const stamp = new Date(Date.now() - 60_000);
+    await fs.utimes(path.join(value.source, "dist/generated/module-0.js"), stamp, stamp);
+    await assert.rejects(assertBuildIsFresh(value.source), /dist is older than src; run npm run build before packaging/);
+    const fresh = new Date();
+    const touch = async (dir: string): Promise<void> => {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const target = path.join(dir, entry.name);
+        if (entry.isDirectory()) await touch(target);
+        else await fs.utimes(target, fresh, fresh);
+      }
+    };
+    await touch(path.join(value.source, "dist"));
+    await assert.doesNotReject(assertBuildIsFresh(value.source));
   } finally { await fs.rm(value.root, { recursive: true, force: true }); }
 });

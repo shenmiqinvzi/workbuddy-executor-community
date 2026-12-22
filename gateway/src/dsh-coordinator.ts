@@ -5,11 +5,14 @@ import type { DshBinding } from "./dsh-bindings.js";
 import type { DshTransport, DshSelection, DshSession } from "./dsh-client.js";
 import type { ExecutionSelection } from "./task-contract.js";
 import { validateSupportedTaskContract } from "./task-contract.js";
+import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { AdmissionError, defaultModelPolicy, enforceModelPolicy, type ModelObservation } from "./collaboration.js";
 import { RunJournal, hasNativeStopEvidence, type RunSnapshot, writePrivateJson } from "./run-journal.js";
 import { parseReport, runEvidenceDigestOf } from "./coordinator.js";
 import { reportDigest } from "./report-authentication.js";
 import { DeepSeekRpcError } from "./deepseek-client.js";
+import { recordRequestObservation } from "./usage-attribution.js";
+import { harnessEventLikes, recordHarnessToolCalls, type HarnessEventLike } from "./statistics-harness-calls.js";
 import { readTaskProjection } from "./task-view-reader.js";
 
 import type { OperationOptions, OperationRecord } from "./operation-admission.js";
@@ -28,6 +31,9 @@ const selection = (e: ExecutionSelection): DshSelection => ({ providerId: e.prov
 /** Shared TaskStore owns business state. The transport owns native sessions,
  * durable request events and cancellation. No workflow/Reviewer is created. */
 export class DshTaskCoordinator {
+  /** `tool/call` starts whose result has not arrived yet, per attempt: a call can
+   *  begin in one observed page and finish in the next. */
+  private readonly openToolCalls = new Map<string, HarnessEventLike[]>();
   constructor(readonly store: TaskStore, readonly client: DshTransport, readonly runsDir: string, private readonly observeRate?: DshRateObserver) {}
   policy() { return this.store.collaboration.currentPolicy(defaultModelPolicy()); }
   owns(taskId: string) { return !!this.store.dshBindings.forTask(taskId); }
@@ -89,6 +95,11 @@ export class DshTaskCoordinator {
     }
     const policy = this.policy(), admission = this.store.collaboration.prepare(contract, contractHash, policy, "dsh");
     if (input.workspace !== undefined && fs.realpathSync.native(input.workspace) !== admission.workspace.realPath) return fail("WORKSPACE_CONFLICT", "The supplied workspace differs from its immutable contract.");
+    // Shared product admission: a command check is a CommandSpec document, never a
+    // shell line. This runs after the read-only plan/workspace resolution and before
+    // the scope baseline, model selection, prompt or any task/attempt row.
+    const rejectedCheck = admitContractCommandChecks(contract.requiredChecks, admission.workspace.realPath);
+    if (rejectedCheck) return fail(rejectedCheck.code, commandSpecAdmissionMessage(rejectedCheck));
     const hostId = this.client.resolveHostId(input.hostId ?? contract.execution.connectionId);
     this.store.workspaceProtection.create(contract.taskId, admission.workspace.realPath, contractHash, contract.scope, this.runsDir);
     const scopeGuard = this.store.workspaceProtection.guard(contract.taskId);
@@ -149,6 +160,29 @@ export class DshTaskCoordinator {
       const result = await this.client.prompt({ hostId: binding.hostId, sessionId: binding.sessionId, requestId: binding.requestId, expectedSelection: expected,
         text: `Task ${task.taskId}; attempt ${binding.attemptId}.\n${task.objective}\n${(task.constraints ?? []).join("\n")}\n${scopeInstructions}\nRequired checks: ${JSON.stringify(task.acceptanceCommands ?? [])}\nDeadline: ${deadline}. Do not extend or auto-retry. Use bounded foreground tools only; do not create background jobs, subagents or codex_workflow requests. Resolve permissions in the native UI; do not change permission policies. Return actual changes, checks and limitations; wait for independent review.${feedback ? `\nReview feedback: ${feedback}` : ""}` });
       if (result.requestId !== binding.requestId || result.accepted !== true) throw Error("unconfirmed");
+      // The upstream accepted the request, so the request itself is a real
+      // observation. What it cost is not: this harness publishes no token or
+      // credit amount, so every ledger row says `unavailable` with a null value
+      // instead of a zero that would read as "free". A ledger fault must never
+      // turn an accepted dispatch into an uncertain one, so it is contained
+      // here and stays visible as a coverage gap rather than a silent success.
+      try {
+        // A rework is a second request against the same task, so the ledger has
+        // to say which request it retries. `task` is the snapshot taken before
+        // this attempt was reserved: its attempt id names the previous request,
+        // and only a DSH binding can supply a request id the ledger already
+        // holds. A first attempt states `null` rather than pointing at itself.
+        const previous = task.attemptId ? this.store.dshBindings.get(task.attemptId) : undefined;
+        recordRequestObservation(this.store.usage, {
+          requestId: binding.requestId, taskId: task.taskId, attemptId: binding.attemptId,
+          sessionId: binding.sessionId, executorId: "dsh", runtimeSource: "dsh",
+          connectionId: binding.execution.connectionId ?? null, providerId: binding.execution.providerId ?? null,
+          modelId: binding.execution.modelId ?? null, reasoningEffort: binding.execution.reasoningEffort ?? null,
+          role: "worker", occurredAt: new Date().toISOString(), scopeKind: "unverified",
+          retryOf: previous && previous.requestId !== binding.requestId ? previous.requestId : null,
+          retryIndex: previous && previous.requestId !== binding.requestId ? (task.attempt ?? 1) : 0,
+        }, "dsh", new Date());
+      } catch { /* keep the accepted dispatch; the missing row shows up as unrecorded coverage */ }
       this.store.atomic(() => {
         const current = this.store.dshBindings.get(binding.attemptId)!;
         if (current.runOpen) this.store.dshBindings.update({ ...current, dispatch: "accepted", ...(result.turnId ? { turnId: result.turnId } : {}) });
@@ -197,6 +231,17 @@ export class DshTaskCoordinator {
       if (snapshot?.taskId !== taskId || snapshot.attemptId !== binding.attemptId || snapshot.sessionId !== binding.sessionId || snapshot.driver !== "dsh") return fail("CONTRACT_INTEGRITY", "DSH run evidence belongs to another binding.");
       const reserved = this.store.collaboration.getAttempt(binding.attemptId);
       if (!reserved || reserved.taskId !== taskId || snapshot.deadline !== reserved.deadlineAt || snapshot.dsh?.hostId !== binding.hostId || snapshot.dsh.requestId !== binding.requestId) return fail("CONTRACT_INTEGRITY", "DSH evidence differs from its immutable request or deadline reservation.");
+      // A continuation turn reuses the persisted request header instead of emitting
+      // one of its own, so its configuration is only provable through the native
+      // header sequence the bridge recorded when this requestId was admitted. That
+      // anchor names an event that already exists in the session, and it is used
+      // only when this request produced no header of its own: a native header in
+      // the stream always wins, and absence of both still blocks the report.
+      const bridged = page.modelEvidence;
+      if (bridged && bridged.requestId === binding.requestId && Number.isSafeInteger(bridged.headerSeq) && bridged.headerSeq >= 0 && bridged.headerSeq <= page.cursor && typeof bridged.providerId === "string" && typeof bridged.modelId === "string" && (bridged.reasoningEffort == null || typeof bridged.reasoningEffort === "string") && !snapshot.dsh?.effectiveModel && page.events.every(event => event.rawType !== "request/header")) {
+        snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: bridged.providerId, modelId: bridged.modelId, reasoningEffort: bridged.reasoningEffort ?? null, seq: bridged.headerSeq, requestId: binding.requestId } };
+        this.store.appendTaskEvent({ taskId, attemptId: binding.attemptId, type: "native_request_observed", occurredAt: new Date().toISOString(), observedAt: new Date().toISOString(), actor: "dsh", payload: { requestId: binding.requestId, modelEvidenceSource: "bridge/persisted-request-header", nativeHeaderSeq: bridged.headerSeq, effectiveModel: snapshot.dsh.effectiveModel }, sourceRef: `${binding.attemptId}:dsh:header:${bridged.headerSeq}` });
+      }
       for (const event of page.events) {
         if (current.turnId && event.turnId && current.turnId !== event.turnId) return fail("SOURCE_IDENTITY_MISMATCH", "The event belongs to a different native turn.");
         this.store.workspaceProtection.observeToolCall(taskId, binding.attemptId, event.rawType, event.data, `${binding.attemptId}:dsh:${event.seq}`);
@@ -205,9 +250,15 @@ export class DshTaskCoordinator {
         const patch: TaskUpdate = {};
         if (event.type === "started") { patch.state = "working"; snapshot.status = "working"; if (event.turnId) current = { ...current, turnId: event.turnId }; }
         if (event.type === "waiting_input") { patch.state = "blocked"; patch.inputRequested = true; patch.blockingReason = "DSH requires user input in its native UI."; snapshot.waitingInput = true; }
-        if (config && typeof config.provider === "string" && typeof config.model === "string" && (config.reasoningEffort == null || typeof config.reasoningEffort === "string")) snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: config.provider, modelId: config.model, reasoningEffort: config.reasoningEffort ?? null, seq: event.seq } };
+        if (config && typeof config.provider === "string" && typeof config.model === "string" && (config.reasoningEffort == null || typeof config.reasoningEffort === "string")) snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: config.provider, modelId: config.model, reasoningEffort: config.reasoningEffort ?? null, seq: event.seq, requestId: event.requestId } };
         const effective = snapshot.dsh?.effectiveModel;
-        const modelMatches = same(effective, selection(binding.execution));
+        // The Harness emits `request/header` for the request that opened the
+        // model, not for every continuation turn, so a stopped attempt may carry
+        // no model evidence at all. Absence is not proof of the selection: a
+        // report is authenticated only when this request produced its own
+        // header, and that header names the immutable selection.
+        const effectiveBelongsToRequest = Boolean(effective && effective.requestId === binding.requestId);
+        const modelMatches = effectiveBelongsToRequest && same(effective!, selection(binding.execution));
         if (effective && !modelMatches) {
           patch.state = "blocked"; patch.blockingReason = "The native request model differs from its immutable selection."; snapshot.error = "model_binding_drift"; snapshot.status = "blocked";
           if (!observeOnly && !current.cancelRequested) { current = { ...current, cancelRequested: true }; cancelOriginal = true; }
@@ -224,10 +275,26 @@ export class DshTaskCoordinator {
             snapshot.text = event.text; snapshot.artifacts = []; snapshot.reportDigest = reportDigest({ status: "completed", text: event.text!, artifacts: [] });
             snapshot.reportAuthentication = { formatVersion: 2, taskId, attemptId: binding.attemptId, sessionId: binding.sessionId, runtimeSource: "dsh", reportedStatus: "completed", reportDigest: snapshot.reportDigest, authenticatedAt: new Date().toISOString(), dshProvenance: { hostId: binding.hostId, requestId: binding.requestId, eventSeq: event.seq } };
             patch.report = parseReport(event.text!); patch.artifacts = []; patch.blockingReason = null;
-          } else patch.blockingReason = current.cancelRequested ? "Cancellation confirmed by the original native event." : "DSH stopped without a verified successful report and matching request model.";
+          } else patch.blockingReason = current.cancelRequested ? "Cancellation confirmed by the original native event." : effective ? "The native request model differs from its immutable selection." : "DSH stopped without request-level model evidence for this request; the turn cannot be authenticated as the immutable selection.";
         }
         if (Object.keys(patch).length) this.store.updateAttempt(taskId, binding.attemptId, patch);
         this.store.appendTaskEvent({ taskId, attemptId: binding.attemptId, type: config ? "native_request_observed" : `dsh_${event.type}`, occurredAt: event.timestamp ?? new Date().toISOString(), observedAt: new Date().toISOString(), actor: "dsh", payload: { nativeEventSeq: event.seq, requestId: binding.requestId, rawType: event.rawType ?? null, ...(event.text ? { text: event.text } : {}), ...(config ? { effectiveModel: snapshot.dsh?.effectiveModel ?? null } : {}) }, sourceRef: `${binding.attemptId}:dsh:${event.seq}` });
+      }
+      // The page above has already been proven to belong to this request, in
+      // order and inside its cursor, so only observable tool traffic reaches the
+      // ledger here. A read-only observer writes nothing: observing must not
+      // create task events. `final` is true only once no further event can
+      // arrive, which is what lets an unpaired call be recorded as unknown
+      // rather than as a finished success.
+      if (!observeOnly && page.events.length > 0) {
+        const written = recordHarnessToolCalls(this.store, {
+          identity: { taskId, attemptId: binding.attemptId, executorId: "dsh", role: "worker" },
+          events: harnessEventLikes(page.events),
+          carry: this.openToolCalls.get(binding.attemptId) ?? [],
+          final: !current.runOpen,
+        });
+        if (written.open.length) this.openToolCalls.set(binding.attemptId, written.open);
+        else this.openToolCalls.delete(binding.attemptId);
       }
       if (!observeOnly && current.runOpen && !current.cancelRequested && Date.parse(snapshot.deadline ?? "") <= Date.now()) {
         current = { ...current, cancelRequested: true }; cancelOriginal = true;
@@ -251,11 +318,35 @@ export class DshTaskCoordinator {
   }
   private requestCancellation(taskId:string,reason?:string) {
     const task=this.task(taskId),binding=this.binding(taskId);
-    if (!binding.runOpen || task.state === "accepted") return {task,binding,send:false};
+    if (task.state === "accepted" || task.state === "cancelled") return {task,binding,send:false};
+    if (!binding.runOpen) {
+      // The original native request already reached its terminal event, so
+      // there is nothing left to cancel: close the workflow instead. Refusing
+      // here used to leave a blocked original at state "blocked" with no
+      // task_closed event, which keeps the one shared capacity slot for good
+      // (F-CAP-2). The stop proof still has to exist; only then is the close
+      // recorded and the slot released.
+      const closed = this.closeStoppedOriginal(taskId, reason);
+      return {task:closed,binding,send:false};
+    }
     this.store.dshBindings.update({ ...binding, cancelRequested: true });
     this.store.update(taskId, { cancelNote: reason ?? "Cancellation requested", state: "cancelled" });
     if (task.attemptId) { const journal = new RunJournal(this.runsDir, task.attemptId); journal.cancel("operator"); this.fold(taskId, journal); }
     return {task,binding,send:true};
+  }
+  /** Close an original workflow whose native request already stopped unverified. */
+  private closeStoppedOriginal(taskId:string,reason?:string) {
+    const task=this.task(taskId),attemptId=task.attemptId;
+    if (!attemptId) return task;
+    const snapshot = new RunJournal(this.runsDir, attemptId).snapshot();
+    if (!hasNativeStopEvidence(snapshot)) return task;
+    this.store.update(taskId, { cancelNote: reason ?? "Cancellation requested", state: "cancelled" });
+    const journal = new RunJournal(this.runsDir, attemptId); journal.cancel("operator"); this.fold(taskId, journal);
+    const events = this.store.listTaskEvents(taskId, { limit: 500 }).events;
+    if (!events.some(event => event.type === "task_closed" && event.attemptId === attemptId)) {
+      this.store.appendTaskEvent({ taskId, attemptId, type: "task_closed", occurredAt: snapshot?.nativeStoppedAt ?? new Date().toISOString(), observedAt: new Date().toISOString(), actor: "operator", payload: { closedAs: "cancelled", closure: "stopped_without_report", reason: reason ?? null }, sourceRef: `${attemptId}:task_closed` });
+    }
+    return this.task(taskId);
   }
   cancelCurrent(input:{taskId:string;expectedRevision:string;expectedAttemptId:string;reason?:string}) {
     if(!input.expectedRevision||!input.expectedAttemptId||(input.reason!==undefined&&(typeof input.reason!=="string"||input.reason.length>500)))return fail("INVALID_OPERATION","A current revision, attempt and bounded reason are required.");

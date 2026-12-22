@@ -33,6 +33,12 @@ export class HttpSource {
         body.tasks = body.tasks.map(item => validateRecord(item) || item?.ok === false && typeof item.taskId === 'string' ? item : { ok: false, taskId: typeof item?.taskId === 'string' ? item.taskId : 'unknown-record', code: 'INVALID_RECORD', message: '任务数据结构不完整。' });
         return body;
     }
+    async recent(signal) {
+        const body = await this.read('/workbench/v1/panel/tasks?limit=50&recent=1', signal);
+        if (body.schemaVersion !== 'workbuddy-executor/panel-1' || !Array.isArray(body.tasks)) throw new SourceError('UNSUPPORTED_SCHEMA', '最新任务快照不可用。');
+        body.tasks = body.tasks.map(item => validateRecord(item) || item?.ok === false && typeof item.taskId === 'string' ? item : { ok: false, taskId: typeof item?.taskId === 'string' ? item.taskId : 'unknown-record', code: 'INVALID_RECORD', message: '任务数据结构不完整。' });
+        return body;
+    }
     async task(id, signal) { const body = await this.read('/workbench/v1/panel/tasks/' + encodeURIComponent(id), signal); if (!validateRecord(body) || !Array.isArray(body.reviews) || body.schemaVersion !== 'workbuddy-executor/panel-1' || body.taskId !== id)
         throw new SourceError('INVALID_RECORD', '任务详情与请求身份不一致。'); return body; }
     async events(id, after = 0, signal) { const body = await this.read('/workbench/v1/tasks/' + encodeURIComponent(id) + '/events?limit=100&afterEventId=' + after, signal); if (!Array.isArray(body.events) || !Number.isSafeInteger(body.nextEventId) || body.nextEventId < after || !body.events.every(e => e && e.taskId === id && Number.isSafeInteger(e.eventId) && e.eventId > after && e.eventId <= body.nextEventId && typeof e.type === 'string'))

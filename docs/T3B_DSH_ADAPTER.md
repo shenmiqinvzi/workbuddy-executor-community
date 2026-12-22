@@ -56,3 +56,13 @@ node scripts/dsh-host-check.mjs <installed-dsh-package-json>
 新桥接单独打包安装，安装需通过现有宿主的 bundled CLI，并保留私有配置备份。Windows 使用 `node scripts/install-deepseek-plugin.mjs --app <existing-install-directory> --profile desktop --package <reviewed-local-tgz>`。该命令会修改所选 DSH profile 的插件登记；代码开发或 push 不自动授权安装、重新加载或部署。不要为安装重写用户已有插件配置或按进程名终止桌面程序。
 
 自动回归入口为 `test/dsh-adapter.test.ts`、`test/dsh-transport.test.ts` 和 `deepseek-plugin/test/*.test.mjs`，包括真实本地 named-pipe/HTTP、合成原生事件和临时 SQLite。实际宿主 API、隔离加载、合成执行、真实模型与真实文件验收分别记录，未覆盖项不计为通过。
+
+## 返工轮的模型读回协议提案
+
+当前 Harness 在打开模型时写 `request/header`。后续轮次可能只有 `turn/start` 和 `turn/end`。插件已有持久旧 header 锚点路径。原 header 缺失、锚点无法重放或证据不属于本请求时，网关仍缺少模型认证依据。派工前的 `selectedModel` 只能说明会话当时的选择。详见 [插件回放](../gateway/deepseek-plugin/events.mjs)和[协调器检查](../gateway/src/dsh-coordinator.ts)。
+
+1. Harness 在每轮解析实际执行配置时，将 `requestModel` 随持久 `turn/start` 提交。字段为 `schemaVersion: 1`、原生 `requestId`、`providerId`、`modelId` 和 `reasoningEffort`。只有已知没有推理档位才写 `null`。如果现有写入顺序在 claim 前尚拿不到请求 ID，先保留 `turn/start` 的语义，再由 Harness 在绑定 claim 后、首个 `step/start` 前写同 turn 的独立读回事件。提前取消的请求可以没有读回。
+2. 插件通过 `events` 原样回放 committed event 的 seq、turn 和 payload。只对 inbox claim 或同轮持久用户消息证实的请求归属提供该事件。共享 turn 时仍核对读回内的 `requestId`。续页和重连要能取得同一原生序号，禁止以会话配置、准备结果或上一轮 header 填充新字段。
+3. Harness 协议和能力版本确认后，网关才接入该事件。按原 host/session/request/turn 和 attempt 校验绑定，检查 seq 在游标内且先于同轮终态，逐项对比获批 provider/model/reasoning。缺失、格式错误或绑定冲突的读回不能认证报告。模型不符沿既有漂移路径处理。终态、停止证明和独立验收仍使用原有判据。
+
+仓库内新增的插件测试以合成日志验证首轮和返工的 `turn/start` 通过请求过滤、翻页和插件重建后仍保留原 payload 和 seq。现有协调器测试覆盖有原生证据、错请求和无证据仍阻塞。待外部协议获批后补上 Harness 原生事件测试及插件到协调器的契约测试，覆盖跨请求数据、模型或档位漂移、丢失、乱序、分页重放及缺终态。外部 Harness 的源码改动和本机安装均需单独授权。

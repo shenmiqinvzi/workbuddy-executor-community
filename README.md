@@ -6,11 +6,53 @@
 
 项目正在整理开放协作入口；统一开源许可证尚待明确，来源与授权事实见 [授权和许可说明](AUTHORIZATION.md)。本仓库是面向社区的公开版本。
 
+> Windows 用户可按[上手指引](docs/ONBOARDING.md)从源码启动只读工作台。部署网关 ZIP、连接 Codex MCP 或运行桌面窗口请看 [Windows 安装手册](gateway/docs/INSTALL_WINDOWS.md)。
+
+## 当前状态（唯一现状入口）
+
+下面这些文档按日期记录当时的进展；**当前总表只有一处**——[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)（53 项，逐项写明判据、可观察子断言、证据维度与下一步）。历史文档保留原文与日期，不再充当当前结论。
+
+| 你需要 | 入口 |
+|---|---|
+| 53 项验收现状、证据与缺口 | [ACCEPTANCE_MATRIX.md](docs/forward/ACCEPTANCE_MATRIX.md) |
+| 干净检出、配对包与解包启动验证 | [Windows 部署验证](docs/forward/CLEAN_DEPLOYMENT_VERIFICATION.md) |
+| 本轮交付范围与未覆盖 | [交付报告](docs/archive/DELIVERY_REPORT_20261111.md) |
+| 冻结候选与全绿证据 | [WB36 冻结候选](docs/forward/WB36_FREEZE_CANDIDATE.md) |
+| 网关 / 桌面 / 技能配对包 | [WB37 配对包](docs/forward/WB37_PAIRED_RELEASE.md) |
+| 安装、升级、回退与排障 | [使用与维护手册](docs/forward/WB40_USER_AND_MAINTAINER_MANUAL.md) |
+| 本机安装演练与真实窗口证据 | [WB35/WB38](docs/forward/WB35_WB38_INSTALLED_AND_WINDOW.md) |
+| 真实原生派工实录（7 次派工 / 失败路径 / 两次 accepted 闭环） | [WB35 live](docs/forward/WB35_LIVE_NATIVE_RUN.md) |
+| 自动模式的两层决策 | [ADR-01](docs/forward/ADR-01_AUTOMATION_MODES.md) |
+| 资源、用量与统计 | [WB16–WB25](docs/forward/WB16_WB25_RESOURCE_USAGE_STATISTICS.md) |
+| 故障与安全边界 | [WB32–WB33](docs/forward/WB32_WB33_FAULT_AND_SECURITY.md) |
+| 技能唯一来源与漂移检测 | [WB07](docs/forward/WB07_SKILL_SINGLE_SOURCE.md) |
+| 就绪五层与探针来源 | [WB06](docs/forward/WB06_READINESS_FACTS.md) |
+| 停止证据与恢复路径 | [WB04](docs/forward/WB04_NATIVE_STOP_OWNERSHIP.md) · [WB09](docs/forward/WB09_RECOVERY_MATRIX.md) |
+
+支持范围：仅 Windows（Node 24+、PowerShell 5.1+；桌面包 `net10.0-windows`，需 .NET 10 Desktop Runtime 与 WebView2 Runtime，未做自包含发布）。以下是**当前**约定，不是待办清单：
+
+- 自动模式只有 `per_task_confirmed` 一层生效；`preauthorized_policy` 仍是提案，启用需用户明确调整规则（见 ADR-01）。
+- 费用未知一律保持 `unknown`，不补 0、不把估算当硬上限；每个新任务仍需用户实际选择执行器/来源/模型/档位。
+- 停止只认原生停止证据；报告收到、超时、页面空闲都不等于已停止。
+- 证据按维度记录，结论只跟随证据：`installed`（多轮安装，以及 drill root 内的升级/回退/卸载演练）、`live`（本轮在 `7d147b2` 构建的 `install-wb41p` 上与真实桌面复核：DSH `fc13b-dsh-calc-001` attempt 1 `accepted`；WorkBuddy `fc13b-wb-calc-003` attempt 1 `needs_review` → 同任务返工 attempt 2 `needs_review` → 独立检查 → `accepted`，两者都有 `task_closed`）、`window`（真实窗口渲染，本机确认窗口完成派工并走到 `accepted`）。`ci` 维度只保留历史记录（`626de4a` 上的 `Forward gate` 与 `Release pairing`），那是当时的 commit，不代表当前工作树；本轮以本机全量 `1618 tests / 1606 pass / 0 fail / 12 skipped` 与 `tsc --noEmit` 代替，不声称 GitHub 流水线已跑。**已知限制**：本 Harness 版本只在打开模型的那个请求发 `request/header`，返工轮没有请求级模型证据，因此 DSH 返工停在不被认证的 `blocked`（不伪造认证）；WorkBuddy 返工正常。`second_machine` 与 `release` 仍缺。验收矩阵按实际维度记 `blocked`/`unknown`/`partial`。
+- 配对包未做代码签名，Windows 会提示未签名；签名与第三方声明见 [WB41](docs/forward/WB41_LICENSES_AND_SIGNING.md)。
+
+常见错误与具体操作：
+
+| 现象 | 先做什么 |
+|---|---|
+| `readiness` 报 `toolResponsive unknown` | 说明观察者没有注入探针（例如从别处读旧摘要）。在 gateway 目录跑 `npm run readiness`，它会拉起短命 MCP 进程真调 `workbuddy_health`。 |
+| `candidateDeployed` 报 `another data directory` | 摘要来自另一个数据根，不能证明当前安装；用本安装的配置目录重跑，或删掉那份外来摘要。 |
+| `candidateDeployed` 报 `predates dataRoot` | 旧版常驻服务没写绑定字段；重启一次常驻服务即可，不要改摘要文件。 |
+| 派工被拒 `COMMAND_SPEC_REQUIRED` | `acceptanceCommands` 元素必须是五键 JSON 文本（executable/args/cwd/timeoutSeconds/inputs），且 `inputs` 非空、`cwd` 在工作区内。 |
+| 派工被拒 `ACTION_UNAVAILABLE` | 该状态不允许此操作；错误里已列出当前 `displayState` 与可用操作，按提示先取消或等原生结束。 |
+| `ERR_SQLITE_ERROR` 且提示保留任务编号 | 并发写入超出锁等待预算；确认没有第二个进程占用同一数据根，必要时用 `WORKBUDDY_SQLITE_BUSY_TIMEOUT_MS` 放宽（默认 15000）。 |
+
 ## 当前能力
 
 - 通过 Windows desktop-queue 连接 WorkBuddy，提供技能、网关源码和验证记录。
 - 以稳定任务身份派工、监督、同任务返工及独立验收；相同初始请求复用，冲突请求拒绝。
-- 新任务先展示可用模型与已知费用，由用户选择并确认；无固定模型或默认免费要求。可主动设置免费限定，旧任务限制保留，不擅自切换模型。完整面板选择器仍待 T7。
+- 新任务先展示可用模型与已知费用，由用户选择并确认；无固定模型或默认免费要求。可主动设置免费限定，旧任务限制保留，不擅自切换模型。桌面面板准备与手动派工见下文 T7A/T7B。
 - 观察原生停止证据、限制执行期限和返工轮次；报告收到不等于已停止或已验收。
 - 对引用的验证记录、报告身份和当前源码进行复核；覆盖边界见 [保障清单](gateway/docs/workbuddy-executor-audit.md)。
 
@@ -40,7 +82,7 @@
 
 T7B 在独立桌面外壳中增加任务约定、明确模型选择、原生确认与唯一派工回执。普通浏览器继续只读；派工默认关闭，需核验现代网关部署后显式启用。源码与合成实窗验证不代表个人安装已升级，也不替代真实模型补验。
 
-本分支已完成 T1/T2：统一只读任务查询、本地 HTTP、持久事件与 revision；阶段响应为 `workbuddy-executor/stage-2`，完整 vNext 契约仍待实现。接口详情及未知字段见[阶段说明](docs/WORKBENCH_STAGE_HTTP.md)。HTTP 没有派工、取消或验收写入口；export/workspaces 仍为 501。MCP 现有执行与同步入口保持兼容，纯查询不触发派工或同步。
+本分支已完成 T1/T2：统一只读任务查询、本地 HTTP、持久事件与 revision；HTTP 阶段响应为 `workbuddy-executor/stage-2`（契约侧已支持 `vnext-1`/`vnext-2`）。接口详情及未知字段见[阶段说明](docs/WORKBENCH_STAGE_HTTP.md)。HTTP 没有派工、取消或验收写入口；export/workspaces 仍为 501。MCP 现有执行与同步入口保持兼容，纯查询不触发派工或同步。
 
 T4A 持久准入/共享容量与 T4B 原操作恢复/人工关闭已随前序依赖合入主干，见[集成交付记录](docs/T4_COMPLETION_2026-10-27.md)。WorkBuddy 原队列恢复和 DSH 正常交付已有本机真实验收，积分链路有真实只读证据。[T5 文件保护](docs/T5_WORKSPACE_PROTECTION.md)及[T6 独立审查](docs/T6_INDEPENDENT_REVIEW.md)均已交付源码和两端本机关键真实补验；T6 的不可变 review、独立检查及最终接受已随 [PR #17](https://github.com/shenmiqinvzi/workbuddy-executor-community/pull/17)合入主干，见[交付记录](docs/T6_COMPLETION_2026-10-29.md)和[脱敏补验摘要](docs/T6_LIVE_ACCEPTANCE_2026-10-28.md)。完整 token 统计、T7 交互和正式发布部署仍待独立交付。源码合并不自动部署，历史样本不替代当前提交验证。前端与异机分别由 Issue #6/#3 跟踪，当前证据见[开发进度](docs/PROGRESS.md)。
 

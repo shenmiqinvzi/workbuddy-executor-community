@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import {loadConfig} from "../src/config.js";
+import { loadIsolatedConfig } from "./support/isolated-env.js";
 import {DesktopQueue} from "../src/desktop-queue.js";
 import {TaskStore} from "../src/task-store.js";
 import {TaskCoordinator} from "../src/coordinator.js";
@@ -19,7 +19,7 @@ import crypto from "node:crypto";
 
 function fixture(t:{after:(fn:()=>void)=>void}) {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"wb-v2-"));
- const config={...loadConfig(),backend:"desktop-queue" as const,dbFile:path.join(dir,"tasks.sqlite"),runsDir:path.join(dir,"runs"),workbuddyConfigDir:dir};
+ const config={...loadIsolatedConfig(dir),backend:"desktop-queue" as const,dbFile:path.join(dir,"tasks.sqlite"),runsDir:path.join(dir,"runs"),workbuddyConfigDir:dir};
  const db=new DatabaseSync(path.join(dir,"workbuddy.db"));db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY,cwd TEXT,is_playground INTEGER,deleted_at INTEGER)");
  for(const id of ["session","other"])db.prepare("INSERT INTO sessions VALUES(?,?,1,NULL)").run(id,dir);db.close();
  const store=new TaskStore(config.dbFile),queue=new DesktopQueue(config,()=>({desktopPid:process.pid})),coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));

@@ -53,14 +53,14 @@ export async function inspectDesktopControl(config:Config,taskId:string,kind:Des
     const allowedActions:Array<DesktopControlKind>=[...view.allowedActions];
     if(task.state==="needs_review"&&view.remoteStopped&&task.report?.rawText.trim()&&store.workspaceProtection.readView(taskId,task.attemptId).baseline==="present")allowedActions.push("review");
     return {taskId,attemptId:task.attemptId,revision:task.revision,title:contract.title,workspace:task.workspace,
-      allowedActions,remoteStopped:view.remoteStopped,model:execution.modelId,rate,attempt:task.attempt??0,
+      allowedActions,displayState:view.displayState,remoteStopped:view.remoteStopped,model:execution.modelId,rate,attempt:task.attempt??0,
       executorId:execution.executorId,connectionId:execution.connectionId,providerId:execution.providerId,reasoningEffort:execution.reasoningEffort,
       attemptLimit:saved.record.effectiveMaxAttempts,currentReviewId:reviews.at(-1)?.reviewId??null,requirements:contract.requiredChecks};
   } finally {store.close();}
 }
 export function createDesktopControlSession(config:Config,env:NodeJS.ProcessEnv=process.env) {
   const journal=desktopControlJournal(config,env);
-  return new DesktopControlSession({inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
+  return new DesktopControlSession({requireConfirmation:true,inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
     enabled(config,env);const store=new TaskStore(config.dbFile);
     try {const {service}=serviceFor(config,store,env);if(service.requireTask(taskId).attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");const task=await service.sync(taskId);if(task.attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");return {taskId,attemptId};}
     finally {store.close();}
