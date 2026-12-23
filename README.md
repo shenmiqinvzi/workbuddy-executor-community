@@ -20,6 +20,8 @@
 
 从「待处理 → 隔离修改」查看原项目、隔离目录和文件差异。已处理项可在「已处理」或原任务中查回执。详见[升级状态与验证](docs/UPGRADE_PRIORITIES.md)。
 
+**开发版 U4**　在「新建任务」选择「派工预检」，可以查看会话、模型目录、Git 基线和检查输入。隔离模式先选「预测隔离影响」，创建目录后再按实际路径复查。两个 MCP 入口的调用方法和验证范围见[派工预检](docs/U4_DISPATCH_PREFLIGHT.md)。此功能未包含在上方的 v0.9.1 下载包中。
+
 Windows 显示「已采纳，待清理」时，修改已经写回。等终端或会话释放隔离目录，再点「重试清理」。这一步不会再次应用修改。
 
 ## 当前状态（唯一现状入口）
@@ -85,6 +87,7 @@ Windows 显示「已采纳，待清理」时，修改已经写回。等终端或
 |---|---|
 | 使用需求、灵感和故障反馈 | [创建 Issue](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/new/choose) |
 | 阶段目标与可参与方向 | [公开路线图](ROADMAP.md) |
+| v0.9.2 至 v1.0.0 的优先级、实现方案与逐项验收标准 | [版本开发计划](docs/DEVELOPMENT_PLAN_V1.md) |
 | 已完成、待交付与下一步 | [开发进度](docs/PROGRESS.md) |
 | 待实现的架构与约束 | [总体设计](docs/DEVELOPMENT_DESIGN.md) |
 | DSH、模型选择、自动协作与额度 | [协作设计](docs/COLLABORATION_DESIGN.md) |

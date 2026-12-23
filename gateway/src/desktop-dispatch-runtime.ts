@@ -18,7 +18,8 @@ import { WorkBuddyClient } from "./workbuddy-client.js";
 import { TaskApplicationService } from "./task-application-service.js";
 import { configuredDshCoordinator } from "./dsh-runtime.js";
 import { runsDirectory } from "./run-journal.js";
-import { DesktopDispatchSession, desktopWorkspace, normalizedDesktopCatalog, type DesktopCatalogSource, type DesktopDraft } from "./desktop-dispatch.js";
+import { DesktopDispatchSession, desktopCapabilityId, desktopWorkspace, normalizedDesktopCatalog, type DesktopCatalogSource, type DesktopDraft } from "./desktop-dispatch.js";
+import { verifyDraftObservation } from "./dispatch-preflight.js";
 import { DesktopProjectStore } from "./desktop-projects.js";
 import { DesktopDispatchJournal } from "./desktop-dispatch-journal.js";
 import { collaborationTermsHash } from "./task-contract.js";
@@ -201,6 +202,7 @@ export async function runDesktopDispatchWorker(config:Config,requestId:string,en
     if(!current.dispatchEnabled||!model||current.policy.version!==draft.policyVersion||(model.pricingVerified?model.credits:null)!==draft.quote.credits||model.pricingVerified!==draft.quote.pricingVerified)throw new AdmissionError("QUOTE_CHANGED","The selected source or quote changed before dispatch.");
     DesktopDispatchSession.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
     checkDesktopDraft(config.dbFile, draft);
+    verifyDraftObservation(draft, desktopCapabilityId(current), config.dbFile);
     if(Date.parse(draft.expiresAt)<=Date.now())throw new AdmissionError("DRAFT_EXPIRED","Desktop agreement expired while refreshing its source.");
     store=new TaskStore(config.dbFile);
     const coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));

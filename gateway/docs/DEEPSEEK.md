@@ -2,6 +2,8 @@
 
 Codex 通过 `deepseek` MCP 派工和验收；原生 Harness App 或网页 Host 中的专用会话使用自己的模型、工具和 Skill 执行。DeepSeek 任务库与现有 WorkBuddy 任务库分开保存。
 
+开发版支持 [U4 派工预检](../../docs/U4_DISPATCH_PREFLIGHT.md)。调用 `deepseek_preflight` 只核对已选宿主、会话、目录、模型和检查输入。确认报告的 `ready` 为真后，在首次派工时附上同一份 `preflightFingerprint`。
+
 ## 组成
 
 - `skills/deepseek-executor/`：Codex 的派工、监督、返工和验收流程。

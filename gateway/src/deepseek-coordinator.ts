@@ -2,26 +2,24 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DeepSeekRpcError } from "./deepseek-client.js";
-import { sameDshSelection, type DshSelection, type DshTransport, type DshSession } from "./dsh-client.js";
+import { sameDshSelection, type DshCatalog, type DshSelection, type DshTransport, type DshSession } from "./dsh-client.js";
+import { catalogChoice, recheckDeepSeekPreflight, sameDshSession, validDshChoice, verifiedWorkspace } from "./deepseek-preflight.js";
 import { DeepSeekStore, type DeepSeekTask } from "./deepseek-store.js";
 import { admitCommandSpecs, commandSpecAdmissionMessage } from "./command-spec.js";
 
-export interface DeepSeekSendInput { expectedSelection?: DshSelection; taskId?: string; hostId?: string; sessionId: string; objective: string; workspace?: string; constraints?: string[]; acceptanceCommands?: string[]; timeoutSeconds?: number; }
+export interface DeepSeekSendInput { expectedSelection?: DshSelection; preflightFingerprint?: string; taskId?: string; hostId?: string; sessionId: string; objective: string; workspace?: string; constraints?: string[]; acceptanceCommands?: string[]; timeoutSeconds?: number; }
 export class DeepSeekCoordinator {
   constructor(readonly store: DeepSeekStore, readonly client: DshTransport) {}
 
-  private async selection(hostId: string, supplied?: DshSelection, bound?: DshSelection): Promise<DshSelection> {
+  private async selection(hostId: string, supplied?: DshSelection, bound?: DshSelection, observed?: DshCatalog): Promise<DshSelection> {
     if (bound && supplied && !sameDshSelection(supplied, bound)) throw new Error("MODEL_BINDING_CHANGED: Rework cannot switch the original model.");
     const chosen = bound ?? supplied;
-    const valid = (v: unknown) => typeof v === "string" && v.length > 0 && v.trim() === v;
-    if (!chosen || !valid(chosen.providerId) || !valid(chosen.modelId) ||
-        !(chosen.reasoningEffort === null || valid(chosen.reasoningEffort))) {
+    if (!validDshChoice(chosen)) {
       throw new Error("MODEL_REQUIRED: Use deepseek_list_models and supply the user's confirmed expectedSelection (providerId, modelId, reasoningEffort).");
     }
     const expected = { providerId: chosen.providerId, modelId: chosen.modelId, reasoningEffort: chosen.reasoningEffort };
-    const catalog = await this.client.models(hostId);
-    if (!catalog.models.some(m => m.providerId === expected.providerId && m.modelId === expected.modelId &&
-        Array.isArray(m.reasoningEfforts) && (expected.reasoningEffort === null ? m.reasoningEfforts.length === 0 : m.reasoningEfforts.includes(expected.reasoningEffort)))) {
+    const catalog = observed ?? await this.client.models(hostId);
+    if (!catalogChoice(catalog, expected)) {
       throw new Error("MODEL_UNVERIFIED: The exact provider, model and reasoning choice must be available on this host. Use null only for models without reasoning options.");
     }
     return expected;
@@ -31,12 +29,14 @@ export class DeepSeekCoordinator {
     const taskId = input.taskId ?? `deepseek-${crypto.randomUUID()}`;
     const existing = this.store.get(taskId);
     if (existing) return duplicate(existing, input.expectedSelection);
-    const hostId = this.client.resolveHostId(input.hostId);
-    const session = await this.client.session({ hostId, sessionId: input.sessionId });
-    assertIdle(session, input.sessionId);
+    const snapshot = input.preflightFingerprint === undefined ? undefined
+      : await recheckDeepSeekPreflight({ ...input, workspace: input.workspace ?? "" }, input.preflightFingerprint, this.client, this.store);
+    const hostId = snapshot?.hostId ?? this.client.resolveHostId(input.hostId);
+    const session = snapshot?.session ?? await this.client.session({ hostId, sessionId: input.sessionId });
+    assertIdle(session, input.sessionId, hostId);
     const workspace = verifiedWorkspace(input.workspace, session.workspace);
     assertCommandChecks(input.acceptanceCommands, workspace ?? null);
-    const expectedSelection = await this.selection(hostId, input.expectedSelection);
+    const expectedSelection = await this.selection(hostId, input.expectedSelection, undefined, snapshot?.catalog);
     const now = new Date().toISOString(); const attemptId = crypto.randomUUID();
     const task: DeepSeekTask = { taskId, expectedSelection, objective: input.objective, hostId, sessionId: session.sessionId, workspace,
       constraints: input.constraints ?? [], acceptanceCommands: input.acceptanceCommands ?? [], state: "queued", attemptId, attempt: 1,
@@ -57,7 +57,7 @@ export class DeepSeekCoordinator {
       }
     };
     const checkSession = (s: DshSession) => {
-      assertIdle(s, sessionId);
+      assertIdle(s, sessionId, hostId);
       verifiedWorkspace(task.workspace, s.workspace);
       return sameDshSelection(s.selectedModel, expectedSelection);
     };
@@ -132,7 +132,7 @@ export class DeepSeekCoordinator {
     if (current.runOpen) throw new Error("Harness run has not been confirmed stopped. Wait, resolve pending input in the App, or cancel and await a terminal event before rework.");
     if (current.state === "cancelled") throw new Error("Cancelled tasks cannot be continued; create a new task explicitly");
     const session = await this.client.session({ hostId: current.hostId, sessionId: current.sessionId });
-    assertIdle(session, current.sessionId);
+    assertIdle(session, current.sessionId, current.hostId);
     verifiedWorkspace(current.workspace, session.workspace);
     assertCommandChecks(input.acceptanceCommands, current.workspace ?? null);
     const expectedSelection = await this.selection(current.hostId, input.expectedSelection, current.expectedSelection);
@@ -178,16 +178,10 @@ function duplicate(task: DeepSeekTask, choice?: DshSelection) {
   }
   return { ok: true, created: false, task, message: "Task already exists. No duplicate prompt was dispatched; synchronize it or continue after review." };
 }
-function assertIdle(session: DshSession, sessionId: string) {
-  if (session.sessionId !== sessionId || session.attached !== true || session.busy !== false || session.running !== false) {
+function assertIdle(session: DshSession, sessionId: string, hostId: string) {
+  if (!sameDshSession(session, hostId, sessionId) || session.attached !== true || session.busy !== false || session.running !== false) {
     throw new Error("Harness session is busy, detached or changed. Verify the original idle session.");
   }
-}
-function verifiedWorkspace(requested?: string, actual?: string): string | undefined {
-  for (const workspace of [requested, actual]) if (workspace && (!path.isAbsolute(workspace) || !fs.statSync(workspace).isDirectory())) throw new Error("workspace must be an existing absolute directory");
-  if (requested && actual && fs.realpathSync(requested) !== fs.realpathSync(actual)) throw new Error("Requested workspace does not match the Harness session directory");
-  if (requested && !actual) throw new Error("Harness did not verify its workspace; select a session with a known directory");
-  return actual ?? requested;
 }
 /** The same admission rule as the native coordinator: no free-text commands, no dispatch. */
 function assertCommandChecks(definitions: string[] | undefined, workspaceRoot: string | null): void {

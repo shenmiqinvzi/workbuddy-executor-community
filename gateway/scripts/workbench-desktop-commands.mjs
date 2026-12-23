@@ -30,6 +30,7 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (worktrees && method === 'worktree_review') return worktrees.review(parameters);
         if (worktrees && method === 'worktree_commit') return worktrees.commit(parameters);
         if (method === 'latest') { desktopExact(parameters, []); return session.latest(); }
+        if (method === 'preflight') return session.inspect(parameters);
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {
             // The confirmation window echoes the identity of the agreement it showed.

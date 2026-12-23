@@ -18,6 +18,16 @@
 #isolation-controls { display: grid; gap: 8px; justify-items: start; margin: 10px 0; overflow-wrap: anywhere }
 #isolation-status, #isolation-status dd { min-width: 0; overflow-wrap: anywhere }
 #isolation-status .dispatch-facts { margin: 0 0 8px }
+#preflight-controls {margin-top:14px;min-width:0}
+.dispatch-preflight {padding:16px 0;border-top:1px solid var(--border);margin-top:14px;overflow-wrap:anywhere}
+.dispatch-preflight h3 {font-size:14px;font-weight:600;margin:0}
+.dispatch-preflight ul {list-style:none;padding:0;margin:12px 0 0}
+.dispatch-preflight li {display:grid;grid-template-columns:7em minmax(0,1fr);gap:4px 12px;padding:10px 0;border-top:1px solid var(--border);font-size:13px;line-height:1.6}
+.dispatch-preflight strong {font-weight:600}
+.dispatch-preflight p {margin:4px 0 0}
+.dispatch-preflight small {display:block;color:var(--muted);font-size:12px;line-height:1.6}
+.dispatch-preflight .preflight-blocked strong {color:var(--negative)}
+@media(max-width:640px) {.dispatch-preflight li {grid-template-columns:minmax(0,1fr)}}
 .dispatch-workflow[hidden] {display:none}
 .sheet.composing > :not(.page-heading):not(.dispatch-workflow) {display:none}
 .dispatch-workflow {padding-top:20px;border-top:1px solid var(--border)}

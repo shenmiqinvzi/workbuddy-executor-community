@@ -33,6 +33,9 @@ export class DeepSeekStore {
       CREATE TABLE IF NOT EXISTS deepseek_events(attempt_id TEXT NOT NULL, seq INTEGER NOT NULL, raw_json TEXT NOT NULL, PRIMARY KEY(attempt_id,seq));`);
   }
   close() { this.db.close(); }
+  hasOpenRun(hostId: string, sessionId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM deepseek_tasks WHERE host_id=? AND session_id=? AND run_open=1 LIMIT 1").get(hostId, sessionId);
+  }
   get(taskId: string): DeepSeekTask | undefined {
     const row = this.db.prepare("SELECT snapshot FROM deepseek_tasks WHERE task_id=?").get(taskId) as { snapshot: string } | undefined;
     return row ? JSON.parse(row.snapshot) as DeepSeekTask : undefined;

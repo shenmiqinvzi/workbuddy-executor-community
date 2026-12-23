@@ -120,7 +120,15 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     const first = await command('catalog');
     assert.deepEqual(first.projects, [], 'a fresh registry offers no remembered project');
     const project = path.join(fs.realpathSync.native(directory), 'project');
+    assert.equal(first.supportsPreflight, true);
+    const request = { catalogId: first.catalogId, modelKey: first.models[0].key, workspace: project,
+        sessionId: null, predictIsolation: false, checks: terms(first).checks, allowedChanges: ['src/**'], permittedMetadata: [] };
+    const inspection = await command('preflight', request);
+    assert.equal(inspection.ready, true, JSON.stringify(inspection.checks));
+    assert.equal((await command('catalog')).projects.length, 0, 'inspecting never remembers a project');
+    assert.deepEqual(stats(directory), {}, 'inspecting never prepares either executor');
     const draft = await command('preview', {...terms(first), workspace: project});
+    assert.equal(draft.preflight.binding.directoryFingerprint, inspection.binding.directoryFingerprint);
     assert.equal(draft.revision, 1);
     assert.deepEqual(stats(directory), {}, 'preview prepares no model and no native attempt');
     assert.equal(await command('status', {requestId: draft.draftId}), null, 'preview leaves no dispatch record');
@@ -132,6 +140,12 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     assert.equal(JSON.stringify(remembered.projects).includes('inode'), false);
     const byIdentity = await command('preview', {...terms(remembered), projectId: remembered.projects[0].projectId});
     assert.notEqual(byIdentity.taskId, draft.taskId);
+    const {workspace: _path, ...byProject} = request;
+    assert.equal((await command('preflight', {...byProject, catalogId: remembered.catalogId,
+        projectId: remembered.projects[0].projectId})).ready, true);
+    // Two windows may both hold confirmation tickets before the first send.
+    const again = await command('preview', {...terms(remembered), workspace: project});
+    const againShown = await command('review', {draftId: again.draftId, digest: again.digest});
 
     // The native window is the only place an agreement becomes a dispatch: the
     // transport refuses a commit that carries no confirmation identity.
@@ -149,8 +163,10 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     assert.equal(counts.dshPrompts ?? 0, 0);
 
     const latest = await command('catalog');
-    const again = await command('preview', {...terms(latest), workspace: project});
-    const againShown = await command('review', {draftId: again.draftId, digest: again.digest});
+    const whileBusy = await command('preview', {...terms(latest), workspace: project});
+    assert.equal(whileBusy.preflight.ready, false);
+    assert.ok(whileBusy.preflight.checks.some((c: {code: string}) => c.code === 'CAPACITY_OCCUPIED'));
+    await assert.rejects(command('review', {draftId: whileBusy.draftId, digest: whileBusy.digest}), {code: 'PREFLIGHT_BLOCKED'});
     await assert.rejects(command('commit', {draftId: again.draftId, digest: again.digest, confirmationId: againShown.confirmationId}), (error: any) => error.code === 'PLAN_ALREADY_CONSUMED');
     const revised = await command('preview', {...terms(latest), workspace: project, draftId: again.draftId, digest: again.digest, objective: 'Update only the allowed files, with the narrower check'});
     assert.equal(revised.revision, 2);

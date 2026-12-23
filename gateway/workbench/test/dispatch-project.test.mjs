@@ -36,14 +36,162 @@ function submit(){
     const handlers=[...form.listeners.get('submit')??[]];
     return Promise.all(handlers.map(handler=>handler({type:'submit',preventDefault(){}})));
 }
-async function openEditor(warnings=[]){
-    setup();const calls=[];globalThis.fetch=async(url,init)=>{if(url.endsWith('capabilities'))return new Response(JSON.stringify({ok:true,value:{available:true}}));const action=JSON.parse(init.body).action;calls.push({action,parameters:JSON.parse(init.body).parameters});
+async function openEditor(warnings=[],fixture=null){
+    setup();const calls=[];globalThis.fetch=async(url,init)=>{if(url.endsWith('capabilities'))return new Response(JSON.stringify({ok:true,value:{available:true,worktrees:!!fixture}}));const {action,parameters}=JSON.parse(init.body);calls.push({action,parameters});
         if(action==='latest')return new Response(JSON.stringify({ok:true,value:null}));
+        if(fixture) return new Response(JSON.stringify({ok:true,value:await fixture(action,parameters)}));
         if(action==='preview'){const revision=(calls.filter(call=>call.action==='preview').length);return new Response(JSON.stringify({ok:true,value:draft(revision,warnings)}));}
         return new Response(JSON.stringify({ok:true,value:action==='catalog'?catalog():null}));};
     await mountDesktopDispatch({onTask:async()=>{}});q('new-task').click();await until(()=>q('compose-source')&&!q('compose-source').disabled);
     return calls;
 }
+
+const report = (phase = 'actual', blocked = false) => ({
+    phase, ready: !blocked, readOnly: true, observedAt: '2026-12-23T12:00:00Z',
+    binding: { revision: null, projectId, directoryFingerprint: 'files', capabilityId: 'catalog-1', termsDigest: 'terms' },
+    checks: [
+        { code:'GIT', required:true, status:'ready', source:'git', message:'Git 基线 e2ef00', next:'' },
+        { code:'CLIENT', required:false, status:'unknown', source:'MCP', message:'未观察到客户端', next:'重新加载工具' },
+        ...(blocked ? [{ code:'INPUT', required:true, status:'blocked', source:'files', message:'缺少 <img src=x> 输入', next:'核对输入目录' }] : [])
+    ]
+});
+
+async function openPreflight(overrides = {}) {
+    const tree = { taskId:'tree-1', source:projectPath, workspace:'C:/synthetic/worktree', base:'e2ef00', sessionId:null };
+    let revision = 0;
+    const calls = await openEditor([], (action, input) => {
+        if (overrides[action]) return overrides[action](input);
+        if (action === 'catalog') return { ...catalog(), supportsPreflight:true, capabilityId:'catalog-1' };
+        if (action === 'preflight') return report(input.predictIsolation ? 'prediction' : 'actual');
+        if (action === 'isolate') return tree;
+        if (action === 'preview') {
+            const value = draft(++revision);
+            if (input.isolationId) Object.assign(value, { taskId:tree.taskId, workspace:{realPath:tree.workspace},
+                isolation:{source:tree.source,base:tree.base} });
+            value.preflight = report();
+            value.preflight.binding.revision = revision;
+            return value;
+        }
+        return null;
+    });
+    for (const [key, value] of Object.entries({project:projectId, source:sourceKey(wb.execution), model:wb.execution.modelId, effort:'__none__'})) {
+        q('compose-' + key).value = value;
+        q('compose-' + key).dispatch('change');
+    }
+    q('compose-title').value = 'Test';
+    q('compose-objective').value = 'Check';
+    q('compose-checks').value = 'Independent check';
+    return calls;
+}
+
+test('U4 blocked preflight lists every item as text and rechecks the current selection before preview', async () => {
+    let blocked = true;
+    const calls = await openPreflight({ preflight: () => report('actual', blocked) });
+    await submit();
+    const output = q('preflight-report');
+    assert.match(output.textContent, /当前目录预检.*Git 基线.*未观察到客户端.*<img src=x>.*核对输入目录.*files · INPUT/);
+    assert.equal(output.querySelector('img'), null);
+    assert.equal(calls.some(row=>['preview','dispatch','isolate'].includes(row.action)), false);
+    const first = calls.find(row => row.action === 'preflight').parameters;
+    assert.equal(first.projectId, projectId);
+    assert.equal(first.workspace, null);
+    assert.equal(first.modelKey, wb.key);
+    assert.deepEqual(first.checks, ['Independent check']);
+    blocked = false;
+    q('compose-checks').value = 'Fixed check';
+    q('compose-checks').dispatch('input');
+    assert.equal(output.textContent, '');
+    await submit();
+    assert.deepEqual(calls.filter(row => row.action === 'preflight').at(-1).parameters.checks, ['Fixed check']);
+    assert.match(body.textContent, /当前目录预检 · 可以继续/);
+    assert.equal(q('confirm-task').disabled, false);
+    assert.equal(calls.some(row => row.action === 'dispatch'), false);
+});
+
+test('U4 empty checks are allowed for isolation prediction, which never authorizes an actual draft', async () => {
+    const calls = await openPreflight();
+    q('compose-mode').value = 'isolated'; q('compose-mode').dispatch('change');
+    q('compose-checks').value = '';
+    assert.equal(q('prepare-isolation').hidden, true);
+    q('preflight-task').click();
+    await until(() => q('prepare-isolation').hidden === false);
+    assert.match(q('preflight-report').textContent, /隔离前预测/);
+    assert.deepEqual(calls.filter(c=>c.action==='preflight').at(-1).parameters.checks, []);
+    assert.equal(calls.some(row => row.action === 'isolate'), false);
+    q('compose-allowedChanges').value = 'src/**'; q('compose-allowedChanges').dispatch('input');
+    assert.equal(q('prepare-isolation').hidden, true);
+    q('preflight-task').click();
+    await until(() => q('prepare-isolation').hidden === false);
+    q('prepare-isolation').click();
+    await until(() => q('isolation-status').textContent.includes('synthetic/worktree'));
+    assert.equal(q('preflight-report').textContent, '');
+    q('compose-checks').value = 'Independent check';
+    await submit();
+    const actual = calls.filter(c=>c.action === 'preflight').at(-1).parameters;
+    assert.equal(actual.predictIsolation, false);
+    assert.equal(actual.isolationId, 'tree-1');
+    assert.match(body.textContent, /当前目录预检/);
+    assert.equal(q('confirm-task').disabled, false);
+    assert.equal(calls.some(row => row.action === 'dispatch'), false);
+});
+
+test('U4 the latest server-bound result controls dispatch, including missing and prediction-only reports', async () => {
+    const stale = ['projectId','capabilityId','revision'].map(key => {
+        const value = report();
+        value.binding.revision = 1;
+        value.binding[key] = 'different';
+        return value;
+    });
+    for (const preflight of [report('actual',true), report('prediction'), undefined, ...stale]) {
+        const calls = await openPreflight({preview:() => ({...draft(1),preflight})});
+        await submit();
+        assert.equal(q('confirm-task').disabled, true);
+        if (preflight?.ready === false) assert.match(body.textContent, /核对输入目录/);
+        if (stale.includes(preflight)) assert.match(body.textContent, /草稿版本不符/);
+        q('confirm-task').click();
+        assert.equal(calls.some(row => row.action === 'dispatch'), false);
+    }
+});
+
+test('U4 late preflight for an old directory cannot unlock preview or isolation creation', async () => {
+    const pending = Promise.withResolvers();
+    const calls = await openPreflight({preflight:() => pending.promise});
+    q('compose-mode').value = 'isolated'; q('compose-mode').dispatch('change');
+    q('preflight-task').click();
+    await until(() => calls.some(row => row.action === 'preflight'));
+    q('compose-workspace').value = 'C:/synthetic/another'; q('compose-workspace').dispatch('input');
+    pending.resolve(report('prediction'));
+    await until(() => body.textContent.includes('请重新预检'));
+    assert.equal(q('preflight-report').textContent, '');
+    assert.equal(q('prepare-isolation').hidden, true);
+    assert.equal(calls.some(row => ['preview','dispatch','isolate'].includes(row.action)), false);
+});
+
+test('U4 a changed input at commit keeps the identity but requires a new review', async () => {
+    const calls = await openPreflight();
+    const request = globalThis.fetch;
+    let rejected = 0;
+    globalThis.fetch = async (url, init) => {
+        if (init?.body && JSON.parse(init.body).action === 'dispatch') {
+            rejected++;
+            return new Response(JSON.stringify({ok:false,error:{code:'PREFLIGHT_STALE',message:'检查输入已修改'}}));
+        }
+        return request(url, init);
+    };
+    await submit();
+    q('confirm-task').click();
+    await until(() => body.textContent.includes('预检已失效'));
+    assert.match(body.textContent, /已保留原任务与操作编号/);
+    assert.equal(q('confirm-task').disabled, true);
+    q('confirm-task').click();
+    assert.equal(rejected, 1);
+    q('revise-task').click();
+    await submit();
+    const preview = calls.filter(call => call.action === 'preview').at(-1);
+    assert.equal(preview.parameters.draftId, 'draft-1');
+    assert.equal(preview.parameters.digest, 'digest-1');
+    assert.equal(q('confirm-task').disabled, false);
+});
 
 test('a source that failed or is disabled stays visible with its own reason',async()=>{
     await openEditor();

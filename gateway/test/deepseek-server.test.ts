@@ -28,7 +28,8 @@ test("MCP health returns sanitized choices for multiple live hosts without attem
   const value = JSON.parse(serialized) as { selectionRequired: boolean; hosts: Array<{ hostId: string; profile: string }> };
   assert.equal(value.selectionRequired, true); assert.equal(value.hosts.length, 2); assert.deepEqual(value.hosts.map((host) => host.profile).sort(), ["desktop", "web"]);
   assert.doesNotMatch(serialized, /private-token|socketPath|ECONNREFUSED|ENOENT/);
-  const tools = await client.listTools(); assert.equal(tools.tools.filter((tool) => tool.name.startsWith("deepseek_")).length, 11);
+  const tools = await client.listTools(); assert.equal(tools.tools.filter((tool) => tool.name.startsWith("deepseek_")).length, 12);
+  assert.ok(tools.tools.some(tool => tool.name === "deepseek_preflight"));
   assert.ok(tools.tools.some(tool => tool.name === "deepseek_list_models"));
 });
 

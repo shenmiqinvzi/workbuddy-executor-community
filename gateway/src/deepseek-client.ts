@@ -5,7 +5,7 @@ import http from "node:http";
 import { windowsPrivatePath } from "../deepseek-plugin/private-path.mjs";
 
 export interface DeepSeekHost { hostId: string; socketPath: string; token: string; pid?: number; version?: string; profile?: string; runtimeSource?: string; processAlive?: boolean; }
-export interface DeepSeekSession { sessionId: string; workspace?: string; busy?: boolean; running?: boolean; attached?: boolean; activeRequestId?: string; title?: string; }
+export interface DeepSeekSession { sessionId: string; workspace?: string; busy?: boolean; running?: boolean; attached?: boolean; activeRequestId?: string; title?: string; identity?: { hostId: string; sessionId: string }; }
 export interface DeepSeekEvent {
   seq: number; requestId: string; turnId?: string;
   type: "accepted" | "started" | "progress" | "completed" | "failed" | "cancelled" | "waiting_input";

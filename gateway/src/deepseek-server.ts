@@ -10,6 +10,8 @@ import { DeepSeekCoordinator } from "./deepseek-coordinator.js";
 import { summarizeDeepSeekEvents } from "./deepseek-evidence.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { runtimeVersion } from "./runtime-version.js";
+import { clientToolsSchema } from "./preflight-capabilities.js";
+import { deepSeekPreflight } from "./deepseek-preflight.js";
 
 const dbFile = process.env.DEEPSEEK_DB_FILE ?? fileURLToPath(new URL("../data/deepseek/tasks.sqlite", import.meta.url));
 const client = new DshClient(); const store = new DeepSeekStore(dbFile); const coordinator = new DeepSeekCoordinator(store, client);
@@ -38,7 +40,12 @@ server.tool("deepseek_create_session", "Create a new visible Harness conversatio
   if (!path.isAbsolute(workspace) || !fs.statSync(workspace).isDirectory()) throw new Error("workspace must be an existing absolute directory");
   return { ok: true, hostId: client.resolveHostId(hostId), session: await client.create({ hostId, workspace, title }) };
 }));
+server.tool("deepseek_preflight", "Read-only first-dispatch checks for the current host, session, project and exact confirmed selection. No model preparation, task reservation or project commands. Pass the returned preflightFingerprint to send_task for a fresh comparison. This never authorizes dispatch.", {
+  hostId, sessionId: id, workspace: z.string().min(1), expectedSelection, clientTools: clientToolsSchema,
+  acceptanceCommands: z.array(acceptanceCheck).max(30).optional(),
+}, input => guard(() => deepSeekPreflight(input, client, store)));
 server.tool("deepseek_send_task", "Supply the user's exact expectedSelection. Persist attempt identity before dispatching into a real Harness session. Repeated taskId never dispatches twice. On uncertain transport, synchronize the same task; never resend.", {
+  preflightFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("From a ready deepseek_preflight. Rechecks current facts before reserving a new task."),
   taskId: taskId.optional(), hostId, expectedSelection, sessionId: z.string().min(1), objective: z.string().min(1).max(100000), workspace: z.string().optional(), constraints: z.array(z.string()).max(30).optional(), acceptanceCommands: z.array(acceptanceCheck).max(30).optional(), timeoutSeconds, detail,
 }, ({ detail, ...input }) => guard(() => coordinator.send(input), detail));
 server.tool("deepseek_get_task", "Recover current attempt from persistent Harness events. brief returns status/result; evidence adds bounded tool calls/results and matching turn evidence without model streams; full includes raw local history for diagnosis.", { taskId, detail: z.enum(["brief", "evidence", "full"]).optional().default("brief"), eventLimit: z.number().int().min(1).max(500).optional().default(100) }, ({ taskId, detail, eventLimit }) => guard(async () => {

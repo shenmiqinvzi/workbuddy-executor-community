@@ -28,6 +28,7 @@ import { createReadOnlyProbe } from "./read-only-probe.js";
 import { healthReport } from "./health-report.js";
 
 import { desktopModelCatalog, readOnlyCatalogReaders } from "./desktop-dispatch-runtime.js";
+import { gatewayPreflightFields, inspectGatewayRequest } from "./gateway-preflight.js";
 import { DSH_DISCOVERY_SCHEMA_VERSION, dshExecutorSummary, dshSessionsFor, summarizeDshHosts } from "./dsh-discovery.js";
 
 // Load this installation's .env so the MCP host does not have to export it or
@@ -107,7 +108,13 @@ server.tool("workbuddy_finish_worktree", "Only after the user explicitly chooses
   taskId, decision: z.enum(["adopt", "discard"]), previewId: z.string().regex(/^[0-9a-f]{64}$/),
 }, ({ taskId, decision, previewId }) => guard(async () => ({ ok: true, receipt: store.worktrees.finish(taskId, decision, previewId) })));
 
+const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
+  inspectGatewayRequest(input, store, config.dbFile, preferred => desktopModelCatalog(config, process.env, readOnlyCatalogReaders(), preferred));
+server.tool("workbuddy_preflight", "Read-only check of a project-routed WorkBuddy model or unified contract, session, scope and command inputs. Supply the same target fields to send_task with preflightFingerprint. Never prepares a model, runs a check or grants permission.",
+  gatewayPreflightFields, input => guard(() => inspectRequest(input)));
+
 server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified WorkBuddy desktop conversation. Repeated taskId never dispatches twice. Keep polling with workbuddy_wait, independently inspect the result, then continue or accept.", {
+  preflightFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("From workbuddy_preflight. Recheck the same target before a new operation."),
   ...operation, taskId: taskId.optional(), objective: z.string().min(1), workspace: z.string().optional().describe("Existing absolute project directory; automatically create or reuse its native WorkBuddy worker when sessionId is omitted."),
   sessionId: z.string().min(1).optional().describe("Real WorkBuddy desktop session ID. Required when several live sessions exist."),
   sessionMode: z.enum(["existing", "new"]).optional().default("existing").describe("Queue uses project routing with existing; pass workspace for automatic native creation or selection. ACP new is version-dependent."),
@@ -116,8 +123,14 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
   scope: z.object({ allowedChanges: z.array(z.string()).max(100), permittedMetadata: z.array(z.string()).max(100) }).strict().optional().describe("Immutable exact-file/directory/** write scope for a non-contract task. Missing scope grants read-only access. Existing user changes remain protected; cannot be combined with contract."),
   contract: z.unknown().optional().describe("Optional immutable vnext-1/vnext-2 contract. Requires a registered workspace; vnext-2 also requires a plan authorized through the trusted application service. Do not combine with constraints/check overrides."),
   detail,
-}, ({ detail, ...input }) => guard(() => {
+}, ({ detail, preflightFingerprint, ...input }) => guard(async () => {
   if (!input.contract && !input.model && (!input.taskId || !store.get(input.taskId))) throw new AdmissionError("MODEL_SELECTION_REQUIRED", "Ask the user to choose an exact model before dispatch.");
+  if (preflightFingerprint && !(input.operationId && tasks.getOperation(input.operationId)) && !(input.taskId && store.get(input.taskId))) {
+    if (!input.workspace) throw new AdmissionError("PREFLIGHT_STALE", "请使用原预检的工作目录。");
+    const report = await inspectRequest({ ...input, workspace: input.workspace });
+    if (report.preflightFingerprint !== preflightFingerprint)
+      throw new AdmissionError("PREFLIGHT_STALE", "派工条件发生变化，请重新预检并核对选择。");
+  }
   return tasks.send(input);
 }, detail));
 

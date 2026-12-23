@@ -52,7 +52,7 @@ export function recoveryConclusionText(conclusion) { return { outcome_unsettled:
 /** Refusals the gateway raises before anything was handed to an executor. They
  * are definite: the terms can be corrected under the same task identity. */
 const definiteRefusals = new Set(['DISPATCH_NOT_ENABLED', 'MODEL_UNVERIFIED', 'MODEL_POLICY_BLOCKED', 'MODEL_SELECTION_REQUIRED', 'QUOTE_CHANGED', 'POLICY_CHANGED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'SESSION_AMBIGUOUS', 'DRAFT_EXPIRED', 'DRAFT_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING', 'TEMPLATE_PATH', 'TEMPLATE_INPUT_MISSING', 'PLAN_ALREADY_CONSUMED', 'CATALOG_EXPIRED', 'CATALOG_TOO_LARGE', 'BUDGET_EXCEEDED', 'INVALID_REQUEST', 'INVALID_CONTRACT', 'SCOPE_NOT_DECLARED', 'PROJECT_NOT_REGISTERED', 'PROJECT_IDENTITY_CHANGED', 'PROJECT_NOT_FOUND', 'PROJECT_ACCESS_DENIED', 'PROJECT_NOT_DIRECTORY', 'PROJECT_UNREADABLE', 'PROJECT_LINK_UNRESOLVED', 'GATEWAY_UPGRADE_REQUIRED', 'DISPATCH_PREPARATION_FAILED']);
-export function isDefiniteRefusal(code) { return definiteRefusals.has(code); }
+export function isDefiniteRefusal(code) { return definiteRefusals.has(code) || code === 'PREFLIGHT_BLOCKED' || code === 'PREFLIGHT_STALE'; }
 /**
  * One confirmation has three possible endings, and the page must not blur them:
  * the user cancelled (nothing sent, the agreement stands), the gateway refused
@@ -69,6 +69,32 @@ export function confirmFailure(error, identity) {
 }
 const option = (value, text, disabled = false) => el('option', { value, disabled }, text);
 const lineValues = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const preflightLabels = { ready: '通过', blocked: '阻塞', unknown: '未知', warning: '提示' };
+function validReport(report, phase) {
+    return report?.phase === phase && typeof report.ready === 'boolean' && Number.isFinite(Date.parse(report.observedAt))
+        && Array.isArray(report.checks) && report.checks.length > 0
+        && report.checks.every(row => row && Object.hasOwn(preflightLabels, row.status) && typeof row.required === 'boolean'
+            && ['message','code','source','next'].every(key => typeof row[key] === 'string'));
+}
+function preflightReady(report, phase) {
+    return validReport(report, phase) && report.readOnly === true && report.ready
+        && !report.checks.some(row => row.status === 'blocked' || row.required && row.status !== 'ready');
+}
+function preflightView(report, phase, current = true) {
+    if (!validReport(report, phase)) return el('p', { class: 'check-error' }, '预检结果不完整。请刷新来源后重新核对。');
+    const ready = current && preflightReady(report, phase);
+    const title = phase === 'prediction' ? '隔离前预测' : '当前目录预检';
+    return el('section', { class: 'dispatch-preflight' },
+        el('h3', { class: ready ? '' : 'check-error' }, title + (ready ? ' · 可以继续' : ' · 暂时无法继续')),
+        !current ? el('p', { class:'check-error' }, '报告与当前项目、模型目录或草稿版本不符。请返回修改并重新核对。') : null,
+        el('p', { class:'dispatch-hint' }, new Date(report.observedAt).toLocaleString() + (phase === 'prediction'
+            ? ' · 依据原项目预测，创建后还需按隔离目录复核。' : ' · 提交时网关将再次核对。')),
+        el('ul', {}, report.checks.map(row => el('li', { class:'preflight-' + row.status },
+            el('strong', {}, preflightLabels[row.status] + (row.required ? ' · 必需' : ' · 可选')),
+            el('div', {}, row.message,
+                row.next ? el('p', {}, row.next) : null,
+                el('small', {}, row.source + ' · ' + row.code))))));
+}
 
 export async function mountDesktopDispatch({ onTask, onResources = null }) {
     const sheet = document.querySelector('.sheet'), heading = document.querySelector('.heading-tools');
@@ -76,6 +102,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     heading.prepend(open);
     let activeTemplate = null, checkEditor;
     let supportsIsolation = false, supportsRefresh = false, isolation = null, originalChecks = '', isolationError = '';
+    let preflight = null, rejectedDigest = null;
     let available = false, catalog, draft, busy = false, timer, stage = 'edit', polls = 0, receiptSignature = '', catalogGeneration = 0, catalogLoading = false, editorGeneration = 0;
     /** The chosen remembered identity, the agreement being revised and the one
      * agreement already dispatched. All three survive a catalog refresh so a
@@ -126,7 +153,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         if(isDemo()&&!panel.hidden&&stage!=='receipt')showNotice('演示模式不支持派工，请切换回已保存任务。');
         else if(notice.textContent==='演示模式不支持派工，请切换回已保存任务。')showNotice('');
         if(preview)updateChoice();
-        if(confirm)confirm.disabled=busy||isDemo()||!catalog?.dispatchEnabled||consumedDraftId===draft?.draftId;
+        if(confirm)confirm.disabled=busy||isDemo()||!catalog?.dispatchEnabled||consumedDraftId===draft?.draftId||!reviewReady();
         const revise=document.getElementById('revise-task');
         if(revise)revise.disabled=busy;
     }
@@ -145,7 +172,62 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         await loadCatalog(); controls.workspace.focus();
     });
     const isolated = () => controls.mode?.value === 'isolated';
+    const supportsPreflight = () => catalog?.supportsPreflight === true;
+    function matchesDraft() {
+        const binding = draft?.preflight?.binding;
+        return !!binding && binding.revision === draft.revision && binding.projectId === draft.projectId
+            && binding.capabilityId === catalog.capabilityId && !!binding.directoryFingerprint && !!binding.termsDigest;
+    }
+    const reviewReady = () => (!supportsPreflight() && !draft?.preflight)
+        || (preflightReady(draft?.preflight, 'actual') && matchesDraft() && draft.digest !== rejectedDigest);
+    function checkParameters() {
+        const { checks, allowedChanges, permittedMetadata, sessionId } = intentFromForm();
+        return { catalogId: catalog.catalogId, modelKey: selectedChoice()?.key,
+            workspace: selectedProjectId ? null : controls.workspace.value.trim(), projectId: selectedProjectId,
+            checks, allowedChanges, permittedMetadata, sessionId,
+            ...(activeTemplate ? { templateId:activeTemplate.templateId } : {}),
+            ...(isolated() && isolation ? { isolationId: isolation.taskId } : {}) };
+    }
+    const editorSnapshot = () => JSON.stringify(Object.values(controls).map(node => node.value));
+    function clearPreflight() {
+        preflight = null;
+        document.getElementById('preflight-report')?.replaceChildren();
+    }
+    // Pre-creation reports describe the source only. Never promote one to
+    // a dispatch agreement, even when the chosen model and paths still match.
+    async function inspectDraft() {
+        const predictIsolation = isolated() && !isolation;
+        const phase = predictIsolation ? 'prediction' : 'actual';
+        const generation = editorGeneration, input = checkParameters(), snapshot = editorSnapshot();
+        clearPreflight();
+        const report = await desktopRequest('preflight', { ...input, predictIsolation });
+        if (generation !== editorGeneration || stage !== 'edit' || panel.hidden || isDemo()
+            || snapshot !== editorSnapshot() || JSON.stringify(checkParameters()) !== JSON.stringify(input))
+            throw Error('草稿或来源已变化，请重新预检。');
+        const output = document.getElementById('preflight-report');
+        output.replaceChildren(preflightView(report, phase));
+        const ready = preflightReady(report, phase);
+        preflight = { phase, snapshot, ready };
+        if (!ready) output.scrollIntoView?.({ block:'center' });
+        return ready;
+    }
+    async function runPreflight() {
+        if (busy || stage !== 'edit' || panel.hidden || isDemo() || !supportsPreflight() || !selectedChoice()) return;
+        busy = true;
+        sourceChanged();
+        showNotice('正在读取项目和执行器状态…');
+        try {
+            const ready = await inspectDraft();
+            showNotice(ready ? '' : '请按预检提示修正后重新检查。', !ready);
+        } catch (error) {
+            showNotice(error.message, true);
+        } finally {
+            busy = false;
+            sourceChanged();
+        }
+    }
     function resetIsolation() {
+        clearPreflight();
         if (isolation) showNotice('原隔离目录已保留，可从「待处理 → 隔离修改」找回。');
         isolation = null; isolationError = '';
         revising = null;
@@ -164,11 +246,12 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         if (!enabled) return;
         const dsh = choice?.execution.executorId === 'dsh';
         button.textContent = dsh ? '创建隔离目录和 DSH 空会话' : '创建隔离目录';
-        button.hidden = !!isolation;
+        button.hidden = !!isolation || (supportsPreflight() && !(preflight?.phase === 'prediction' && preflight.ready));
         button.disabled = busy || !catalog?.dispatchEnabled || !supportsIsolation || isDemo() || !choice || !!choice.blockedReason || !hasProject || !!isolation;
         const status = document.getElementById('isolation-status');
         if (!isolation) {
-            status.textContent = isolationError || '选择项目和执行模型后再创建。离开草稿后可从「待处理 → 隔离修改」找回目录。';
+            status.textContent = isolationError || (button.hidden ? '请先预测隔离影响。预测不会创建目录或会话。' :
+                '选择项目和执行模型后再创建。离开草稿后可从「待处理 → 隔离修改」找回目录。');
             return;
         }
         status.replaceChildren(el('dl', { class: 'dispatch-facts' },
@@ -182,6 +265,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     async function prepareIsolation() {
         const choice = selectedChoice(), workspace = controls.workspace.value.trim();
         if (!isolated() || isolation || busy || !supportsIsolation || !catalog?.dispatchEnabled || !workspace || isDemo() || !choice || choice.blockedReason) return;
+        if (supportsPreflight() && (preflight?.phase !== 'prediction' || !preflight.ready || preflight.snapshot !== editorSnapshot())) return;
         const generation = editorGeneration;
         busy = true;
         sourceChanged();
@@ -194,9 +278,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             if (generation !== editorGeneration || selectedProjectId !== projectId || !isolated() || workspace !== controls.workspace.value.trim() || isDemo() ||
                 !result?.taskId || !result.source || !result.base || !result.workspace || result.workspace === result.source)
                 throw Error('当前选择已变化，请从「待处理 → 隔离修改」核对原目录。');
+            clearPreflight();
             isolation = { ...result, modelKey: choice.key, requested: workspace };
             created = true;
-            showNotice('隔离目录已创建，尚未派工。');
+            showNotice('隔离目录已创建，尚未派工。' + (supportsPreflight() ? '请在新目录中重新预检。' : ''));
         } catch (error) {
             isolationError = error.code === 'CONFIRMATION_CANCELLED' ? '已取消创建，尚未派工。' :
                 (error.code ? error.message : '创建结果待核对。请先从「待处理 → 隔离修改」查看目录，未自动重试。');
@@ -227,6 +312,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     }
     function renderEditor() {
         isolationError = '';
+        clearPreflight();
         const editor=++editorGeneration;
         clearTimeout(recommendationTimer);
         recommendationGeneration++;
@@ -255,6 +341,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const prepare = el('div', { id: 'isolation-controls', hidden: true },
             el('button', { type: 'button', class: 'button', id: 'prepare-isolation', onclick: prepareIsolation }, '创建隔离目录'),
             el('div', { class: 'dispatch-hint', id: 'isolation-status', role: 'status' }));
+        const inspection = el('div', { id:'preflight-controls', hidden:true },
+            el('button', { type:'button', class:'button', id:'preflight-task', onclick:runPreflight }, '派工预检'),
+            el('p', { class:'dispatch-hint' }, '只读核对项目、检查路径和执行选择，不运行项目命令。'),
+            el('div', { id:'preflight-report', role:'status', 'aria-live':'polite' }));
         const advancedField = field('checks', '高级 JSON 或人工核对要求（每行一项）', el('textarea', {rows:5, spellcheck:false,
             placeholder:'核对错误提示\n{"executable":"…","args":[],"cwd":"…","timeoutSeconds":300,"inputs":["test.js"]}'}),
             '每行一条完整命令 JSON 或一句人工核对要求。程序和工作目录均使用绝对路径。');
@@ -266,7 +356,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             field('title', '任务名称', el('input', { required: true, maxLength: 200, placeholder: '为这次交付起一个明确的名字' })),
             field('objective', '任务目标', el('textarea', { required: true, rows: 4, maxLength: 8000, placeholder: '说明要完成什么，以及完成后应有的行为。' }))),
             el('fieldset', {}, el('legend', {}, '执行选择'), recommendationPanel, el('div', { class: 'dispatch-inline' }, source, model), effort, session,
-                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), prepare,
+                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), inspection, prepare,
                 el('button', { class: 'text-button', id: 'refresh-models', type: 'button',
                     onclick: event => loadCatalog(event.isTrusted === true && supportsRefresh && catalog?.dispatchEnabled === true && !isDemo()) }, '刷新来源与费率'),
                 el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
@@ -289,8 +379,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             const selection = selectedChoice().key, requestedProject = controls.workspace.value;
             originalChecks = controls.checks.value;
             const generation = editorGeneration, projectId = selectedProjectId, revisingThis = revising;
-            const snapshot = () => JSON.stringify(Object.values(controls).map(node => node.value));
-            const requested = snapshot();
+            const requested = editorSnapshot();
             clearTimeout(recommendationTimer);
             recommendationGeneration++;
             form.inert = true;
@@ -303,7 +392,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 if (recommendation && recommendationInputs !== inputs) {
                     const current = await desktopRequest('recommend', parameters);
                     if (generation !== editorGeneration || panel.hidden) return;
-                    if (isDemo() || snapshot() !== requested || selectedProjectId !== projectId)
+                    if (isDemo() || editorSnapshot() !== requested || selectedProjectId !== projectId)
                         throw Error('核对期间草稿或数据来源已变化。请重新核对，尚未派工。');
                     if (!current?.digest || current.catalog?.catalogId !== (catalog.capabilityId ?? catalog.catalogId) ||
                             current.policy?.version !== catalog.policy.version || !current.catalog.fresh ||
@@ -311,11 +400,12 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                         throw Error('来源、模型或政策已变化，请刷新来源与费率后重新核对。尚未派工。');
                     renderRecommendation(current, inputs);
                 }
-                const result = await desktopRequest('preview', { catalogId: catalog.catalogId, modelKey: selectedChoice().key, workspace: projectId ? null : controls.workspace.value.trim(), projectId, title: controls.title.value, objective: controls.objective.value,
-                    allowedChanges: lineValues(controls.allowedChanges.value), permittedMetadata: lineValues(controls.permittedMetadata.value), checks: lineValues(controls.checks.value),
-                    maxAttempts: Number(controls.maxAttempts.value), timeoutSeconds: Number(controls.timeoutSeconds.value), sessionId: selectedChoice().execution.executorId === 'dsh' ? controls.session.value || null : null,
-                    ...(activeTemplate ? { templateId:activeTemplate.templateId } : {}),
-                    ...(isolated() ? { isolationId: isolation.taskId } : {}),
+                if (supportsPreflight() && !await inspectDraft()) {
+                    showNotice('请按预检提示修正后重新检查。尚未派工。', true);
+                    return;
+                }
+                const result = await desktopRequest('preview', { ...checkParameters(), title: controls.title.value, objective: controls.objective.value,
+                    maxAttempts: Number(controls.maxAttempts.value), timeoutSeconds: Number(controls.timeoutSeconds.value),
                     ...(revisingThis ? { draftId: revisingThis.draftId, digest: revisingThis.digest } : {}) });
                 // A response for a closed or replaced editor never rewrites what
                 // the user is looking at now.
@@ -325,7 +415,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 // the contract, so the page must say that instead of showing the
                 // old agreement renumbered.
                 const reissued = !!revisingThis && (result.taskId !== revisingThis.taskId || result.revision !== revisingThis.revision + 1);
-                if (snapshot() !== requested || projectId !== selectedProjectId) {
+                if (editorSnapshot() !== requested || projectId !== selectedProjectId) {
                     revising = null;
                     throw Error('核对期间草稿有变化。已保留当前填写的内容，请重新核对。尚未派工。');
                 }
@@ -351,11 +441,24 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 }
             } finally { form.inert = false; busy = false; sourceChanged(); if (stage === 'edit') updateChoice(); }
         } }, main, aside, el('div', { class: 'dispatch-actions' }, el('span', { class: 'dispatch-hint' }, '任务完成后不会自动标记为已验收。'), submit));
+        // Form fields, the advanced JSON editor and add/remove buttons all
+        // change the snapshot. A stale prediction must never reveal "create".
+        const invalidate = () => {
+            if (editor !== editorGeneration || stage !== 'edit') return;
+            if (document.getElementById('preflight-report')?.children.length) {
+                clearPreflight();
+                updateChoice();
+            }
+        };
+        for (const node of Object.values(controls)) node.addEventListener('input', invalidate);
+        checkEditor.host.addEventListener('input', invalidate);
+        checkEditor.host.addEventListener('click', event => { if (event.target.tagName === 'BUTTON') invalidate(); });
         content.replaceChildren(form); resetSelects(); if (catalog) populateCatalog();
     }
     function resetSelects() { for (const [name, label] of [['source','请选择执行来源'],['model','请先选择来源'],['effort','请先选择模型'],['session','请选择已有会话']]) { controls[name].replaceChildren(option('',label)); controls[name].disabled = true; } }
     async function loadCatalog(manualRefresh = false) {
         if (busy) return;
+        clearPreflight();
         const generation=++catalogGeneration; busy = true; catalogLoading=true; sourceChanged(); document.getElementById('preview-task').disabled = true;
         const refresh = document.getElementById('refresh-models'); refresh.disabled = true; showNotice('正在读取可用来源与费率…');
         try {
@@ -475,6 +578,13 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         }
         document.getElementById('compose-rate').textContent = rate; document.getElementById('choice-rate').textContent = rate;
         const hasProject = selectedProjectId ? controls.project.value === selectedProjectId : !!controls.workspace.value.trim();
+        const inspection = document.getElementById('preflight-controls'), inspect = document.getElementById('preflight-task');
+        if (preflight && (preflight.snapshot !== editorSnapshot() || isDemo())) clearPreflight();
+        if (inspection) {
+            inspection.hidden = !supportsPreflight();
+            inspect.textContent = isolated() && !isolation ? '预测隔离影响' : '派工预检';
+            inspect.disabled = busy || isDemo() || !choice || !hasProject || !supportsPreflight();
+        }
         updateIsolation(choice, hasProject);
         const canPreview = (!isolated() || readyIsolation(choice)) && choice && !choice.blockedReason && hasProject && (choice.execution.executorId !== 'dsh' || controls.session.value);
         const submit = document.getElementById('preview-task');
@@ -603,6 +713,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const list = (title, values, empty) => el('section', { class: 'dispatch-review-section' }, el('h3',{},title), values.length?el('ul',{},values.map(value=>el('li',{},value))):el('p',{class:'dispatch-hint'},empty));
         const grid = el('div',{class:'dispatch-grid'},el('div',{class:'dispatch-review'},el('h2',{},c.title),el('p',{class:'dispatch-objective'},c.objective),
             el('p',{class:'dispatch-hint',id:'revision-note'},`第 ${draft.revision} 版任务约定 · 确认时会重新核验项目身份、费率与政策；失败会明确提示，不会静默替换。`),
+            supportsPreflight() || draft.preflight ? preflightView(draft.preflight, 'actual', matchesDraft()) : null,
             ...(Array.isArray(draft.warnings)&&draft.warnings.length?[el('section',{class:'dispatch-review-section',id:'review-warnings'},el('h3',{},'正文与允许范围不一致'),el('ul',{},draft.warnings.map(warning=>el('li',{},warning.message))),el('p',{class:'dispatch-hint'},'这些提示不会扩大范围：写在正文里的路径不构成写权限，需要改动请在允许修改范围里显式填写。'))]:[]),
             el('dl',{class:'dispatch-facts'},...(draft.isolation ? [el('dt',{},'原项目'),el('dd',{},draft.isolation.source),el('dt',{},'基线'),el('dd',{},draft.isolation.base)] : []),el('dt',{},draft.isolation ? '隔离目录' : '项目'),el('dd',{},draft.workspace.realPath),el('dt',{},'执行来源'),el('dd',{},`${e.executorId} / ${e.connectionId} / ${e.providerId}`),el('dt',{},'精确模型'),el('dd',{},e.modelId),el('dt',{},'推理档位'),el('dd',{},e.reasoningEffort??'未提供'),...(draft.sessionId?[el('dt',{},'原会话'),el('dd',{},draft.sessionId)]:[])),
             list('允许修改范围',c.scope.allowedChanges,'只读，不授予文件写权限。'),list('允许的元数据',c.scope.permittedMetadata,'无额外元数据写权限。'),list('独立验收要求',c.requiredChecks.map(check=>check.kind==='command'?`【命令·审查时真实执行】${check.definition}`:`【语义·人工核对】${check.definition}`),''),
@@ -629,7 +740,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 revising={taskId:previous.taskId,draftId:previous.draftId,digest:previous.digest,revision:previous.revision,execution:previous.contract.execution};
                 const submit=document.getElementById('preview-task');if(submit)submit.textContent=`核对第 ${previous.revision+1} 版`;
                 showNotice(`已保留原任务身份；再次核对会生成第 ${previous.revision+1} 版，确认前会重新核验费率与政策。`);
-            }},'返回修改'),el('button',{class:'button dispatch-primary',id:'confirm-task',type:'button',disabled:!catalog.dispatchEnabled||consumedDraftId===draft.draftId,onclick:confirm},'打开派工确认')));
+            }},'返回修改'),el('button',{class:'button dispatch-primary',id:'confirm-task',type:'button',disabled:!catalog.dispatchEnabled||!reviewReady()||consumedDraftId===draft.draftId,onclick:confirm},'打开派工确认')));
         content.replaceChildren(grid); content.querySelector('h2').setAttribute('tabindex','-1');content.querySelector('h2').focus();
         const slot=document.getElementById('plan-resource-slot');
         if(slot){
@@ -640,7 +751,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         if(!catalog.dispatchEnabled)showNotice('当前安装仅支持查看和准备任务，尚未启用派工。');
     }
     async function confirm() {
-        if (busy || !draft || stage !== 'review' || panel.hidden || !catalog?.dispatchEnabled || isDemo()) return;
+        if (busy || !draft || stage !== 'review' || panel.hidden || !catalog?.dispatchEnabled || !reviewReady() || isDemo()) return;
         const reviewed = draft;
         const {draftId, digest, taskId, operationId} = reviewed;
         if (consumedDraftId === draftId) {
@@ -686,6 +797,14 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             showNotice('');
         } catch (error) {
             const outcome = confirmFailure(error, {taskId, operationId});
+            if (error.code === 'PREFLIGHT_STALE' || error.code === 'PREFLIGHT_BLOCKED') {
+                rejectedDigest = digest;
+                const label = content.querySelector('.dispatch-preflight')?.querySelector('h3');
+                if (label) {
+                    label.classList.add('check-error');
+                    label.textContent = '预检已失效 · 请返回修改并重新核对';
+                }
+            }
             if (!outcome.consumed) { try { localStorage.removeItem(receiptKey); } catch {} }
             if (outcome.consumed) consumedDraftId = draftId;
             if (outcome.receipt) renderReceipt({requestId:draftId, taskId, operationId, state:'outcome_unknown', message:outcome.text});

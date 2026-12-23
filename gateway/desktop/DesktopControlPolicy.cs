@@ -29,11 +29,22 @@ internal static class DesktopControlPolicy
         var action = root.GetProperty("action").GetString();
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
-            or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh"))
+            or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
-        if (action == "preview" && parameters.TryGetProperty("templateId", out var previewTemplate)
+        if (action == "preflight")
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in parameters.EnumerateObject())
+                if (!keys.Add(item.Name) || item.Name is not ("catalogId" or "modelKey" or "workspace" or "projectId" or "sessionId"
+                    or "checks" or "allowedChanges" or "permittedMetadata" or "predictIsolation" or "isolationId" or "templateId"))
+                    throw new ArgumentException("Unsupported preflight field.");
+            if (!parameters.TryGetProperty("predictIsolation", out var predict) || predict.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                || predict.GetBoolean() && keys.Contains("isolationId"))
+                throw new ArgumentException("Choose prediction or inspection of the existing directory.");
+        }
+        if (action is "preview" or "preflight" && parameters.TryGetProperty("templateId", out var previewTemplate)
             && (!IsTemplateId(previewTemplate) || parameters.EnumerateObject().Count(p => p.Name == "templateId") != 1))
             throw new ArgumentException("A saved template identity is required.");
         if (action == "productivity_template_load")

@@ -45,6 +45,12 @@ test("fresh MCP processes preserve history and enforce current admission/review 
         assert.ok(block && block.type === "text");
         return { result, text: block.text };
       };
+      assert.ok(send.inputSchema.properties?.preflightFingerprint);
+      const report = JSON.parse((await call("workbuddy_preflight", { workspace, clientTools: tools })).text);
+      assert.equal(report.readOnly, true);
+      assert.equal(report.ready, false);
+      assert.equal(report.preflightFingerprint, null);
+      assert.ok(report.checks.some((item: { code: string }) => item.code === "MODEL_SELECTION_REQUIRED"));
       assert.match((await call("workbuddy_ensure_workspace", { workspace, workerKey: "no-native-work", model: "synthetic-explicit-choice" })).text, /OPERATION_REQUIRED/);
       assert.match((await call("workbuddy_send_task", { taskId: "unselected", operationId: "unselected-send", objective: "must not run", workspace })).text, /MODEL_SELECTION_REQUIRED/);
       const legacyAccept = await call("workbuddy_accept_task", { taskId: "persisted-history", note: "legacy text", evidence: ["passed"] });

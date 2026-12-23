@@ -13,6 +13,7 @@ Codex 负责派工、必要核对和返工；DeepSeek Harness 的原生会话使
 - 已知 taskId 时先用 `deepseek_get_task` 同步原任务；`deepseek_list_tasks` 只读取本地快照，Host 离线时的 `working` 不是实时执行证明。首次连接用 `deepseek_health` 和 `deepseek_list_sessions` 核对 Host、profile、会话及工作目录。存在多个 Host 或会话时明确选择，不凭最新时间猜测。App 和网页可以使用不同 profile、工具与模型。
 - 使用专用 Harness 会话。新建会话要给出真实工作目录；绑定后返工保留同一 Host 与 sessionId。当前会话执行中时等待，不重叠派工。
 - 新任务先用 `deepseek_list_models({hostId})` 只读列出来源、模型、推理档位和费用，明确告知未知价格可能计费。用户确认本次选择后，向 `deepseek_send_task` 传入 `expectedSelection: {providerId, modelId, reasoningEffort}`。只有目录无推理选项时才传 `reasoningEffort: null`。不根据会话现状推断授权，不自动换用其他模型。
+- 支持 `deepseek_preflight` 时，首次派工前用本次 hostId、sessionId、workspace、expectedSelection 和 acceptanceCommands 预检。能读取本次工具清单时附 clientTools。检查 ready 和每项提示，阻塞时修正后复查。将通过后返回的 preflightFingerprint 一并交给 deepseek_send_task，指纹失效不能删掉重送。旧版缺少该工具时说明未预检并沿用原有核对流程。
 - `deepseek_send_task` 一次写清目标、允许修改的范围、真实输出路径、验收标准和合理期限。验收命令每项是含 executable、args、cwd、timeoutSeconds、inputs 的 JSON 字符串。保存 taskId，不因 MCP 断线或等待超时重新发送同一目标。
 - 将下面的回报要求加入目标，并按任务调整：
 

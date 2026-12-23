@@ -1,5 +1,19 @@
 import path from "node:path";
 import type { CommandSpec } from "./bounded-command.js";
+import type { TaskContractCheck } from "./task-contract.js";
+
+/** Panel prose remains a semantic check. Only an explicit command object
+ * goes through command validation, both at preflight and at admission. */
+export function panelChecks(checks: readonly string[]): TaskContractCheck[] {
+  return checks.map((definition, index) => {
+    let kind: TaskContractCheck["kind"] = "semantic";
+    try {
+      const parsed: unknown = JSON.parse(definition);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.hasOwn(parsed, "executable")) kind = "command";
+    } catch { /* legacy prose */ }
+    return { id: "check-" + (index + 1), kind, definition };
+  });
+}
 
 /**
  * One commanded acceptance check submitted to a task. The canonical shape is the

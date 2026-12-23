@@ -113,14 +113,14 @@ function inventory(root: string) {
   return { files: [...files], directories };
 }
 
-function dirty(root: string, config: string[]) {
+function changedPaths(root: string, config: string[]) {
   return split(git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"], config)
-    .toString()).map(item => key(item.slice(3)));
+    .toString()).map(item => item.slice(3));
 }
+const dirty = (root: string, config: string[]) => changedPaths(root, config).map(key);
 const staged = (dir: string, config: string[]) => digest(git(dir, ["ls-files", "--stage", "-z"], config).toString());
 
-export function createTree(repo: Repo, directory: string) {
-  const config = filters(repo.root);
+function committedFiles(repo: Repo, config: string[]) {
   const tree = split(git(repo.root, ["ls-tree", "-rzl", repo.base], config).toString());
   if (tree.some(line => !/^100(644|755) blob /.test(line))) refuse("WORKTREE_PATH", "Submodules and tracked links require manual isolation.");
   let bytes = 0;
@@ -133,6 +133,23 @@ export function createTree(repo: Repo, directory: string) {
     if (!Number.isSafeInteger(size) || size > 64 * 1024 * 1024 || (bytes += size) > 512 * 1024 * 1024 || names.size > 40_000)
       refuse("WORKTREE_LIMIT", "Committed files exceed the isolated workspace budget.");
   }
+  return names;
+}
+
+// Prediction must see exactly what createTree would check out, including
+// staged deletions and excluding staged additions. Never prepare a tree/index.
+export function readPreflightGit(repo: Repo, predict: boolean) {
+  const config = filters(repo.root);
+  return {
+    committed: predict ? committedFiles(repo, config) : null,
+    changes: changedPaths(repo.root, config),
+    index: staged(repo.root, config),
+  };
+}
+
+export function createTree(repo: Repo, directory: string) {
+  const config = filters(repo.root);
+  committedFiles(repo, config);
   const protectedPaths = dirty(repo.root, config);
   git(repo.root, ["worktree", "add", "--detach", directory, repo.base], config);
   const workspace = fs.realpathSync.native(directory);

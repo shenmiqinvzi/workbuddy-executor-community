@@ -81,12 +81,25 @@ test("standalone MCP binds the confirmed selection across dispatch, duplicate se
   assert.equal(catalog.pricingVerified, false);
   assert.deepEqual(catalog.models, [{ providerId: "demo", modelId: "example", reasoningEfforts: ["low", "max"], credits: null }]);
   const input = { taskId, hostId, sessionId, workspace: dir, objective: "Read the synthetic fixture" };
+  const clientTools = (await client!.listTools()).tools;
+  const draft = { hostId, sessionId, workspace: dir, expectedSelection };
+  const stale = await call("deepseek_preflight", { ...draft, clientTools: [{ name: "deepseek_send_task", parameters: ["sessionId"] }] });
+  assert.equal(stale.ready, false);
+  assert.equal(stale.preflightFingerprint, null);
+  assert.match(JSON.stringify(stale.checks), /client.tool.deepseek_list_models/);
+  assert.match(JSON.stringify(stale.checks), /client.parameter.deepseek_send_task.expectedSelection/);
+  const preflight = await call("deepseek_preflight", { ...draft, clientTools });
+  assert.equal(preflight.readOnly, true, preflight.error);
+  assert.equal(preflight.ready, true, JSON.stringify(preflight.checks));
+  assert.match(preflight.preflightFingerprint, /^[a-f0-9]{64}$/);
+  assert.deepEqual((await call("deepseek_list_tasks", {})).tasks, []);
+  assert.deepEqual([selections.length, prompts.length], [0, 0]);
   const missing = await call("deepseek_send_task", input);
   assert.equal(missing.ok, false);
   assert.match(missing.error, /model|selection/i);
   assert.deepEqual([selections.length, prompts.length], [0, 0]);
 
-  const first = await call("deepseek_send_task", { ...input, expectedSelection });
+  const first = await call("deepseek_send_task", { ...input, expectedSelection, preflightFingerprint: preflight.preflightFingerprint });
   assert.equal(first.ok, true, first.error);
   assert.deepEqual(first.task.expectedSelection, expectedSelection);
   assert.deepEqual(selections, [{ sessionId, ...expectedSelection }]);

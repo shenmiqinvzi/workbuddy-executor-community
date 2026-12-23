@@ -79,6 +79,9 @@ Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"dispatch\",\"parameters\":
 Reject(()=>DesktopControlPolicy.Decode(new string('x',65537)), "native request has a byte bound");
 Check(DesktopControlPolicy.Decode("{\"action\":\"catalog\",\"parameters\":{}}").Action=="catalog", "catalog action remains explicit");
 Check(DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{}}").Action=="catalog_refresh", "explicit refresh stays separate from a catalog read");
+Check(DesktopControlPolicy.Decode("""{"action":"preflight","parameters":{"predictIsolation":true,"checks":[],"workspace":"C:/repo","sessionId":null,"catalogId":"cat","modelKey":"m","permittedMetadata":[],"allowedChanges":[]}}""").Action=="preflight", "isolation prediction can precede check entry");
+Reject(()=>DesktopControlPolicy.Decode("""{"action":"preflight","parameters":{"predictIsolation":true,"isolationId":"existing"}}"""), "prediction cannot reuse a reservation");
+Reject(()=>DesktopControlPolicy.Decode("""{"action":"preflight","parameters":{"predictIsolation":false,"confirmationId":"injected"}}"""), "preflight cannot carry an authorization");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{\"model\":\"unexpected\"}}"), "refresh cannot select a model");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{\"cdpPort\":9999}}"), "refresh cannot redirect the native connection");
 Check(DesktopControlPolicy.SupportsWorktrees(JsonSerializer.SerializeToElement(new { worktrees = true })), "new host advertises worktree confirmations");

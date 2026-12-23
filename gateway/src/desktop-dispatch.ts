@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError, enforceModelPolicy, type ModelPolicy } from "./collaboration.js";
-import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2, type TaskContractCheck } from "./task-contract.js";
+import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2 } from "./task-contract.js";
+import { panelChecks } from "./command-spec.js";
+export { panelChecks } from "./command-spec.js";
+import { ensureReady, observeDispatch, observeDraft, problem, verifyDraftObservation } from "./dispatch-preflight.js";
+import type { DispatchPreflight, PreflightCheck } from "./dispatch-preflight-types.js";
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
 import { checkDesktopDraft, checkDesktopTarget, checkTemplateScope, mapIsolatedChecks, mapTemplateChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
@@ -52,6 +56,7 @@ export interface DesktopSourceView {
 }
 export interface DesktopCatalog extends DesktopCatalogSource {
   catalogId: string;
+  supportsPreflight?: boolean;
   capabilityId?: string;
   observedAt: string;
   expiresAt: string;
@@ -63,6 +68,7 @@ export interface DesktopCatalog extends DesktopCatalogSource {
 }
 export interface DesktopProjectSelection { workspace?: string; projectId?: string }
 export interface DesktopDraft {
+  preflight?: DispatchPreflight;
   draftId: string; digest: string; revision: number; taskId: string; operationId: string; expiresAt: string;
   projectId: string;
   workspace: { realPath: string; device: string; inode: string };
@@ -113,24 +119,6 @@ export function normalizedDesktopCatalog(source: DesktopCatalogSource): DesktopC
 }
 const hash = (value: unknown) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function fail(code: string, message: string): never { throw new AdmissionError(code, message); }
-/**
- * A panel row is a command check only when the row itself is a CommandSpec
- * object with an `executable` member. Prose stays semantic — "npm test" typed in
- * the same box must not become an executable contract, because nothing in the
- * text can prove the user agreed to run a program. Before this mapping existed
- * every row was hardcoded to `kind: "semantic"` (desktop-dispatch.ts:324), so the
- * panel could never produce the command check the review path already executes.
- */
-export function panelChecks(checks: readonly string[]): TaskContractCheck[] {
-  return checks.map((definition, index) => {
-    let kind: TaskContractCheck["kind"] = "semantic";
-    try {
-      const parsed: unknown = JSON.parse(definition);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.hasOwn(parsed, "executable")) kind = "command";
-    } catch { /* not JSON: it is a prose check, which is the legacy shape */ }
-    return { id: "check-" + (index + 1), kind, definition };
-  });
-}
 const zero = (rate: string | null) => rate !== null && /^x0(?:\.0+)?(?: credits)?$/i.test(rate.trim());
 export function desktopExact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key)) || keys.some(key => !Object.hasOwn(value, key))) fail("INVALID_REQUEST", "请求字段不完整或包含未支持的操作。");
@@ -200,6 +188,16 @@ function blocked(model: Omit<DesktopModel, "key" | "blockedReason">, source: Des
   if ((source.policy.requireFree || model.execution.executorId === "workbuddy" && requireZeroRate) && (!model.pricingVerified || !zero(model.credits))) return "当前部署要求已核实的零费率，此模型费用尚未满足要求";
   return null;
 }
+function catalogTerms(source: DesktopCatalogSource) {
+  return {
+    models: source.models.map(({ execution, credits, pricingVerified }) => ({
+      execution, credits, pricingVerified, blockedReason: blocked({ execution, credits, pricingVerified }, source),
+    })),
+    policy: source.policy, requiredFreeModel: source.requiredFreeModel ?? null,
+    requireZeroRate: source.requireZeroRate ?? null, dispatchEnabled: source.dispatchEnabled,
+  };
+}
+export const desktopCapabilityId = (source: DesktopCatalogSource) => `cat-${hash(catalogTerms(source)).slice(0, 40)}`;
 const sourceOf = (execution: ExecutionSelection) => JSON.stringify([execution.executorId, execution.connectionId, execution.providerId]);
 const sourceLabel = (execution: Pick<ExecutionSelection, "executorId" | "connectionId" | "providerId">) => execution.executorId === "workbuddy" ? "WorkBuddy · 本机原生来源" : `DSH · ${execution.providerId} · ${execution.connectionId}`;
 const diagnosticState = (code: string): DesktopSourceState =>
@@ -281,22 +279,63 @@ export class DesktopDispatchSession {
     // projects. Session availability, source diagnostics and error prose move on their
     // own and are re-checked by preview/commit, so they stay out of the identity;
     // when they were included, a busy DSH session voided an agreement just read.
-    const capabilities = {
-      models: models.map(({ execution, credits, pricingVerified, blockedReason }) => ({ execution, credits, pricingVerified, blockedReason })),
-      policy: source.policy, requiredFreeModel: source.requiredFreeModel ?? null,
-      requireZeroRate: source.requireZeroRate ?? null, dispatchEnabled: source.dispatchEnabled,
-    };
+    const capabilities = catalogTerms(source);
     // Preview updates the recent-project list. That list belongs to the full
     // catalog, but does not change the model choices used by a recommendation.
     const capabilityId = `cat-${hash(capabilities).slice(0, 40)}`;
     const catalogId = `cat-${hash({ ...capabilities, projects: projects.map(({ projectId, realPath }) => ({ projectId, realPath })), projectIssues }).slice(0, 40)}`;
-    const catalog: DesktopCatalog = { ...structuredClone(source), catalogId, capabilityId, observedAt, expiresAt: new Date(this.now() + 300_000).toISOString(), models,
+    const catalog: DesktopCatalog = { ...structuredClone(source), catalogId, capabilityId, observedAt, supportsPreflight: true, expiresAt: new Date(this.now() + 300_000).toISOString(), models,
       sources: sourceViews(source, models),
       projects,
       projectIssues };
     if (!this.catalogs.has(catalogId) && this.catalogs.size >= 4) this.catalogs.delete(this.catalogs.keys().next().value!);
     this.catalogs.set(catalogId, catalog);
     return structuredClone(catalog);
+  }
+  /** A form can be incomplete or pre-checkout. Read fresh facts without
+   * extending the original catalog expiry or remembering the selected project. */
+  async inspect(input: unknown): Promise<DispatchPreflight> {
+    const fields = ["catalogId", "modelKey", "sessionId", "checks", "allowedChanges", "permittedMetadata", "predictIsolation"];
+    desktopFields(input, [...fields, "workspace", "projectId", "isolationId", "templateId"], fields);
+    if (typeof input.predictIsolation !== "boolean" || (input.predictIsolation && input.isolationId !== undefined))
+      fail("INVALID_REQUEST", "请选择创建前预测或实际目录检查。");
+    const prediction = input.predictIsolation;
+    const checks: PreflightCheck[] = [];
+    const rawChecks = lines(input.checks, 20, 2000);
+    const allowedChanges = lines(input.allowedChanges, 100, 500);
+    const permittedMetadata = lines(input.permittedMetadata, 100, 500);
+    if (!prediction && !rawChecks.length) checks.push({ code: "CHECKS_REQUIRED", required: true, status: "blocked",
+      source: "验收要求", message: "尚未填写验收要求。", next: "至少添加一项命令检查或人工核对。" });
+    const catalog = this.catalogs.get(text(input.catalogId, 100));
+    const sessionId = this.sessionId(input);
+    const modelKey = text(input.modelKey, 128);
+    const model = catalog?.models.find(m => m.key === modelKey);
+    const tree = input.isolationId === undefined ? undefined : this.isolations.get(text(input.isolationId, 200));
+    let project: DesktopProjectIdentity | undefined;
+    let workspace: string | undefined;
+    try {
+      project = this.selectProject(input);
+      if (input.isolationId !== undefined && (!tree || tree.source !== project.realPath || tree.modelKey !== modelKey || tree.sessionId !== sessionId))
+        fail("WORKTREE_BINDING", "隔离目录与原项目、所选模型或会话不匹配。");
+      workspace = tree?.workspace ?? project.realPath;
+      checkDesktopTarget(this.dependencies.isolationDatabase, workspace, tree);
+    } catch (error) { checks.push(problem("项目身份", error, "重新选择项目或核对原隔离目录。")); }
+
+    let current: DesktopCatalogSource | undefined;
+    try {
+      current = normalizedDesktopCatalog(await this.dependencies.catalog(sessionId ? [sessionId] : [], "read"));
+      if (!catalog || Date.parse(catalog.expiresAt) <= this.now()) fail("CATALOG_EXPIRED", "模型目录已过期。");
+      if (!model) fail("MODEL_SELECTION_REQUIRED", "原目录中没有所选的来源、模型和推理档位。");
+      checks.push(...inspectExecution(current, model.execution, workspace, sessionId, prediction));
+      if (desktopCapabilityId(current) !== catalog.capabilityId) fail("CATALOG_CHANGED", "模型目录、费率或政策已发生变化。");
+    } catch (error) { checks.push(problem("模型目录", error, "刷新来源与费率，重新核对选择。")); }
+    return observeDispatch({
+      database: this.dependencies.isolationDatabase, checks, prediction, observedAt: new Date(this.now()).toISOString(),
+      projectId: project ? desktopProjectId(project) : null, capabilityId: current ? desktopCapabilityId(current) : null,
+      project: workspace ? { workspace, checks: rawChecks, allowedChanges, permittedMetadata,
+        isolation: tree, predictIsolation: prediction } : undefined,
+      terms: input,
+    });
   }
   /**
    * `preview` prepares one agreement. Passing `draftId` + `digest` revises that
@@ -415,7 +454,10 @@ export class DesktopDispatchSession {
       ...(templateId ? { templateId } : {}),
       quote: { credits: model.credits, pricingVerified: model.pricingVerified, observedAt: catalog.observedAt }, policyVersion: catalog.policy.version,
       warnings: scopeWarnings((valid.contract as NormalizedTaskContractV2).objective, (valid.contract as NormalizedTaskContractV2).scope.allowedChanges) };
-    return { ...value, digest: hash(value) };
+    const preflight = observeDraft(value, catalog.capabilityId!, this.dependencies.isolationDatabase,
+      inspectExecution(catalog, model.execution, project.realPath, value.sessionId, false), new Date(this.now()).toISOString());
+    const reviewed = { ...value, preflight };
+    return { ...reviewed, digest: hash(reviewed) };
   }
   private sessionId(input: Record<string, unknown>): string | null { return input.sessionId === null || input.sessionId === undefined ? null : text(input.sessionId, 512); }
   private selectProject(input: Record<string, unknown>): DesktopProjectIdentity {
@@ -451,6 +493,7 @@ export class DesktopDispatchSession {
    */
   review(draftId: string, digest: string): DesktopDraft & { confirmationId: string } {
     const draft = this.checked(draftId, digest);
+    if (draft.preflight) ensureReady(draft.preflight);
     checkDesktopDraft(this.dependencies.isolationDatabase, draft);
     this.checkOriginalProject(draft);
     const confirmation = this.confirmations.issue({ action: "dispatch", subject: draftId, digest, taskId: draft.taskId, revision: String(draft.revision) });
@@ -544,6 +587,7 @@ export class DesktopDispatchSession {
     DesktopDispatchSession.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
     checkDesktopDraft(this.dependencies.isolationDatabase, draft);
     this.checkOriginalProject(draft);
+    verifyDraftObservation(draft, desktopCapabilityId(current), this.dependencies.isolationDatabase);
     if (Date.parse(draft.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", "确认时间已过，请重新生成任务约定。");
   }
   receipt(requestId: string): DesktopReceipt | null {
@@ -579,6 +623,34 @@ export class DesktopDispatchSession {
     catch { return fail("SESSION_REQUIRED", "无法核验该会话所属的项目，请检查原会话后刷新。"); }
     if (candidateWorkspace !== workspace) fail("SESSION_REQUIRED", "该会话不属于当前项目，请选择匹配的原会话。");
   }
+}
+
+/** Read only the selected source. Unrelated executor diagnostics are not blockers. */
+export function inspectExecution(source: DesktopCatalogSource, execution: ExecutionSelection, workspace: string | undefined,
+    sessionId: string | null, prediction: boolean, desktop = true): PreflightCheck[] {
+  const checks: PreflightCheck[] = [];
+  if (desktop && !source.dispatchEnabled)
+    checks.push({ code: "DISPATCH_NOT_ENABLED", status: "blocked", required: true, source: "桌面网关",
+      message: "当前安装仅支持查看。", next: "核对网关部署与桌面派工开关。" });
+  const selected = source.models.filter(candidate => hash(candidate.execution) === hash(execution));
+  const issue = selected.length === 1 ? blocked(selected[0]!, source)
+    : source.diagnostics?.find(d => d.source === execution.executorId)?.message ?? "无法唯一核对所选来源、模型和推理档位。";
+  checks.push({ code: issue ? "MODEL_UNVERIFIED" : "MODEL_VERIFIED", status: issue ? "blocked" : "ready",
+    required: true, source: "模型目录", message: issue ?? "执行器、来源、模型和推理档位与当前目录匹配。",
+    next: issue ? "刷新来源与费率，核对选择和部署政策。" : "" });
+  if (!issue && !selected[0]!.pricingVerified) checks.push({ code: "PRICE_UNKNOWN", status: "warning", required: false,
+    source: "费率", message: "模型费用未知，可能计费。", next: "请在确认前核对费用要求。" });
+  if (execution.executorId === "dsh" && prediction) {
+    checks.push({ code: "SESSION_PENDING", status: "unknown", required: false, source: "隔离会话",
+      message: "尚未创建隔离目录的专属会话。", next: "创建后按实际会话和目录复查。" });
+  } else if (workspace) {
+    try {
+      DesktopDispatchSession.checkSession(source, execution, workspace, sessionId);
+      checks.push({ code: "SESSION_VERIFIED", status: "ready", required: true, source: "执行会话",
+        message: execution.executorId === "dsh" ? "会话已连接、空闲且属于目标目录。" : "WorkBuddy 将使用本任务的独立身份。", next: "" });
+    } catch (error) { checks.push(problem("执行会话", error, "核对宿主、工作目录与会话状态，刷新后复查。")); }
+  }
+  return checks;
 }
 
 /** Default bounded registry for the desktop host. */
