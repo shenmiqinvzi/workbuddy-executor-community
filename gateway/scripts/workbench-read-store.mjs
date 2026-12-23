@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../dist/task-store.js';
-import { operationDigest, readCapacityOccupant } from '../dist/operation-admission.js';
+import { OperationAdmission, operationDigest, readCapacityOccupant } from '../dist/operation-admission.js';
+import { RecoveryStore } from '../dist/operation-recovery.js';
+import { TaskWorktrees } from '../dist/task-worktrees.js';
+import { TaskReviews } from '../dist/task-reviews.js';
+import { WorkspaceProtection } from '../dist/workspace-protection.js';
 import { readQuotaResources } from '../dist/quota-observation.js';
 import { readCreditBalances } from '../dist/credit-balance.js';
 import { settleDispatch } from '../dist/dispatch-settlement.js';
@@ -78,6 +82,17 @@ export function openWorkbenchReadStore(file, options = {}) {
     store.quotas = Object.freeze({ read: (options = {}) => readQuotaResources(db, options) });
     store.creditBalances = Object.freeze({ read: connectionId => readCreditBalances(db, connectionId) });
     store.operations = Object.freeze({ occupant: () => readCapacityOccupant(db) });
+    // Bind the gateway's closure, review and scope readers to this same
+    // read-only connection. Constructors run schema migrations, so reuse the
+    // query methods without constructing stores or exposing any mutators.
+    const reader = (type, dependencies = {}) => Object.assign(Object.create(type.prototype), { db }, dependencies);
+    const recoveries = reader(RecoveryStore);
+    const trees = reader(TaskWorktrees, { store: {
+        database: db, get: store.get, recoveries,
+        operations: reader(OperationAdmission, { store: { recoveries } }),
+        reviews: reader(TaskReviews), workspaceProtection: reader(WorkspaceProtection),
+    } });
+    store.worktrees = Object.freeze({ summaries: () => trees.summaries(), panel: taskId => trees.panel(taskId) });
     store.getContract = taskId => {
         if (has('task_contracts')) return TaskStore.prototype.getContract.call(context, taskId);
         // Pre-contract deployments have neither contract dispatch nor view

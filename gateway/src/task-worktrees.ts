@@ -41,6 +41,46 @@ export class TaskWorktrees {
     if (!row) refuse("WORKTREE_UNKNOWN", "No isolated worktree for this task.");
     return this.describe(row);
   }
+  // Worktrees outlive their tasks, and may not have a task yet. Do not join
+  // through the paginated task list or read bindings, file lists or diffs here.
+  summaries() {
+    const rows = this.store.database.prepare(`SELECT w.task_id AS taskId, w.source, w.workspace, w.stage,
+      t.state AS taskState, json_extract(w.receipt,'$.decision') AS decision,
+      json_extract(w.receipt,'$.cleanupPending') AS pending, json_extract(w.receipt,'$.taskId') AS receiptId
+      FROM task_worktrees w LEFT JOIN tasks t ON t.task_id=w.task_id ORDER BY w.rowid DESC`).all();
+    return rows.map(({ taskId, source, workspace, stage, taskState, decision, pending, receiptId }) => {
+      const decided = stage === "cleanup" || stage === "closed";
+      if (!["creating", "resolving", "open", "cleanup", "closed"].includes(String(stage)) ||
+          (decided ? (receiptId !== taskId || pending !== Number(stage === "cleanup") || (decision !== "adopt" && decision !== "discard"))
+                   : decision !== null || pending !== null || receiptId !== null))
+        refuse("WORKTREE_IDENTITY", "The saved worktree decision is inconsistent.");
+      return { taskId, source, workspace, stage, taskState, decision };
+    });
+  }
+
+  panel(taskId: string) {
+    const snapshot = this.store.database.prepare(`SELECT w.stage, w.checksum, w.receipt, w.source, w.workspace, t.state, t.revision
+      FROM task_worktrees w LEFT JOIN tasks t ON t.task_id=w.task_id WHERE w.task_id=?`);
+    const before = snapshot.get(taskId);
+    if (!before) refuse("WORKTREE_UNKNOWN", "No isolated worktree for this task.");
+    const result = before.stage === "open" ? this.preview(taskId) : this.status(taskId);
+    // A decision need not change the task revision. Do not display a preview
+    // alongside a receipt written by another client during Git inspection.
+    if (JSON.stringify(before) !== JSON.stringify(snapshot.get(taskId)))
+      refuse("READ_CONFLICT", "The task or worktree changed during inspection.");
+    const receipt = result.receipt;
+    if (result.stage === "cleanup" || result.stage === "closed") {
+      if (!receipt || receipt.taskId !== taskId || !["adopt", "discard"].includes(receipt.decision) ||
+          receipt.cleanupPending !== (result.stage === "cleanup") || !Array.isArray(receipt.files) ||
+          !receipt.files.every(file => typeof file === "string") || !Number.isFinite(Date.parse(receipt.resolvedAt)) ||
+          !/^[a-f0-9]{64}$/.test(receipt.previewId)) refuse("WORKTREE_IDENTITY", "The saved receipt is invalid.");
+      const { decision, previewId, files, resolvedAt, cleanupPending, cleanupCode } = receipt;
+      return { ...result, taskState: before.state, receipt: { taskId, decision, previewId, files, resolvedAt, cleanupPending, cleanupCode } };
+    }
+    if (receipt || !["creating", "resolving", "open"].includes(result.stage))
+      refuse("WORKTREE_IDENTITY", "The saved worktree stage is invalid.");
+    return { ...result, taskState: before.state };
+  }
   private open(taskId: string) {
     const row = this.find(taskId);
     if (!row || row.stage !== "open") refuse("WORKTREE_NOT_OPEN", "Inspect the persisted worktree status before continuing.");
@@ -135,7 +175,10 @@ export class TaskWorktrees {
   preview(taskId: string) {
     const binding = this.open(taskId);
     const { tree, previewId, blocker, canDiscard } = this.inspect(taskId, binding);
-    return { ...this.status(taskId), previewId, changes: tree.changes, diff: tree.diff, conflicts: tree.conflicts,
+    const status = this.status(taskId);
+    if (status.stage !== "open") refuse("READ_CONFLICT", "The worktree changed during inspection.");
+    return { ...status, previewId, changes: tree.changes, diff: tree.diff, diffFiles: tree.diffFiles, diffIssue: tree.diffIssue,
+      conflicts: tree.conflicts, conflictFiles: tree.conflictFiles,
       canAdopt: !blocker, adoptionBlocker: blocker, canDiscard };
   }
 

@@ -5,6 +5,7 @@ import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
 import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
 import { renderControlUnavailable, renderDesktopControls } from './controls.mjs';
+import { mountWorktrees } from './worktrees.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
 import { mountStatistics } from './statistics.mjs';
@@ -295,6 +296,7 @@ function render(preserveDetail = false) {
     else
         el.removeAttribute('aria-current'); });
     $('attention-count').textContent = String(filterRecords(scoped, { group: 'attention' }).length);
+    trees.showInbox(state.source.kind === 'live' && state.filters.group === 'attention');
     renderExecutorFilter();
     if (!document.querySelector('.sheet.composing')) $('page-title').textContent = state.view === 'resources' ? '资源' : state.filters.group === 'embed' ? (embedPanel?.title ?? '嵌入面板') : (({ all: '任务工作台', attention: '待处理任务', accepted: '验收记录' })[state.filters.group] ?? '任务工作台');
     $('refresh').disabled = state.busy;
@@ -360,6 +362,7 @@ function renderDetail() {
     el.append(h('div', { class: 'proofs', 'aria-label': '交付凭证，三个事实分别记录' }, proofs(record).map((proof, i) => h('div', { class: 'proof' }, h('div', { class: 'proof-label' }, icon(['file', 'circle', 'check'][i]), proof.label), h('div', { class: 'proof-value' + (proof.confirmed ? ' confirmed' : '') }, proof.value), h('div', { class: 'proof-detail' }, proof.detail)))));
     if (state.source.kind === 'live') {
         const refresh = async id => { linkedTask = id; await refreshTasks(); };
+        trees.attachTask(el, record.taskId);
         const attention = renderAttention(record, { refresh });
         if (attention) el.append(attention);
         if (desktopControlsAvailable && record.view.revision && record.view.attempt?.id) el.append(renderDesktopControls(record, { refresh }));
@@ -457,6 +460,7 @@ function updateWorkspaces() {
     }
 }
 async function refreshTasks(more = false) {
+    if (!more) void trees.refresh();
     listController?.abort();
     listController = new AbortController();
     const serial = ++state.listSerial, source = state.source;
@@ -606,6 +610,7 @@ async function loadEvents() {
     }
 }
 async function switchSource(kind, scenario = 'normal') {
+    trees.reset();
     listController?.abort();
     detailController?.abort();
     eventController?.abort();
@@ -658,6 +663,7 @@ function detailInteractionActive() {
 let backgroundBusy = false;
 async function backgroundRefresh() {
     if (backgroundBusy || state.source.kind !== 'live' || state.busy || state.detailBusy || state.eventsBusy || document.hidden || document.querySelector('.sheet.composing')) return;
+    if (!trees.isOpen()) void trees.refresh();
     backgroundBusy = true;
     const source = state.source, listSerial = state.listSerial, detailSerial = state.detailSerial, selected = state.selected;
     const controller = new AbortController();
@@ -716,6 +722,10 @@ setTimeout(backgroundTick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void backgroundRefresh(); });
 
 buildShell();
+const trees = mountWorktrees({
+    h, source: () => state.source, onTask: id => selectTask(id),
+    attentionIds: () => filterRecords(filterRecords(state.records, { ...state.filters, state: '', group: 'all' }), { group: 'attention' }).map(row => row.taskId),
+});
 const masterView = mountMasterView({ onTask: async taskId => {
     setView('tasks');
     if (state.source.kind === 'demo') await switchSource('live');

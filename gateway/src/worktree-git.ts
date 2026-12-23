@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,20 +12,25 @@ const key = (name: string) => name.replaceAll("\\", "/").toLowerCase();
 const split = (text: string) => text.split("\0").filter(Boolean);
 const limit = 256 * 1024;
 
-function run(root: string, args: string[], options: { input?: Buffer; index?: string; config?: string[] } = {}) {
+type PreviewIndex = { index: string; objects: string; originalObjects: string };
+function run(root: string, args: string[], options: { input?: Buffer; index?: PreviewIndex; config?: string[] } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
   // Never inherit another repository/index or execute checkout hooks, diff
   // drivers or external filters on behalf of the local gateway.
   const result = spawnSync("git", ["--no-optional-locks", "--literal-pathspecs", "-C", root,
     "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
     "-c", "submodule.recurse=false", "-c", "core.quotePath=false", ...(options.config ?? []), ...args], {
-    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
+    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...(options.index ? {
+      GIT_INDEX_FILE: options.index.index,
+      GIT_OBJECT_DIRECTORY: options.index.objects,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(options.index.originalObjects),
+    } : {}) },
     input: options.input, windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
   });
   return result;
 }
 
-function git(root: string, args: string[], config: string[], index?: string, input?: Buffer): Buffer {
+function git(root: string, args: string[], config: string[], index?: PreviewIndex, input?: Buffer): Buffer {
   const result = run(root, args, { config, index, input });
   if (result.error || result.status !== 0) refuse("WORKTREE_GIT", "Git " + args[0] + " failed. Check repository state, locks, permissions and Git availability.");
   return result.stdout;
@@ -160,39 +165,50 @@ export function inspectTree(binding: TreeBinding) {
   const before = new Map(binding.files), after = new Map(snapshot.files), expectedSource = new Map(binding.sourceFiles);
   const names = [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).sort();
   const changes = names.map(file => ({ file, kind: !before.has(file) ? "added" : !after.has(file) ? "deleted" : "modified" }));
-  const conflicts = new Set<string>();
+  const conflicts = new Set<string>(), conflictFiles: string[] = [];
   if (source.base !== repo.base || source.branch !== repo.branch) conflicts.add("SOURCE_HEAD_CHANGED");
   if (staged(workspace, config) !== binding.index) conflicts.add("ISOLATED_INDEX_CHANGED");
   const protectedPaths = new Set([...binding.protectedPaths, ...dirty(repo.root, config)]);
   for (const name of names) {
     try {
       const target = resolveWorkspaceRead(repo.root, name);
-      if (protectedPaths.has(key(name)) || fileHash(target) !== (expectedSource.get(name) ?? null)) conflicts.add(name);
-    } catch { conflicts.add(name); }
+      if (!protectedPaths.has(key(name)) && fileHash(target) === (expectedSource.get(name) ?? null)) continue;
+    } catch { /* A path that cannot be verified remains protected. */ }
+    conflicts.add(name);
+    conflictFiles.push(name);
   }
 
   // A private index exposes untracked additions without staging anything in
   // either real checkout. Refuse hidden or unrepresentable changes.
-  let patch = Buffer.alloc(0) as Buffer, unavailable = false;
+  let patch = Buffer.alloc(0) as Buffer, diffFiles: string[] = [];
+  let diffIssue: "binary" | "limit" | "encoding" | "incomplete" | null = null;
   if (names.length) {
-    const index = path.join(os.tmpdir(), "wb-preview-" + randomUUID());
+    // add -N can write an empty blob even with a private index. Keep that
+    // object outside the shared repository too, reading originals as alternates.
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wb-preview-"));
+    const index = { index: path.join(temp, "index"), objects: path.join(temp, "objects"), originalObjects: path.join(repo.gitDir, "objects") };
+    const privateConfig = [...config, "-c", "core.splitIndex=false"];
     try {
-      git(workspace, ["read-tree", repo.base], config, index);
-      git(workspace, ["add", "--intent-to-add", "--", "."], config, index);
+      fs.mkdirSync(index.objects);
+      git(workspace, ["read-tree", repo.base], privateConfig, index);
+      git(workspace, ["add", "--intent-to-add", "--", "."], privateConfig, index);
       const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ita-invisible-in-index",
         "--src-prefix=a/", "--dst-prefix=b/", "--full-index"];
-      const visible = split(git(workspace, [...args, "--name-only", "-z", repo.base, "--"], config, index).toString()).sort();
-      patch = git(workspace, [...args, "--binary", repo.base, "--"], config, index);
-      if (digest(visible) !== digest(names) || patch.length > limit || !patch.length ||
-          patch.includes("GIT binary patch\n") || !Buffer.from(patch.toString()).equals(patch)) unavailable = true;
-    } catch { unavailable = true; }
-    finally { fs.rmSync(index, { force: true }); }
+      diffFiles = split(git(workspace, [...args, "--name-only", "-z", repo.base, "--"], privateConfig, index).toString());
+      const result = run(workspace, [...args, "--binary", repo.base, "--"], { config: privateConfig, index });
+      patch = result.stdout;
+      if ((result.error as NodeJS.ErrnoException)?.code === "ENOBUFS" || patch?.length > limit) diffIssue = "limit";
+      else if (result.error || result.status !== 0 || !patch.length || digest([...diffFiles].sort()) !== digest(names)) diffIssue = "incomplete";
+      else if (patch.includes("\nGIT binary patch\n") || patch.includes(0)) diffIssue = "binary";
+      else if (!Buffer.from(patch.toString()).equals(patch)) diffIssue = "encoding";
+    } catch { diffIssue = "incomplete"; }
+    finally { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }); }
   }
-  if (unavailable) { conflicts.add("INCOMPLETE_TEXT_DIFF"); patch = Buffer.alloc(0); }
+  if (diffIssue) { conflicts.add("INCOMPLETE_TEXT_DIFF"); patch = Buffer.alloc(0); diffFiles = []; }
   if (!conflicts.size && patch.length && run(repo.root, ["apply", "--check", "--whitespace=nowarn", "-"], { config, input: patch }).status !== 0)
     conflicts.add("PATCH_CONFLICT");
   const fingerprint = digest({ snapshot, source, patch: createHash("sha256").update(patch).digest("hex"), conflicts: [...conflicts] });
-  return { changes, conflicts: [...conflicts], diff: patch.toString(), fingerprint, filesDigest: digest(snapshot), config };
+  return { changes, conflicts: [...conflicts], conflictFiles, diff: patch.toString(), diffFiles, diffIssue, fingerprint, filesDigest: digest(snapshot), config };
 }
 
 export function applyTree(binding: TreeBinding, preview: ReturnType<typeof inspectTree>) {

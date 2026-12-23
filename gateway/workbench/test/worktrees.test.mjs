@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { treeLabel, filePatches } from '../worktrees.mjs';
+
+test('receipt wins over accepted task and unknown outcomes never imply a retry', () => {
+    const row = { stage: 'open', taskState: 'accepted' };
+    assert.equal(treeLabel(row), '已验收，待采纳');
+    assert.equal(treeLabel({ ...row, canAdopt: false }), '采纳受阻');
+    assert.equal(treeLabel({ ...row, stage: 'cleanup', decision: 'adopt' }), '已采纳，待清理');
+    assert.equal(treeLabel({ ...row, stage: 'closed', receipt: { decision: 'discard' } }), '已放弃，已清理');
+    assert.equal(treeLabel({ ...row, taskState: null }), '尚未派工');
+    for (const stage of ['creating', 'resolving']) assert.match(treeLabel({ ...row, stage }), /待核对/);
+});
+
+test('match file patches using Git order and preserve the entire patch on ambiguous boundaries', () => {
+    const first = 'diff --git a/z b/z\n+<script>diff --git a/b b/b</script>\n';
+    const last = 'diff --git a/a b/a\n+diff --git a/z b/z\n';
+    const row = { diff: first + last, diffFiles: ['z', 'a'], changes: [{ file: 'a' }, { file: 'z' }] };
+    assert.equal(filePatches(row).get('z'), first);
+    assert.equal(filePatches(row).get('a'), last);
+    assert.equal(filePatches({ ...row, diffFiles: ['a', 'a'] }).size, 0);
+    assert.equal(filePatches({ ...row, diff: 'unknown header\n' + row.diff }).size, 0);
+});

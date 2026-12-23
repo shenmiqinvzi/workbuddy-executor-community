@@ -31,6 +31,8 @@ npm run workbench
 | GET 路径 | 返回事实 |
 |---|---|
 | `/workbench/` 及固定资源路径 | 打包的 HTML、ES modules、CSS 和字体 |
+| `/workbench/v1/panel/worktrees` | 返回当前库的工作树摘要，独立于任务分页和 revision。缺表或数据异常时保留错误 |
+| `/workbench/v1/panel/worktrees/:taskId` | 仅对 open 记录检查 Git 并生成 UTF-8 文本预览，最多 256 KiB。其他阶段只返回目录与已存决定。冲突或不完整时禁止采纳。差异仅在详情显示 |
 | `/workbench/v1/panel/tasks?limit=50&afterTaskId=...` | `workbuddy-executor/panel-1`；稳定游标列表，单项错误保留 |
 | `/workbench/v1/panel/tasks/:taskId` | 相同版本；已存任务和同一 revision 的审查摘要 |
 | `/workbench/v1/tasks/:taskId/events` | 继续使用 T2 的跨轮次事件接口 |

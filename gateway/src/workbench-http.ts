@@ -461,6 +461,29 @@ export class WorkbenchHttpServer {
         this.refuse(response, 503, "SURFACE_DEGRADED", this.options.degraded.reason);
         return;
       }
+      const trees = /^\/workbench\/v1\/panel\/worktrees(?:\/([^/]+))?$/.exec(pathname);
+      if (trees) {
+        if (url.search) {
+          this.refuse(response, 400, "INVALID_WORKTREE_QUERY", "Worktree reads take no query parameters."); return;
+        }
+        let taskId: string | undefined;
+        if (trees[1]) {
+          try { taskId = decodeURIComponent(trees[1]); } catch { /* rejected below */ }
+          if (!taskId || taskId.length > 200 || /[\u0000-\u001f]/.test(taskId)) {
+            this.refuse(response, 400, "INVALID_TASK_ID", "Use a valid task identifier."); return;
+          }
+        }
+        try {
+          const value = taskId ? this.options.service.readPanelWorktree(taskId) : this.options.service.listPanelWorktrees();
+          this.send(response, 200, { ok: true, readOnly: true, value });
+        } catch (error) {
+          const candidate = (error as { code?: unknown })?.code;
+          const code = typeof candidate === "string" && /^(WORKTREE_[A-Z_]+|READ_CONFLICT)$/.test(candidate)
+            ? candidate : taskId ? "WORKTREE_PREVIEW_UNAVAILABLE" : "WORKTREE_STORAGE_UNAVAILABLE";
+          this.refuse(response, code === "WORKTREE_UNKNOWN" ? 404 : 503, code, "Unable to read the isolated changes. Check the task database and original directories, then refresh.");
+        }
+        return;
+      }
       if (pathname === "/workbench/v1/panel/tasks") {
         const parsed = parseListQuery(url.search);
         if (!parsed.ok) { this.refuse(response, 400, parsed.code, parsed.message); return; }
