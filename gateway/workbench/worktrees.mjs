@@ -53,7 +53,7 @@ function readError(error) {
 
 // The inbox is independent of the task cursor and task revision. Only the
 // selected detail holds a patch, and it is released on close or source change.
-export function mountWorktrees({ h, source, onTask, attentionIds }) {
+export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, request }) {
     const button = (text, onclick, attrs = {}) => h('button', { type: 'button', class: 'button', onclick, ...attrs }, text);
     const dialog = h('dialog', { class: 'tree-dialog', 'aria-labelledby': 'tree-title' });
     const inbox = button('', () => open(), { id: 'worktree-inbox', hidden: true });
@@ -61,6 +61,8 @@ export function mountWorktrees({ h, source, onTask, attentionIds }) {
     document.body.append(dialog);
     let rows = [], listError = '', listRequest, detailRequest, selected, history = false, loaded = false, taskLink;
     const pending = () => rows.filter(row => row.stage !== 'closed');
+    const uncertain = new Set();
+    let writing = null;
     function update() {
         const items = pending();
         const badge = document.getElementById('attention-count');
@@ -105,7 +107,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds }) {
         const bar = h('header', { class: 'tree-bar' },
             selected && button('返回列表', () => { selected = null; detailRequest?.abort(); list(); void refresh(); }),
             h('h2', { id: 'tree-title' }, '隔离修改'),
-            button(selected ? '刷新预览' : '刷新', () => selected ? detail(selected) : refresh(), { id: 'tree-refresh' }),
+            button(selected ? '刷新预览' : '刷新', () => selected ? detail(selected, { manual: true }) : refresh(), { id: 'tree-refresh' }),
             button('关闭', () => dialog.close(), { id: 'tree-close' }));
         dialog.replaceChildren(bar, h('div', { class: 'tree-content' }, children));
     }
@@ -138,12 +140,50 @@ export function mountWorktrees({ h, source, onTask, attentionIds }) {
             }), row.diff && !patches.size ? h('pre', { tabindex: '0' }, row.diff) : null),
         ];
     }
-    function renderDetail(row) {
+    function actions(row) {
+        if (source().kind !== 'live' || !canWrite() || !['open', 'cleanup'].includes(row.stage)) return null;
+        if (writing) return h('p', { role: 'status' }, '请在桌面窗口核对并确认，随后将查询处理回执。');
+        if (uncertain.has(row.taskId)) return h('p', { role: 'alert', class: 'notice' }, '操作结果尚未确认。请先刷新预览、核对目录和回执，不要重复写回。');
+        const decide = (action, label) => button(label, () => submit(row, action), { id: 'tree-' + action });
+        if (row.stage === 'cleanup') return row.receipt?.cleanupPending ? decide('cleanup', '重试清理') : null;
+        if (!row.canDiscard && !row.canAdopt) return null;
+        return h('div', { class: 'tree-actions' },
+            row.canAdopt && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
+            row.canDiscard && decide('discard', '放弃隔离修改'),
+            h('span', {}, '关闭可保留现场。放弃会移除隔离目录及其中的临时和忽略文件。'));
+    }
+    async function submit(row, action) {
+        const api = source(), { taskId } = row;
+        if (writing || uncertain.has(taskId) || api.kind !== 'live' || !canWrite() || selected !== taskId) return;
+        const previewId = action === 'cleanup' ? row.receipt.previewId : row.previewId;
+        writing = taskId;
+        renderDetail(row);
+        let message = '';
+        try {
+            const result = await request('worktree', { taskId, action, previewId });
+            if (result?.taskId !== taskId || !['closed', 'cleanup'].includes(result.stage)) throw Error();
+        } catch (error) {
+            if (error.code === 'CONFIRMATION_CANCELLED') message = '已取消本次确认，未提交操作。';
+            else if (/^(WORKTREE_|CONFIRMATION_|GATEWAY_UPGRADE_REQUIRED|DISPATCH_NOT_ENABLED)/.test(error.code)) {
+                message = error.code === 'WORKTREE_STALE' ? '文件或审查状态已变化，旧确认已失效。请重新核对。'
+                    : '操作未完成，请核对最新回执。' + (error.message || error.code);
+            } else {
+                uncertain.add(taskId);
+                message = '未收到确认结果，已重新查询回执。';
+            }
+        } finally {
+            writing = null;
+            if (source() === api && dialog.open && selected) await detail(selected, { message: selected === taskId ? message : '' });
+            else if (source() === api) await refresh();
+        }
+    }
+    function renderDetail(row, message = '') {
         const { receipt, stage, taskId } = row;
         const fields = [['原项目', row.source], ['隔离目录', row.workspace], ['任务编号', taskId]];
         if (row.base) fields.push(['基线', row.base]);
         if (receipt) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
         frame(h('h3', { class: 'tree-label' }, treeLabel(row)),
+            message && h('p', { role: 'status', class: 'notice' }, message),
             h('dl', {}, fields.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
             row.taskState && button('查看原任务与停止、审查记录', () => { dialog.close(); onTask(taskId); }, { class: 'text-button' }),
             receipt ? [
@@ -153,9 +193,10 @@ export function mountWorktrees({ h, source, onTask, attentionIds }) {
                 h('ul', {}, receipt.files.map(file => h('li', {}, file))),
             ] : stage === 'open' ? [
                 h('p', {}, '隔离修改尚未写回原项目。'), changes(row),
-            ] : h('p', { class: 'notice' }, '结果尚未确认。请保留现场，核对两个目录、Git 状态和处理回执。不要重复写回或删除目录。'));
+            ] : h('p', { class: 'notice' }, '结果尚未确认。请保留现场，核对两个目录、Git 状态和处理回执。不要重复写回或删除目录。'),
+            actions(row));
     }
-    async function detail(id) {
+    async function detail(id, { manual = false, message = '' } = {}) {
         selected = id;
         detailRequest?.abort();
         const api = source(), request = detailRequest = new AbortController();
@@ -164,11 +205,12 @@ export function mountWorktrees({ h, source, onTask, attentionIds }) {
             const body = await api.read(route + '/' + encodeURIComponent(id), request.signal, 90000);
             if (request.signal.aborted || api !== source() || !dialog.open) return;
             if (!body.ok || body.value?.taskId !== id) throw body.error;
-            renderDetail(body.value);
+            if (body.value.receipt || manual) uncertain.delete(id);
+            renderDetail(body.value, message);
         } catch (error) {
             if (request.signal.aborted || api !== source() || !dialog.open) return;
             const row = rows.find(item => item.taskId === id);
-            frame(h('p', { class: 'notice error', role: 'alert' }, readError(error)), row && h('p', {}, row.source, ' · ', row.workspace));
+            frame(h('p', { class: 'notice error', role: 'alert' }, message, readError(error)), row && h('p', {}, row.source, ' · ', row.workspace));
         }
         void refresh();
     }

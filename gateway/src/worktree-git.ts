@@ -157,26 +157,31 @@ export function verifyTree(binding: TreeBinding) {
     refuse("WORKTREE_IDENTITY", "Keep the original detached HEAD and Git worktree registration.");
 }
 
+function sourceConflicts(binding: TreeBinding, names: string[], config: string[]) {
+  const { repo } = binding, expected = new Map(binding.sourceFiles);
+  const protectedPaths = new Set([...binding.protectedPaths, ...dirty(repo.root, config)]);
+  return names.filter(name => {
+    try {
+      const target = resolveWorkspaceRead(repo.root, name);
+      return protectedPaths.has(key(name)) || fileHash(target) !== (expected.get(name) ?? null);
+    } catch { return true; }
+  });
+}
+
 export function inspectTree(binding: TreeBinding) {
   verifyTree(binding);
   const { repo, workspace } = binding, config = filters(repo.root), source = repository(repo.root);
   if (source.gitDir !== repo.gitDir) refuse("WORKTREE_IDENTITY", "Original repository was replaced.");
   const snapshot = inventory(workspace);
-  const before = new Map(binding.files), after = new Map(snapshot.files), expectedSource = new Map(binding.sourceFiles);
+  const before = new Map(binding.files), after = new Map(snapshot.files);
   const names = [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).sort();
   const changes = names.map(file => ({ file, kind: !before.has(file) ? "added" : !after.has(file) ? "deleted" : "modified" }));
-  const conflicts = new Set<string>(), conflictFiles: string[] = [];
+  const conflicts = new Set<string>();
   if (source.base !== repo.base || source.branch !== repo.branch) conflicts.add("SOURCE_HEAD_CHANGED");
-  if (staged(workspace, config) !== binding.index) conflicts.add("ISOLATED_INDEX_CHANGED");
-  const protectedPaths = new Set([...binding.protectedPaths, ...dirty(repo.root, config)]);
-  for (const name of names) {
-    try {
-      const target = resolveWorkspaceRead(repo.root, name);
-      if (!protectedPaths.has(key(name)) && fileHash(target) === (expectedSource.get(name) ?? null)) continue;
-    } catch { /* A path that cannot be verified remains protected. */ }
-    conflicts.add(name);
-    conflictFiles.push(name);
-  }
+  const indexDigest = staged(workspace, config);
+  if (indexDigest !== binding.index) conflicts.add("ISOLATED_INDEX_CHANGED");
+  const conflictFiles = sourceConflicts(binding, names, config);
+  for (const name of conflictFiles) conflicts.add(name);
 
   // A private index exposes untracked additions without staging anything in
   // either real checkout. Refuse hidden or unrepresentable changes.
@@ -207,12 +212,18 @@ export function inspectTree(binding: TreeBinding) {
   if (diffIssue) { conflicts.add("INCOMPLETE_TEXT_DIFF"); patch = Buffer.alloc(0); diffFiles = []; }
   if (!conflicts.size && patch.length && run(repo.root, ["apply", "--check", "--whitespace=nowarn", "-"], { config, input: patch }).status !== 0)
     conflicts.add("PATCH_CONFLICT");
-  const fingerprint = digest({ snapshot, source, patch: createHash("sha256").update(patch).digest("hex"), conflicts: [...conflicts] });
-  return { changes, conflicts: [...conflicts], conflictFiles, diff: patch.toString(), diffFiles, diffIssue, fingerprint, filesDigest: digest(snapshot), config };
+  const fingerprint = digest({ snapshot, source, indexDigest, patch: createHash("sha256").update(patch).digest("hex"), conflicts: [...conflicts] });
+  return { changes, conflicts: [...conflicts], conflictFiles, diff: patch.toString(), diffFiles, diffIssue, fingerprint, filesDigest: digest(snapshot), indexDigest, config };
 }
 
 export function applyTree(binding: TreeBinding, preview: ReturnType<typeof inspectTree>) {
-  if (digest(repository(binding.repo.root)) !== digest(binding.repo) || digest(inventory(binding.workspace)) !== preview.filesDigest)
+  // Git can apply a hunk despite an unrelated edit elsewhere in the same
+  // file. Check the entire destination again after claiming the decision.
+  verifyTree(binding);
+  if (preview.conflicts.length || preview.diffIssue || !preview.diff ||
+      digest(repository(binding.repo.root)) !== digest(binding.repo) || digest(inventory(binding.workspace)) !== preview.filesDigest ||
+      staged(binding.workspace, preview.config) !== binding.index ||
+      sourceConflicts(binding, preview.changes.map(change => change.file), preview.config).length)
     refuse("WORKTREE_STALE", "Repository or isolated files changed during the decision.");
   git(binding.repo.root, ["apply", "--whitespace=nowarn", "-"], preview.config, undefined, Buffer.from(preview.diff));
 }
@@ -240,12 +251,14 @@ function reconcileRemoved(binding: TreeBinding): boolean {
   return true;
 }
 
-export function removeTree(binding: TreeBinding, fingerprint: string) {
+export function removeTree(binding: TreeBinding, fingerprint: string, indexDigest = binding.index) {
   if (reconcileRemoved(binding)) return;
   verifyTree(binding);
-  if (digest(inventory(binding.workspace)) !== fingerprint) refuse("WORKTREE_STALE", "The isolated files changed during cleanup.");
+  const config = filters(binding.repo.root);
+  if (digest(inventory(binding.workspace)) !== fingerprint || staged(binding.workspace, config) !== indexDigest)
+    refuse("WORKTREE_STALE", "The isolated files or index changed during cleanup.");
   try {
-    git(binding.repo.root, ["worktree", "remove", "--force", "--", binding.workspace], filters(binding.repo.root));
+    git(binding.repo.root, ["worktree", "remove", "--force", "--", binding.workspace], config);
   } catch (error) {
     if (!reconcileRemoved(binding)) throw error;
   }

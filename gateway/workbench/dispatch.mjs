@@ -13,10 +13,13 @@ function el(tag, properties = {}, ...children) {
     for (const child of children.flat(Infinity)) if (child !== undefined && child !== null) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
     return node;
 }
+// Worktree review and commit each have a 90 second pipe budget. Keep
+// the page waiting throughout the five minute native confirmation window.
+export const desktopTimeout = action => action === 'worktree' ? 490000 : 95000;
 export async function desktopRequest(action, parameters = {}) {
     const body=JSON.stringify({action,parameters});
     if(new TextEncoder().encode(body).byteLength>65536)throw Object.assign(new Error('任务约定过长，请缩短目标、范围或验收文字。'),{code:'REQUEST_TOO_LARGE'});
-    const response = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(95000) });
+    const response = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(desktopTimeout(action)) });
     const result = await response.json();
     if (!response.ok || result.ok !== true) throw Object.assign(new Error(result.error?.message || '本地请求未完成，请查询原任务后再处理。'), { code: result.error?.code || 'DESKTOP_UNAVAILABLE' });
     return result.value;

@@ -50,7 +50,7 @@ function icon(name, cls = '') { const el = document.createElementNS('http://www.
 const state = { source: new HttpSource(), records: [], selected: null, detail: null, capacity: null, tab: 'overview', filters: { search: '', state: '', executor: '', workspace: '', group: 'all' }, cursor: null, fetchedAt: null, error: null, detailError: null, events: [], eventError: null, eventCursor: 0, eventsLoaded: false, eventsBusy: false, eventMore: false, busy: false, detailBusy: false, health: null, healthError: false, listSerial: 0, detailSerial: 0, tailIds: [], retryTimer: null, retryAttempt: 0, view: 'tasks' };
 let listController, detailController, eventController, toastTimer;
 let linkedTask = taskIdFromHash(location.hash);
-let desktopControlsAvailable = false;
+let desktopControlsAvailable = false, worktreesAvailable = false;
 const status = record => { const info = stateInfo(record); return h('span', { class: 'status ' + info.tone }, h('span', { class: 'dot' }), info.label); };
 function toast(text) { clearTimeout(toastTimer); document.querySelector('.toast')?.remove(); const el = h('div', { class: 'toast', role: 'status' }, text); document.body.append(el); toastTimer = setTimeout(() => el.remove(), 2600); }
 const copyButton = value => h('button', { class: 'copy', type: 'button', 'aria-label': '复制标识 ' + value, onclick: async () => { try {
@@ -723,7 +723,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 
 buildShell();
 const trees = mountWorktrees({
-    h, source: () => state.source, onTask: id => selectTask(id),
+    h, source: () => state.source, canWrite: () => worktreesAvailable, request: desktopRequest, onTask: id => selectTask(id),
     attentionIds: () => filterRecords(filterRecords(state.records, { ...state.filters, state: '', group: 'all' }), { group: 'attention' }).map(row => row.taskId),
 });
 const masterView = mountMasterView({ onTask: async taskId => {
@@ -736,7 +736,7 @@ const masterView = mountMasterView({ onTask: async taskId => {
 const masterNav = h('button', { class: 'nav-button', type: 'button', onclick: () => masterView.open() }, icon('mark'), '协作总览');
 document.querySelector('.sidebar .nav')?.prepend(masterNav);
 void loadEmbedConfig();
-void fetch('/workbench/desktop/capabilities',{method:'GET',signal:AbortSignal.timeout(5000)}).then(response=>response.json()).then(result=>{desktopControlsAvailable=result?.ok===true&&result.value?.controls===true;if(state.detail)render();}).catch(()=>{});
+void fetch('/workbench/desktop/capabilities',{method:'GET',signal:AbortSignal.timeout(5000)}).then(response=>response.json()).then(result=>{desktopControlsAvailable=result?.ok===true&&result.value?.controls===true;worktreesAvailable=result?.ok===true&&result.value?.available===true&&result.value?.worktrees===true;if(state.detail)render();}).catch(()=>{});
 void mountDesktopDispatch({ onTask: async taskId => { if (state.source.kind === 'demo') await switchSource('live'); linkedTask = taskId; location.hash = 'taskId=' + encodeURIComponent(taskId); await refreshTasks(); }, onResources: () => setView('resources') });
 window.addEventListener('hashchange', async () => {
     const taskId = taskIdFromHash(location.hash);

@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { desktopTimeout } from '../dispatch.mjs';
 import { treeLabel, filePatches } from '../worktrees.mjs';
+
+test('worktree request includes the human review budget without extending ordinary reads', () => {
+    assert.ok(desktopTimeout('worktree') > 300000 + 2 * 90000);
+    assert.equal(desktopTimeout('status'), 95000);
+});
 
 test('receipt wins over accepted task and unknown outcomes never imply a retry', () => {
     const row = { stage: 'open', taskState: 'accepted' };

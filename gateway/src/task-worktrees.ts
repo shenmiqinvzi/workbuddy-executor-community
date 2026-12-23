@@ -5,7 +5,7 @@ import type { TaskStore, StoredTask } from "./task-store.js";
 import { applyTree, createTree, digest, inspectTree, refuse, removeTree, repository, verifyTree, type TreeBinding } from "./worktree-git.js";
 
 type Decision = "adopt" | "discard";
-type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
+type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
 const same = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 const within = (root: string, target: string) => {
@@ -150,7 +150,9 @@ export class TaskWorktrees {
     const record = this.store.reviews.get(task.taskId, task.evidence[0]);
     const check = this.store.workspaceProtection.latest(task.taskId, task.attemptId);
     const scope = record.checks.find(item => item.checkId === "$scope");
-    if (record.attemptId !== task.attemptId || record.sessionId !== task.sessionId || record.runtimeSource !== task.runtimeSource ||
+    if (record.taskId !== task.taskId || record.reviewId !== task.evidence[0] ||
+        this.store.reviews.list(task.taskId).at(-1)?.reviewId !== record.reviewId ||
+        record.attemptId !== task.attemptId || record.sessionId !== task.sessionId || record.runtimeSource !== task.runtimeSource ||
         !check?.inventoryDigest || scope?.status !== "passed" || scope.fileHashes.inventory !== check.inventoryDigest)
       return "WORKTREE_REVIEW_STALE";
     this.store.workspaceProtection.assertAcceptance(task.taskId, task.attemptId);
@@ -161,7 +163,6 @@ export class TaskWorktrees {
   private inspect(taskId: string, binding: TreeBinding) {
     const tree = inspectTree(binding);
     const task = this.store.get(taskId);
-    const previewId = digest([taskId, binding.workspaceId, task?.revision, tree.fingerprint]);
     let blocker: string | null, canDiscard = false;
     try {
       this.closed(taskId, binding);
@@ -169,6 +170,7 @@ export class TaskWorktrees {
       blocker = !tree.changes.length ? "WORKTREE_EMPTY" : tree.conflicts.length ? "WORKTREE_CONFLICT"
         : this.review(task, tree.changes.map(change => change.file));
     } catch (error) { blocker = (error as {code?: string}).code ?? "WORKTREE_REVIEW_STALE"; }
+    const previewId = digest([taskId, binding.workspaceId, task?.revision, tree.fingerprint, task?.state, task?.evidence, blocker, canDiscard]);
     return { tree, previewId, blocker, canDiscard, revision: task?.revision };
   }
 
@@ -182,36 +184,59 @@ export class TaskWorktrees {
       canAdopt: !blocker, adoptionBlocker: blocker, canDiscard };
   }
 
-  finish(taskId: string, decision: Decision, previewId: string): Receipt {
+  finish(taskId: string, decision: Decision, previewId: string, mode: "resume" | "decide" = "resume"): Receipt {
     if (decision !== "adopt" && decision !== "discard") refuse("WORKTREE_DECISION", "Choose adopt or discard.");
     const prior = this.status(taskId).receipt;
-    if (prior && prior.decision === decision && prior.previewId === previewId)
+    if (mode === "resume" && prior && prior.decision === decision && prior.previewId === previewId)
       return prior.cleanupPending ? this.cleanup(prior) : prior;
     const binding = this.open(taskId);
-    const { tree, previewId: expected, blocker, revision } = this.inspect(taskId, binding);
+    const { tree, previewId: expected, blocker, canDiscard, revision } = this.inspect(taskId, binding);
     if (expected !== previewId) refuse("WORKTREE_STALE", "Files or task state changed. Review a fresh preview.");
+    if (decision === "discard" && !canDiscard) refuse("WORKTREE_ACTIVE", "Wait for closure before discarding the worktree.");
     if (decision === "adopt" && blocker) refuse(blocker, "This preview cannot be applied. Resolve the reported conflict or discard the isolated changes.");
     this.store.atomic(() => {
-      if (this.closed(taskId, binding)?.revision !== revision) refuse("WORKTREE_STALE", "Task changed during confirmation.");
+      const task = this.closed(taskId, binding);
+      if (task?.revision !== revision || (decision === "adopt" && this.review(task, tree.changes.map(change => change.file))))
+        refuse("WORKTREE_STALE", "Task or review changed during confirmation.");
       const claim = this.store.database.prepare("UPDATE task_worktrees SET stage='resolving' WHERE task_id=? AND stage='open'").run(taskId);
       if (!claim.changes) refuse("WORKTREE_NOT_OPEN", "The worktree is already being resolved.");
     });
     if (decision === "adopt") applyTree(binding, tree);
     const receipt: Receipt = { taskId, decision, previewId, files: tree.changes.map(change => change.file),
-      filesDigest: tree.filesDigest, resolvedAt: new Date().toISOString(), cleanupPending: true };
+      filesDigest: tree.filesDigest, indexDigest: tree.indexDigest, resolvedAt: new Date().toISOString(), cleanupPending: true };
     this.store.database.prepare("UPDATE task_worktrees SET stage='cleanup', receipt=? WHERE task_id=?").run(JSON.stringify(receipt), taskId);
     return this.cleanup(receipt);
   }
 
   // The transfer is already final. A locked file (common on Windows) must
   // never turn a cleanup retry into a second attempt to write the source.
+  retryCleanup(taskId: string, decision: Decision, previewId: string): Receipt {
+    const { stage, receipt } = this.status(taskId);
+    if (stage !== "cleanup" || !receipt?.cleanupPending || receipt.taskId !== taskId ||
+        receipt.decision !== decision || receipt.previewId !== previewId)
+      refuse("WORKTREE_STALE", "Refresh the original cleanup receipt.");
+    return this.cleanup(receipt);
+  }
+
   private cleanup(receipt: Receipt) {
+    // The durable decision already exists. Serialize concurrent removals
+    // without leaving a permanent owner or a new stage on process exit.
+    return this.store.atomic(() => this.cleanupLocked(receipt));
+  }
+
+  private cleanupLocked(receipt: Receipt) {
     const { taskId } = receipt;
     const row = this.find(taskId)!;
-    if (row.stage === "closed") return this.status(taskId).receipt!;
+    const current = this.describe(row).receipt;
+    if (!current || current.taskId !== taskId || current.decision !== receipt.decision ||
+        current.previewId !== receipt.previewId || current.filesDigest !== receipt.filesDigest || current.indexDigest !== receipt.indexDigest)
+      refuse("WORKTREE_STALE", "The saved decision changed.");
+    if (row.stage === "closed") return current;
+    if (row.stage !== "cleanup" || !current.cleanupPending) refuse("WORKTREE_STALE", "Refresh the original receipt.");
+    receipt = current;
     const binding = this.load(row);
     this.closed(taskId, binding);
-    try { removeTree(binding, receipt.filesDigest); }
+    try { removeTree(binding, receipt.filesDigest, receipt.indexDigest); }
     catch (error) {
       receipt.cleanupCode = (error as NodeJS.ErrnoException).code ?? "WORKTREE_CLEANUP_FAILED";
       this.store.database.prepare("UPDATE task_worktrees SET receipt=? WHERE task_id=? AND stage='cleanup'").run(JSON.stringify(receipt), taskId);

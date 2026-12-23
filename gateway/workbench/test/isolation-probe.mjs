@@ -1,10 +1,12 @@
 /**
  * Run with Node 24: node workbench/test/isolation-probe.mjs [--out DIR].
- * Exercise the shipped HTTP assets in Chromium, with a synthetic task ledger
- * and no desktop bridge. No real project, settings or model are consulted.
+ * Exercise the shipped HTTP assets in Chromium against a synthetic task ledger.
+ * First without a desktop bridge, then with a simulated confirmation response.
+ * No real project, settings or model are consulted.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -26,12 +28,12 @@ new file mode 100644
 +${marker}
 `;
 
-function ledger() {
+function ledger(desktop = false) {
   const rows = new Map();
   function add(taskId, stage = 'open', taskState = 'accepted', overrides = {}) {
     const workspace = 'C:/synthetic/wb-tree-' + taskId;
     const source = 'C:/synthetic/测试项目-' + taskId;
-    const previewId = 'ba'.repeat(32);
+    const previewId = createHash('sha256').update(taskId).digest('hex');
     const preview = stage === 'open' && {
       previewId, changes: [{ file, kind: 'added' }], diff, diffFiles: [file], diffIssue: null, conflicts: [],
       canAdopt: true, canDiscard: true, adoptionBlocker: null
@@ -50,7 +52,41 @@ function ledger() {
   add('conflict', 'open', 'accepted', { canAdopt: false, adoptionBlocker: 'WORKTREE_CONFLICT', conflicts: [file] });
   add('binary', 'open', 'accepted', { canAdopt: false, adoptionBlocker: 'WORKTREE_CONFLICT', conflicts: ['INCOMPLETE_TEXT_DIFF'], diff: '', diffIssue: 'binary' });
   add('interrupted', 'resolving');
-  return { rows, finish: () => add('demo-task-4', 'closed'), reads: [], writes: [], unavailable: false };
+  function finish(taskId = 'demo-task-4', decision = 'adopt') {
+    add(taskId, 'closed', rows.get(taskId).taskState);
+    const result = rows.get(taskId);
+    result.decision = result.receipt.decision = decision;
+    return { taskId, stage: 'closed', decision, cleanupPending: false };
+  }
+  return { rows, finish, reads: [], writes: [], unavailable: false, desktop };
+}
+
+async function simulateCommand(request, response, data, json) {
+  let text = '';
+  for await (const chunk of request) text += chunk;
+  const body = JSON.parse(text);
+  data.writes.push(body);
+  const { taskId, action } = body.parameters ?? {};
+  if (body.action !== 'worktree' || !data.rows.has(taskId)) return json({ ok: false }, 400);
+  if (data.reply === 'cancel')
+    return json({ ok: false, error: { code: 'CONFIRMATION_CANCELLED', message: '已取消本次操作。' } });
+  if (data.reply === 'stale') {
+    data.rows.get(taskId).previewId = 'cd'.repeat(32);
+    return json({ ok: false, error: { code: 'WORKTREE_STALE', message: '请重新读取预览。' } });
+  }
+  // The WebView2 command is intercepted before the network. Start a response
+  // before breaking our mock connection so Chromium cannot transparently
+  // replay a request on a stale HTTP keep-alive connection.
+  if (data.reply === 'lost' || data.reply === 'unknown') {
+    if (data.reply === 'lost') data.finish(taskId, action);
+    response.writeHead(200, { 'content-type': 'application/json', 'content-length': 128 });
+    response.write('{"ok":');
+    await sleep(180);
+    return response.destroy();
+  }
+  const decision = action === 'cleanup' ? data.rows.get(taskId).receipt.decision : action;
+  const result = data.finish(taskId, decision);
+  return json({ ok: true, value: result });
 }
 
 async function serve(data) {
@@ -61,6 +97,8 @@ async function serve(data) {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(JSON.stringify(body));
     }
+    if (data.desktop && request.method === 'POST' && pathname === '/workbench/desktop/command')
+      return simulateCommand(request, response, data, json);
     if (request.method !== 'GET') {
       data.writes.push(pathname);
       return json({ ok: false }, 405);
@@ -70,7 +108,8 @@ async function serve(data) {
     if (pathname === '/workbench/v1/resources/capacity') return json(await demo.capacity());
     if (pathname === '/workbench/v1/panel/tasks') return json(await demo.list());
     if (pathname.startsWith('/workbench/v1/panel/tasks/')) return json(await demo.task(pathname.split('/').at(-1)));
-    if (pathname === '/workbench/desktop/capabilities') return json({ ok: true, value: { available: false, controls: false } });
+    if (pathname === '/workbench/desktop/capabilities')
+      return json({ ok: true, value: { available: data.desktop, controls: false, worktrees: data.desktop } });
     if (pathname === '/workbench/v1/embed') return json({ ok: true, value: { panel: null } });
     if (pathname === endpoint) {
       if (data.unavailable) return json({ ok: false, error: { code: 'READ_FAILED', message: '隔离记录读取失败' } }, 503);
@@ -138,7 +177,7 @@ async function connect(profile, child) {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
-  const click = async selector => {
+  const click = async (selector, count = 1) => {
     const point = await until(() => evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el || el.disabled) return;
@@ -147,8 +186,9 @@ async function connect(profile, child) {
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       if (r.width && r.height && el.contains(document.elementFromPoint(x, y))) return { x, y };
     })()`), selector);
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    for (let clickCount = 1; clickCount <= count; clickCount++)
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount });
   };
   return { send, evaluate, click, errors, close: () => socket.close() };
 }
@@ -181,6 +221,11 @@ async function exercise(browser, url, data, out, width) {
   assert.ok(await hiddenInbox());
   await open();
   await wait('document.querySelectorAll("[data-tree-id]").length === 6');
+  if (data.desktop) {
+    await exerciseDecisions({ click, wait, evaluate, row, content, screenshot }, data);
+    assert.deepEqual(browser.errors, []);
+    return;
+  }
   const before = await evaluate('Number(document.querySelector("#attention-count").textContent)');
   assert.deepEqual(data.reads, [], '摘要列表不能触发预览');
   const label = id => evaluate(`document.querySelector('${row(id)}').innerText`);
@@ -196,6 +241,7 @@ async function exercise(browser, url, data, out, width) {
   assert.ok(await evaluate(`document.querySelector('.tree-files pre').textContent.includes(${JSON.stringify(marker)})`));
   assert.equal(await evaluate('document.querySelector(".tree-files pre strong") !== null'), false);
   assert.doesNotMatch(await evaluate(content), /确认采纳|确认放弃|重试清理/);
+  assert.ok(await evaluate('!document.querySelector("#tree-adopt, #tree-discard, #tree-cleanup")'));
   await screenshot('diff');
 
   data.finish();
@@ -214,6 +260,7 @@ async function exercise(browser, url, data, out, width) {
     await click('#worktree-inbox');
     await click(row(id));
     await wait(`${message}.test(${content}) && ${content}.includes('${data.rows.get(id).workspace}')`);
+    assert.ok(await evaluate('!document.querySelector("#tree-adopt, #tree-discard, #tree-cleanup")'));
     if (id === 'conflict' || id === 'locked') assert.ok((await evaluate(content)).includes(file));
     if (id === 'binary') assert.doesNotMatch(await evaluate(content), /没有文件变化/);
     if (id === 'conflict') await screenshot('conflict');
@@ -235,6 +282,81 @@ async function exercise(browser, url, data, out, width) {
   assert.deepEqual(browser.errors, []);
 }
 
+async function exerciseDecisions({ click, wait, evaluate, row, content, screenshot }, data) {
+  const expected = [];
+  const expectCommand = (taskId, action) => {
+    const tree = data.rows.get(taskId);
+    const previewId = action === 'cleanup' ? tree.receipt.previewId : tree.previewId;
+    expected.push({ action: 'worktree', parameters: { taskId, action, previewId } });
+  };
+  const next = async id => {
+    await click('#tree-close');
+    await click('#worktree-inbox');
+    await click(row(id));
+  };
+  const noDecision = '!document.querySelector("#tree-adopt:enabled, #tree-discard:enabled, #tree-cleanup:enabled")';
+  const receipt = decision => wait(`/${decision}/.test(${content}) && /已清理/.test(${content}) && ${noDecision}`);
+
+  await click(row('demo-task-4'));
+  expectCommand('demo-task-4', 'adopt');
+  data.reply = 'stale';
+  await click('#tree-adopt');
+  await wait(`/旧确认已失效/.test(${content}) && !!document.querySelector('#tree-adopt:enabled')`);
+  assert.deepEqual(data.writes, expected, '旧确认不能自动重放');
+  await click('.tree-files details summary');
+  await wait('document.querySelector(".tree-files details[open] pre")?.offsetWidth > 0');
+  await screenshot('adopt');
+  expectCommand('demo-task-4', 'adopt');
+  data.reply = 'lost';
+  const reads = data.reads.length;
+  await click('#tree-adopt', 2);
+  await receipt('已采纳');
+  assert.ok(data.reads.slice(reads).includes('demo-task-4'), '断线后应先回读回执');
+  assert.deepEqual(data.writes, expected, '双击与断线均不能重放采纳');
+
+  await next('conflict');
+  await wait(`/冲突文件/.test(${content})`);
+  assert.ok(await evaluate('!document.querySelector("#tree-adopt:enabled")'));
+  assert.match(await evaluate(content), /临时和忽略文件/);
+  await screenshot('discard');
+  data.reply = 'cancel';
+  expectCommand('conflict', 'discard');
+  await click('#tree-discard');
+  await wait(`/取消/.test(${content}) && !!document.querySelector('#tree-discard:enabled')`);
+  assert.equal(data.rows.get('conflict').stage, 'open');
+  assert.deepEqual(data.writes, expected);
+  data.reply = 'ok';
+  expectCommand('conflict', 'discard');
+  await click('#tree-discard');
+  await receipt('已放弃');
+  assert.deepEqual(data.writes, expected);
+
+  await next('locked');
+  await wait(`/待清理/.test(${content}) && !!document.querySelector('#tree-cleanup:enabled')`);
+  assert.ok(await evaluate('!document.querySelector("#tree-adopt:enabled, #tree-discard:enabled")'));
+  expectCommand('locked', 'cleanup');
+  await click('#tree-cleanup');
+  await receipt('已采纳');
+  assert.deepEqual(data.writes, expected, '只允许重试原决定的清理');
+
+  await next('draft');
+  data.reply = 'unknown';
+  expectCommand('draft', 'discard');
+  const before = data.reads.length;
+  await click('#tree-discard');
+  await until(() => data.reads.slice(before).includes('draft'), '查询断线期间的决定');
+  await wait(`/操作结果尚未确认/.test(${content}) && ${noDecision}`);
+  await screenshot('uncertain');
+  await next('draft');
+  await wait(`/操作结果尚未确认/.test(${content}) && ${noDecision}`);
+  assert.deepEqual(data.writes, expected);
+  data.finish('draft', 'discard');
+  await click('#tree-refresh');
+  await receipt('已放弃');
+  assert.deepEqual(data.writes, expected, '结果未知时刷新不得重放决定');
+  await click('#tree-close');
+}
+
 const executable = process.env.WORKBUDDY_PAGE_PROBE_BROWSER ||
   ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(file => fs.existsSync(file));
 if (!executable || !fs.existsSync(executable)) throw new Error('请用 WORKBUDDY_PAGE_PROBE_BROWSER 指定 Chromium 程序');
@@ -248,8 +370,8 @@ let browser;
 const widths = [1280, 390, 320];
 try {
   browser = await connect(profile, child);
-  for (const width of widths) {
-    const data = ledger();
+  for (const desktop of [false, true]) for (const width of widths) {
+    const data = ledger(desktop);
     const server = await serve(data);
     try {
       await exercise(browser, `http://127.0.0.1:${server.address().port}/workbench/`, data, out, width);
@@ -258,7 +380,7 @@ try {
       server.closeAllConnections();
     }
   }
-  console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium' }));
+  console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium', modes: ['read-only', 'mock desktop'] }));
 } catch (error) {
   if (browser) console.error(out, await browser.evaluate('document.body.innerText.slice(-480)').catch(() => ''));
   throw error;

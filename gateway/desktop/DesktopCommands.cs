@@ -127,28 +127,97 @@ internal static class DesktopControlConfirmation
             _=>throw new ArgumentException("Unsupported control.")
         };
         var summary=$"{S(snapshot,"title")}\r\n\r\n项目\r\n{S(snapshot,"workspace")}\r\n\r\n{details}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n当前轮次：{S(draft,"attemptId")}\r\n\r\n确认编号：{ticket.ConfirmationId}";
+        var consentText = kind switch {"cancel"=>"我了解取消将结束此任务","rework"=>"我已核对来源、模型与费率信息","review"=>"我已独立检查所列文件并确认逐项判断",_=>"我已核对当前独立审查结果"};
+        var confirmText = kind switch {"cancel"=>"请求停止","rework"=>"确认返工","review"=>"执行独立审查",_=>"确认验收"};
+        return ConfirmationDialogs.Show(owner, title, summary, consentText, confirmText);
+    }
+}
+
+internal static class DesktopWorktreeConfirmation
+{
+    // The WebView supplies only an identity. Keep the reviewed text and the
+    // one-use service ticket on the private channel, even after a reconnect.
+    public static async Task<JsonElement> RunAsync(JsonElement parameters,
+        Func<string, JsonElement, Task<JsonElement>> call, Func<bool> current,
+        Func<ConfirmationTicket, string, ConfirmationOutcome> ask)
+    {
+        void CheckConnection()
+        {
+            if (!current()) throw new DesktopCommandError("WORKTREE_UNAVAILABLE", "当前连接不能处理隔离修改，请核对桌面设置后刷新回执。");
+        }
+        CheckConnection();
+        var taskId = parameters.GetProperty("taskId").GetString();
+        var action = parameters.GetProperty("action").GetString();
+        var previewId = parameters.GetProperty("previewId").GetString();
+        var review = await call("worktree_review", parameters);
+        CheckConnection();
+        var issued = review.GetProperty("confirmation");
+        var ticket = ConfirmationTicket.Read("worktree", issued, "worktree_" + action);
+        if (issued.GetProperty("action").GetString() != "worktree" || issued.GetProperty("subject").GetString() != action + ":" + taskId
+            || ticket.TaskId != taskId || ticket.Revision != previewId || !Guid.TryParseExact(ticket.ConfirmationId, "D", out _)
+            || !DesktopControlPolicy.IsFingerprint(ticket.Digest) || issued.GetProperty("consumedAt").ValueKind != JsonValueKind.Null
+            || review.GetProperty("text").GetString() is not { Length: > 0 } text || text.Contains('\0'))
+            throw new DesktopCommandError("WORKTREE_STALE", "确认内容与当前预览不符，请重新查看差异。");
+        var answer = ask(ticket, text);
+        if (answer.Ticket != ticket || !answer.Confirmed || !answer.ConsentFinal || !answer.ConfirmEnabledFinal)
+            throw new DesktopCommandError("CONFIRMATION_CANCELLED", "已取消本次操作，可返回核对最新状态。");
+        CheckConnection();
+        return await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId, confirmationId = ticket.ConfirmationId }));
+    }
+
+    public static DialogAnswer Show(IWin32Window owner, ConfirmationTicket ticket, string text)
+    {
+        var (title, consent, button) = ticket.WindowKind switch
+        {
+            "worktree_adopt" => ("采纳隔离修改", "我已核对原项目、基线和完整差异，同意写回全部文件", "确认采纳"),
+            "worktree_discard" => ("放弃隔离修改", "我同意移除隔离目录，包括临时文件和忽略文件", "确认放弃"),
+            "worktree_cleanup" => ("重试清理隔离目录", "我已核对原决定，同意仅清理隔离目录", "确认清理"),
+            _ => throw new ArgumentException("Unsupported worktree decision.")
+        };
+        return ConfirmationDialogs.Show(owner, title, text + $"\n\n确认编号  {ticket.ConfirmationId}", consent, button, completeText: true);
+    }
+}
+
+internal static class ConfirmationDialogs
+{
+    // A complete patch can exceed the standard edit control's length limit.
+    // Use plain text only. Check the native control's round trip before consent.
+    internal static RichTextBox ReviewText(string summary)
+    {
+        var text = new RichTextBox
+        {
+            DetectUrls = false, ReadOnly = true, MaxLength = int.MaxValue, Dock = DockStyle.Fill,
+            // Avoid reflowing a long minified line on every window resize.
+            WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, BorderStyle = BorderStyle.None, BackColor = Color.White,
+        };
+        try
+        {
+            text.CreateControl();
+            text.Text = summary;
+            if (text.Text.ReplaceLineEndings("\n") != summary.ReplaceLineEndings("\n"))
+                throw new DesktopCommandError("WORKTREE_TEXT_INCOMPLETE", "确认窗口无法完整显示内容，未执行操作。请保留现场。");
+            return text;
+        }
+        catch { text.Dispose(); throw; }
+    }
+
+    public static DialogAnswer Show(IWin32Window owner, string title, string summary, string consentText, string confirmText, bool completeText = false)
+    {
         using var dialog=new Form {Text=title,Width=720,Height=610,MinimumSize=new Size(560,440),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=Color.FromArgb(243,246,248),Font=new Font("Microsoft YaHei UI",10)};
-        var text=new TextBox {Text=summary,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=Color.White};
-        var consent=new CheckBox {Text=kind switch {"cancel"=>"我了解取消将结束此任务","rework"=>"我已核对来源、模型与费率信息","review"=>"我已独立检查所列文件并确认逐项判断",_=>"我已核对当前独立审查结果"},AutoSize=true,Margin=new Padding(8)};
-        var confirm=new Button {Text=kind switch {"cancel"=>"请求停止","rework"=>"确认返工","review"=>"执行独立审查",_=>"确认验收"},AutoSize=true,Enabled=false,DialogResult=DialogResult.OK,Padding=new Padding(8)};
+        TextBoxBase text = completeText ? ReviewText(summary) : new TextBox {Text=summary,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=Color.White};
+        var consent=new CheckBox {Text=consentText,AutoSize=true,Margin=new Padding(8)};
+        var confirm=new Button {Text=confirmText,AutoSize=true,Enabled=false,DialogResult=DialogResult.OK,Padding=new Padding(8)};
         var cancel=new Button {Text="返回",AutoSize=true,DialogResult=DialogResult.Cancel,Padding=new Padding(8)};
         consent.CheckedChanged+=(_,_)=>confirm.Enabled=consent.Checked;
         var footer=new FlowLayoutPanel {Dock=DockStyle.Bottom,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.LeftToRight,Padding=new Padding(12),WrapContents=true};
         footer.Controls.Add(consent);footer.SetFlowBreak(consent,true);footer.Controls.Add(confirm);footer.Controls.Add(cancel);
         var content=new Panel {Dock=DockStyle.Fill,Padding=new Padding(20)};content.Controls.Add(text);
         dialog.Controls.Add(content);dialog.Controls.Add(footer);dialog.CancelButton=cancel;
-        dialog.Shown+=(_,_)=>{text.SelectionStart=0;text.SelectionLength=0;consent.Focus();};
+        dialog.Shown+=(_,_)=>{text.SelectionStart=0;text.SelectionLength=0;text.ScrollToCaret();consent.Focus();};
         return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
     }
-}
 
-/// <summary>
-/// The one place a confirmation window is shown. Both dialogs hand their controls here so the
-/// answer records what the user actually did: the checkbox never starts checked, the button never
-/// starts enabled, and the closing reason names whether the box was returned or dismissed.
-/// </summary>
-internal static class ConfirmationDialogs
-{
+    // All dialogs record the initial state, checkbox and closing reason.
     public static DialogAnswer Answer(Form dialog, IWin32Window owner, CheckBox consent, Button confirm, Button cancel)
     {
         var consentInitial = consent.Checked;

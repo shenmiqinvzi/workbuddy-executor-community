@@ -12,7 +12,7 @@ import { AdmissionError } from "./collaboration.js";
  * was shown, which window it belonged to and whether it was spent, so the action
  * chain can be reconstructed without trusting the caller.
  */
-export type ConfirmationAction = "dispatch" | "control";
+export type ConfirmationAction = "dispatch" | "control" | "worktree";
 
 export interface DesktopConfirmation {
   confirmationId: string;
@@ -59,7 +59,8 @@ export class ConfirmationLedger {
     const entry = this.entries.get(confirmationId);
     if (!entry || entry.action !== expected.action || entry.subject !== expected.subject || entry.digest !== expected.digest)
       throw new AdmissionError("CONFIRMATION_REQUIRED", "这次确认不属于当前约定，请重新核对。");
-    if (entry.consumedAt) throw new AdmissionError("CONFIRMATION_ALREADY_USED", "这次原生确认已经用过了；再次派工需要在窗口里重新确认。");
+    if (entry.consumedAt) throw new AdmissionError("CONFIRMATION_ALREADY_USED", entry.action === "worktree"
+      ? "这次确认已使用，请先刷新并核对原决定。" : "这次原生确认已经用过了；再次派工需要在窗口里重新确认。");
     return { ...entry };
   }
 

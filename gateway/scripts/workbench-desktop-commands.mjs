@@ -3,7 +3,7 @@ import {recommendTask} from '../dist/recommendation.js';
 import {instantiateTemplate} from '../dist/project-template.js';
 
 // Private parent/child transport only. Nothing is registered on the HTTP server.
-export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null) {
+export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null) {
     return async (method, parameters) => {
         if (method === 'catalog') { desktopExact(parameters, []); return session.catalog(); }
         if (method === 'recommend') {
@@ -11,6 +11,10 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
             // call, no attempt, and no write to the task store.
             return recommendTask(parameters, await session.catalog(), Date.now());
         }
+        // Only the native shell can request a confirmation or redeem it.
+        // The public web action "worktree" is deliberately not a pipe method.
+        if (worktrees && method === 'worktree_review') return worktrees.review(parameters);
+        if (worktrees && method === 'worktree_commit') return worktrees.commit(parameters);
         if (method === 'latest') { desktopExact(parameters, []); return session.latest(); }
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {
@@ -78,8 +82,8 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         throw Error('Unsupported desktop command.');
     };
 }
-export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null) {
-    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity);
+export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null) {
+    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity, worktrees);
     let pending = 0, buffer = '', dropping = false;
     input.setEncoding('utf8');
     async function receive(line) {
@@ -94,7 +98,10 @@ export function installDesktopCommands(session, input = process.stdin, output = 
             try {
                 const value = await handle(message.method, message.parameters);
                 const reply = JSON.stringify({event:'desktop_command_result',id,ok:true,value});
-                if (Buffer.byteLength(reply)>1_000_000) throw Error('Desktop result exceeded its bound.');
+                if (Buffer.byteLength(reply)>1_000_000) {
+                    if (message.method === 'worktree_review') throw Object.assign(new Error('确认内容超出桌面显示上限，已保留隔离目录。'), {name:'AdmissionError',code:'WORKTREE_LIMIT'});
+                    throw Error('Desktop result exceeded its bound.');
+                }
                 output.write(reply+'\n');
             } finally {pending--;}
         } catch (error) {

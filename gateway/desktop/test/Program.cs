@@ -1,4 +1,5 @@
 using WorkBuddy.Workbench;
+using System.Text.Json;
 
 var passed = 0;
 void Check(bool condition, string text) { if (!condition) throw new Exception(text); passed++; Console.WriteLine("PASS " + text); }
@@ -77,6 +78,28 @@ Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog\",\"parameters\":{
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"dispatch\",\"parameters\":{\"model\":\"different\"}}"), "dispatch body cannot replace reviewed terms");
 Reject(()=>DesktopControlPolicy.Decode(new string('x',65537)), "native request has a byte bound");
 Check(DesktopControlPolicy.Decode("{\"action\":\"catalog\",\"parameters\":{}}").Action=="catalog", "catalog action remains explicit");
+Check(DesktopControlPolicy.SupportsWorktrees(JsonSerializer.SerializeToElement(new { worktrees = true })), "new host advertises worktree confirmations");
+foreach (var frame in new[] { "{}", "{\"worktrees\":false}", "{\"worktrees\":\"true\"}" })
+    Check(!DesktopControlPolicy.SupportsWorktrees(JsonDocument.Parse(frame).RootElement), "missing, disabled or invalid host capability stays read-only");
+var previewId = new string('d', 64);
+string WorktreeBody(object parameters, string action = "worktree") => JsonSerializer.Serialize(new { action, parameters });
+var reference = new { taskId = "中文任务", action = "adopt", previewId };
+foreach (var decision in new[] { "adopt", "discard", "cleanup" })
+    Check(DesktopControlPolicy.Decode(WorktreeBody(new { reference.taskId, action = decision, previewId })).Action == "worktree", "page can request a native confirmation for " + decision);
+foreach (var method in new[] { "worktree_review", "worktree_commit" })
+    Reject(() => DesktopControlPolicy.Decode(WorktreeBody(reference, method)), "page cannot invoke private method " + method);
+foreach (var invalid in new object[] {
+    new { reference.taskId, reference.action, previewId, confirmationId = Guid.NewGuid() },
+    new { reference.taskId, reference.action, previewId, text = "unverified diff" },
+    new { reference.taskId, reference.action, previewId, path = "another folder" },
+    new { reference.taskId, action = "force", previewId },
+    new { reference.taskId, reference.action },
+    new { taskId = "task\n1", reference.action, previewId },
+    new { taskId = " ", reference.action, previewId },
+    new { reference.taskId, reference.action, previewId = new string('F', 64) },
+    new { reference.taskId, reference.action, previewId = "short" } })
+    Reject(() => DesktopControlPolicy.Decode(WorktreeBody(invalid)), "worktree command rejects unverified parameters");
+Reject(() => DesktopControlPolicy.Decode(WorktreeBody(reference).Replace("\"adopt\"", "\"adopt\",\"action\":\"discard\"")), "duplicate decisions are refused");
 Check(DesktopControlPolicy.Decode("{\"action\":\"dispatch\",\"parameters\":{\"draftId\":\"11111111-1111-1111-1111-111111111111\",\"digest\":\""+new string('a',64)+"\"}}").Action=="dispatch", "page dispatch references an immutable draft only");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_catalog\",\"parameters\":{\"includeArchived\":true}}").Action=="productivity_catalog", "template catalog accepts an archived switch");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_catalog\",\"parameters\":{\"includeArchived\":\"yes\"}}"), "template catalog refuses a loose archived switch");
@@ -286,6 +309,70 @@ try
     var after = File.ReadAllLines(controller.AuditPath);
     Check(localOutcome.Confirmed && after.Length == before + 2, "a window-minted confirmation leaves a shown line and its ending");
     Check(after.Last().Contains("\"authority\":\"window\"") && after.Last().Contains("\"event\":\"committed\""), "the local row says the window minted the identity and that it was committed");
+
+    // Exercise the real native text control on a private STA, without opening
+    // a window, dispatching work, or writing the reviewed content to a log.
+    var summary = "完整文件清单\r\n+<b>fixture-only</b>\n+" + new string('x', 256 * 1024) + "\n+最后一行";
+    Exception? textFailure = null;
+    var sta = new Thread(() =>
+    {
+        try
+        {
+            using var control = ConfirmationDialogs.ReviewText(summary);
+            Check(control.IsHandleCreated && control.ReadOnly && !control.DetectUrls && !control.WordWrap &&
+                control.Text.ReplaceLineEndings("\n") == summary.ReplaceLineEndings("\n"), "native patch text preserves long UTF-8 lines as plain text");
+        }
+        catch (Exception error) { textFailure = error; }
+    });
+    sta.SetApartmentState(ApartmentState.STA);
+    sta.Start();
+    if (!sta.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("Text control did not respond.");
+    if (textFailure is not null) throw textFailure;
+
+    var fields = DesktopControlPolicy.Decode(WorktreeBody(reference)).Parameters;
+    var identity = new {
+        action = "worktree", confirmationId = Guid.NewGuid().ToString("D"), subject = "adopt:" + reference.taskId,
+        reference.taskId, revision = previewId, digest = new string('e', 64), consumedAt = (string?)null,
+    };
+    var trace = new List<string>();
+    async Task Decision(bool consent, bool connected = true, bool replaced = false, string? revision = null)
+    {
+        trace.Clear();
+        Task<JsonElement> Send(string method, JsonElement body)
+        {
+            trace.Add(method);
+            if (method == "worktree_review")
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = identity with { revision = revision ?? identity.revision }, text = summary }));
+            Check(method == "worktree_commit" && body.EnumerateObject().Count() == 4
+                && body.GetProperty("taskId").GetString() == reference.taskId && body.GetProperty("action").GetString() == reference.action
+                && body.GetProperty("previewId").GetString() == previewId && body.GetProperty("confirmationId").GetString() == identity.confirmationId,
+                "commit echoes the selected decision, preview and service ticket only");
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { accepted = true }));
+        }
+        var result = await DesktopWorktreeConfirmation.RunAsync(fields, Send, () => connected,
+            (verified, text) => controller.Ask(null!, verified, _ =>
+            {
+                trace.Add("asked");
+                Check(text == summary && verified.WindowKind == "worktree_adopt", "the native window receives the entire service review");
+                if (replaced) connected = false;
+                return new DialogAnswer(consent, false, consent, false, consent, consent ? "Confirmed" : "UserClosing");
+            }));
+        Check(result.EnumerateObject().Count() == 1 && result.GetProperty("accepted").GetBoolean(), "only the receipt returns to the page");
+    }
+    async Task StopBeforeCommit(Task operation, string code, params string[] expected)
+    {
+        try { await operation; throw new Exception("Unexpected worktree commit."); }
+        catch (DesktopCommandError error) { Check(error.Code == code && trace.SequenceEqual(expected), code + " prevents committing"); }
+    }
+    await StopBeforeCommit(Decision(true, connected: false), "WORKTREE_UNAVAILABLE");
+    await StopBeforeCommit(Decision(true, revision: new string('f', 64)), "WORKTREE_STALE", "worktree_review");
+    await StopBeforeCommit(Decision(false), "CONFIRMATION_CANCELLED", "worktree_review", "asked");
+    await StopBeforeCommit(Decision(true, replaced: true), "WORKTREE_UNAVAILABLE", "worktree_review", "asked");
+    await Decision(true);
+    Check(trace.SequenceEqual(["worktree_review", "asked", "worktree_commit"]), "one commit follows an explicit confirmation");
+    var worktreeAudit = File.ReadAllText(controller.AuditPath);
+    Check(worktreeAudit.Contains("worktree_adopt") && !worktreeAudit.Contains("fixture-only") && !worktreeAudit.Contains(new string('x', 80)),
+        "worktree audit contains the choice and identity without review text");
 }
 finally
 {

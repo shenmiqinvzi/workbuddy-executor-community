@@ -229,6 +229,43 @@ test("preview is content-bound, ignored files cannot disappear on an old approva
   assert.equal(fs.readFileSync(path.join(root, "b.txt"), "utf8"), "second\n");
 });
 
+test("discard confirmation binds the isolated index even when the first preview already had staged files", t => {
+  const { root, trees } = fixture(t);
+  const { workspace } = trees.prepare("index", root);
+  fs.writeFileSync(path.join(workspace, "a.txt"), "first edit\n");
+  fs.writeFileSync(path.join(workspace, "b.txt"), "second edit\n");
+  git(workspace, "add", "a.txt");
+  const before = trees.preview("index");
+  assert.equal(before.canDiscard, true);
+  git(workspace, "add", "b.txt");
+  const current = trees.preview("index");
+  assert.deepEqual(current.conflicts, before.conflicts);
+  assert.equal(current.diff, before.diff);
+  assert.notEqual(current.previewId, before.previewId);
+  assert.throws(() => trees.finish("index", "discard", before.previewId), { code: "WORKTREE_STALE" });
+  assert.equal(git(workspace, "show", ":b.txt"), "second edit\n");
+  assert.equal(trees.finish("index", "discard", current.previewId).cleanupPending, false);
+});
+
+test("cleanup protects new index-only edits even with a legacy receipt", t => {
+  const { root, trees, store } = fixture(t);
+  const { workspace } = trees.prepare("pending-index", root);
+  fs.writeFileSync(path.join(workspace, "a.txt"), "candidate\n");
+  const { previewId } = trees.preview("pending-index");
+  git(root, "worktree", "lock", workspace);
+  const pending = trees.finish("pending-index", "discard", previewId);
+  assert.equal(pending.cleanupPending, true);
+  assert.match(pending.indexDigest!, /^[a-f0-9]{64}$/);
+  git(root, "worktree", "unlock", workspace);
+  git(workspace, "add", "a.txt");
+  const retry = () => trees.retryCleanup("pending-index", "discard", previewId);
+  assert.equal(retry().cleanupCode, "WORKTREE_STALE");
+  store.database.exec("UPDATE task_worktrees SET receipt=json_remove(receipt,'$.indexDigest')");
+  assert.equal(retry().cleanupCode, "WORKTREE_STALE");
+  assert.equal(git(workspace, "show", ":a.txt"), "candidate\n");
+  assert.equal(trees.status("pending-index").receipt!.resolvedAt, pending.resolvedAt);
+});
+
 test("replaced worktree or damaged binding can never redirect discard", t => {
   const { root, trees, store } = fixture(t);
   const { workspace } = trees.prepare("bound", root);

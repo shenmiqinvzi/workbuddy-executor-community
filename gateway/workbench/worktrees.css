@@ -29,6 +29,10 @@
 .tree-row:hover, .tree-files summary:hover { background: var(--raised) }
 .tree-row small { grid-column: 1 / -1 }
 .tree-label { color: var(--accent) }
+.tree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px }
+.tree-actions span { color: var(--muted); font-size: 13px }
+#tree-adopt { color: var(--surface); background: var(--accent) }
+#tree-discard { color: var(--negative) }
 .tree-files details { border-top: 1px solid var(--border) }
 .tree-files summary { cursor: pointer; padding: 12px 4px }
 .tree-kind { font-size: 13px; margin: 0 12px 0 6px; color: var(--accent) }
