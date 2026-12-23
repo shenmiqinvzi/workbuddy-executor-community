@@ -7,7 +7,8 @@ import type { Config } from "./config.js";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest, type OperationOptions } from "./operation-admission.js";
 import { RunJournal, hasNativeStopEvidence, writePrivateJson } from "./run-journal.js";
-import { readTaskProjection } from "./task-view-reader.js";
+import { readTaskProjection, type TaskProjectionSuccess } from "./task-view-reader.js";
+import { readDraft } from "./rework-draft.js";
 import { readValidationEvidence, verifyValidationEvidence } from "./worker-result.js";
 import { runBounded, type CommandSpec } from "./bounded-command.js";
 import { captureCheckFingerprint } from "./check-fingerprint.js";
@@ -79,6 +80,31 @@ export class TaskReviews {
     return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => this.read<ReviewRecord>(String(row.id), taskId, "review"));
   }
   get(taskId: string, reviewId: string) { return this.read<ReviewRecord>(reviewId, taskId, "review"); }
+  reworkDraft(snapshot: TaskProjectionSuccess, saved?: ReviewRecord[]) {
+    const { row: task, workspaceScope, contract } = snapshot;
+    const { taskId, attemptId, workspace, revision } = task;
+    if (!task.submissionHash || !attemptId || !workspace || !revision || !["needs_review", "accepted"].includes(task.state))
+      return null;
+    const reasons: string[] = [];
+    const facts = snapshot.projection.facts;
+    if (facts?.stop.proven !== true || facts.stop.attemptId !== attemptId || facts.report.state !== "authenticated" ||
+        task.cancelNote || !task.sessionId) reasons.push("请先核对本轮原生停止证据、会话和报告。");
+    if (workspaceScope?.baseline !== "present" || workspaceScope.check && workspaceScope.check.status !== "passed")
+      reasons.push("原修改范围缺少证据或检查未通过，先处理越界或权限问题。");
+    if (contract && (!task.attempt || task.attempt >= contract.effectiveMaxAttempts))
+      reasons.push("原任务没有可确认的剩余轮次。");
+    const previous = task.attempt && task.attempt > 1
+      ? this.store.listAttempts(taskId).find(a => a.taskId === taskId && a.attempt === task.attempt! - 1) : undefined;
+    const checks = this.terms(task).checks;
+    const reviews = checks.some(c => c.kind === "semantic") ? (saved ?? this.list(taskId)) : [];
+    const review = reviews.filter(r => r.attemptId === attemptId && r.committedRevision === revision).at(-1);
+    const draft = readDraft(this.db, "gateway", { taskId, attemptId, revision, workspace,
+      previousAttemptId: previous?.attemptId, accepted: task.state === "accepted", reasons,
+      scope: contract?.contract.scope.allowedChanges ?? task.constraints ?? [], scopeIsText: !contract,
+      checks, review, previousReview: reviews.filter(r => r.attemptId === previous?.attemptId).at(-1) });
+    const current = this.store.get(taskId);
+    return current?.attemptId === attemptId && current.revision === revision ? draft : null;
+  }
   comparisons(taskId: string) {
     const task = this.store.get(taskId);
     if (!task?.attemptId || !task.submissionHash) return [];

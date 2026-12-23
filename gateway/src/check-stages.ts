@@ -144,7 +144,7 @@ export async function runDshStage(db: DatabaseSync, runs: string, input: Request
 /** Existing standalone tasks without any local stage keep the original
  * manual review protocol. Once opted in, a previous turn cannot attest to
  * this one and an unfinished observation cannot be ignored. */
-export function checkDshStages(db: DatabaseSync, task: DeepSeekTask, boundary: "send" | "accept") {
+export function checkDshStages(db: DatabaseSync, task: DeepSeekTask, boundary: "send" | "accept" | "draft") {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='check_stage_operations'").get()) return;
   const entries = db.prepare("SELECT check_id,result_id FROM check_stage_operations WHERE channel='dsh' AND task_id=?")
     .all(task.taskId);
@@ -165,7 +165,8 @@ export function checkDshStages(db: DatabaseSync, task: DeepSeekTask, boundary: "
           operationDigest(captureCheckFingerprint(spec.spec, root)) !== operationDigest(before.fingerprint)) return stale();
     } else {
       const result = lookupStage(db, "dsh", { taskId: task.taskId, stage: "after", attemptId: task.attemptId, checkId });
-      if (result?.status !== "passed" || !result.fingerprint || !result.evidenceRef)
+      const correctable = boundary === "draft" && result?.status === "failed";
+      if (!result || (!correctable && result.status !== "passed") || !result.fingerprint || !result.evidenceRef)
         refuse("CHECKS_REQUIRED", "本轮独立检查尚未通过或证据已失效。");
       if (operationDigest(captureCheckFingerprint(spec.spec, root)) !== operationDigest(result.fingerprint)) return stale();
     }

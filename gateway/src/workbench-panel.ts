@@ -73,6 +73,11 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
     // These reads verify saved record digests only. They never inspect current
     // source files, run a check, sync a worker, or decide whether accept is safe.
     const saved = detail ? store.reviews.list(taskId) : [];
+    let reworkDraft = null;
+    if (detail) {
+      try { reworkDraft = store.reviews.reworkDraft(projection, saved); }
+      catch { /* Unverifiable evidence cannot supply a correction. Keep historical tasks readable. */ }
+    }
     const reviews = saved.slice(-50).map(review => ({
       reviewId: review.reviewId, attemptId: review.attemptId, createdAt: review.createdAt,
       basisRevision: review.basisRevision, committedRevision: review.committedRevision,
@@ -103,6 +108,7 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
         report: detail && task.report ? { status: task.report.status ?? null, authentication: projection.projection.facts?.report.state ?? "unknown", text: task.report.rawText.slice(0, 64000), truncated: task.report.rawText.length > 64000 } : null,
       },
       reviews: detail ? reviews : null,
+      reworkDraft,
       // Independent command evidence stays machine-readable: the exit code and
       // cleanup fact are shown next to the check instead of hiding inside a
       // record file the operator would have to find and parse by hand.

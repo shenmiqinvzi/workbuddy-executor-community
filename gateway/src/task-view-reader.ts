@@ -145,6 +145,7 @@ export type TaskProjectionResult = TaskProjectionSuccess | TaskProjectionFailure
 /** Shared application-service query surface; direct sources remain supported. */
 export interface TaskProjectionQuery {
   readProjection(taskId: string): TaskProjectionResult;
+  readReworkDraft?(snapshot: TaskProjectionSuccess): import("./rework-draft.js").ReworkDraft | null;
 }
 
 function nonBlank(value: string | undefined | null): value is string {
@@ -522,9 +523,14 @@ export function registerTaskProjectionTool(server: McpServer, sources: TaskProje
     "workbuddy_get_task_projection",
     "Read a stored task's read-only projection: the facts that could be established from existing records, the derived display state, and every fact that could not be established. This is a snapshot of stored files, not a complete vNext TaskView and not live state; it does not synchronise, dispatch or accept anything.",
     { taskId: z.string().min(1).max(200) },
-    async ({ taskId }) => jsonResult({
-      ...("readProjection" in sources ? sources.readProjection(taskId) : readTaskProjection(sources, taskId)),
-      runtime: runtimeVersion,
-    }),
+    async ({ taskId }) => {
+      const snapshot = "readProjection" in sources ? sources.readProjection(taskId) : readTaskProjection(sources, taskId);
+      let reworkDraft = null;
+      if (snapshot.ok && "readProjection" in sources) {
+        try { reworkDraft = sources.readReworkDraft?.(snapshot) ?? null; }
+        catch { /* Older or incomplete evidence must not manufacture a draft. */ }
+      }
+      return jsonResult({ ...snapshot, reworkDraft, runtime: runtimeVersion });
+    },
   );
 }

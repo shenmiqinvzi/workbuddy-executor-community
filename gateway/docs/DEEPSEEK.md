@@ -150,3 +150,12 @@ node scripts/deepseek-call.mjs deepseek_list_models
 本轮到达 `needs_review` 且已停止后，`stage` 改成 `after`，新增本轮 `attemptId`，为本次检查指定新 `operationId`，其他字段不变，再运行相同命令。退出码 0 为通过，1 为检查失败，2 为未执行、操作错误或证据不足。同一操作可重复查询，不能用新编号重复未知操作。通过 `deepseek_get_task` 的 `evidence` 或 `full` 查看 `checkComparisons`。独立 DSH 不执行项目采纳。
 
 已登记任一阶段的任务要求当前轮全部命令独立通过。验收时重新核对输入、环境、程序和输出证据。未登记阶段的旧流程保留由协调者独立检查后登记验收的方式。
+
+## 只读返工草稿
+
+在可用工具清单中确认 `deepseek_list_tasks` 支持 `detail: "draft"`，`deepseek_continue_task` 支持 `expectedDraftId`。使用原任务执行以下步骤。
+
+1. 在原生停止并完成独立检查后以 `{"taskId":"<原任务编号>","detail":"draft"}` 调用 `deepseek_list_tasks`。结果来自本机记录。重复读取不会同步、切换模型、派工或运行命令。`reworkDraft` 为空时核对轮次和已有证据，不能推断通过。
+2. 对照 `items` 和 `recheck` 检查失败原因、复现步骤和全部复验项。`scope` 保留原约束的文本，实际范围由协调者核对。检查名只作标签。`paused` 时先解决缺证、环境变化、会话占用或重复无进展等问题。`review` 仍需人工审阅。
+3. 已获准返工时，`deepseek_continue_task` 传原 `taskId`、原 `expectedSelection`、人工核对后的 `feedback` 和本次 `expectedDraftId`，其值取自 `reworkDraft.draftId`。检查定义保持不变。草稿编号只校验本轮证据，不是许可。原会话、模型、检查、输入或运行环境变化时暂停。`DRAFT_STALE` 或 `CHECK_STAGE_STALE` 时核对原任务与证据，不去掉编号重试。
+4. 新轮停止后用新 `attemptId` 独立复验全部命令，核对文件和写入范围。仅凭草稿消失不能登记验收。未使用草稿的历史任务仍可沿原有手工流程处理。

@@ -2,7 +2,7 @@
 
 **规划基线**　[v0.9.1](releases/v0.9.1.md) · 源码 `5a9ac3e` · Windows 本地单用户 · 2026-12-23
 
-本计划接续 [U1–U3 桌面隔离派工、审查与项目模板](UPGRADE_PRIORITIES.md)。U4 已通过[逐项自动化验证](U4_DISPATCH_PREFLIGHT.md#逐项验收记录)和[独立 DSH 真实任务](U4_DISPATCH_PREFLIGHT.md#独立-dsh-真实任务)，U5 已通过[恢复场景测试和独立 DSH 真实任务](U5_RECOVERY.md#逐项验收)。WorkBuddy 原生派工及桌面窗口仍待版本验收。U6 的[逐用例对照及两次真实任务](U6_CHECK_COMPARISON.md#实测与回归)已有记录。下一步实现 U6.3 的返工草稿，再接入 U6.5 许可和原任务续派。版本号表示建议交付顺序。首个目标是让用户在派工前知道任务能否执行，遇到中断时知道如何找回原任务。最终目标是让用户能从一条需求跟踪到每次修改、每条检查结果和最后的采纳决定。
+本计划接续 [U1–U3 桌面隔离派工、审查与项目模板](UPGRADE_PRIORITIES.md)。U4 已通过[逐项自动化验证](U4_DISPATCH_PREFLIGHT.md#逐项验收记录)和[独立 DSH 真实任务](U4_DISPATCH_PREFLIGHT.md#独立-dsh-真实任务)，U5 已通过[恢复场景测试和独立 DSH 真实任务](U5_RECOVERY.md#逐项验收)。WorkBuddy 原生派工及桌面窗口仍待版本验收。U6 的[逐用例对照及两次真实任务](U6_CHECK_COMPARISON.md#实测与回归)已有记录。[U6.3 草稿与人工续派](U6_CHECK_COMPARISON.md#真实任务与逐项核对)已通过独立 DSH 两轮实测。下一步接入 U6.5 单任务许可、撤销和 U6.3 自动续派。版本号表示建议交付顺序。首个目标是让用户在派工前知道任务能否执行，遇到中断时知道如何找回原任务。最终目标是让用户能从一条需求跟踪到每次修改、每条检查结果和最后的采纳决定。
 
 **长期目标**　按依赖持续改进 WorkBuddy Executor 和 DeepSeek Executor，直到 v1.0.0 的完整协作场景可以复验。每轮从[实测与交付记录](#实测与交付记录)中最早的未完成项恢复，先核对原任务和分支，再决定继续、修复或推进下一项。
 
@@ -107,6 +107,8 @@
 - [ ] U6.5 在提交前分别撤销自动返工许可、改变费率、让许可过期或重放已消费的桌面确认。四种情况均不产生新轮次，保留草稿和具体原因。
 
 [三阶段对照的用法和证据](U6_CHECK_COMPARISON.md)列出 U6.1、U6.2 的自动化场景与独立 DSH 实测。U6.4 已用模拟宿主在临时 Git 项目中实际写回并复测，独立 DSH 实测确认直接修改没有采纳阶段。原生隔离采纳及真实窗口尚待实测，保留未勾选。
+
+U6.3 已实现[只读草稿与人工续派](U6_CHECK_COMPARISON.md#u63-返工草稿)。两轮实测均使用原任务和会话。自动返工尚未实现，U6.3、U6.5 保持未勾选。下一步先验证撤销、到期、费率变化与确认重放均不派工，再验证权限范围内仅增加一个轮次。
 
 ## v0.11.0 项目长期记忆
 
@@ -308,7 +310,8 @@ npm run acceptance:check
 | U4 实测 | `477c04ff1228`，独立 DSH | 旧清单、缺输入、修正后派工修复订单统计 | 两次阻塞，修正后通过。独立测试由 5/7 变为 7/7，额外 27 组均通过 | [任务记录](U4_DISPATCH_PREFLIGHT.md#独立-dsh-真实任务) | 已验收，[已推送功能分支](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cc4a221c4b25e4ad23efc44ec610fe8ea15333c5)。WorkBuddy 与原生桌面窗口待实测 |
 | U5.1–U5.4 | `895fd372d852` → `18f915daec11`，独立 DSH 真实任务及统一网关模拟 | 丢弃首次回复并重连，另测报告与停止、写回结果、清理及回滚 | 修正双进程读取冲突后另跑真实任务。每项任务仅 1 个原请求和 1 个终态，订单测试均从 5/7 提升至 7/7 | [恢复验收](U5_RECOVERY.md#逐项验收) | 已验收，分支 `feat/u5-recovery-assistant`。WorkBuddy 与原生桌面窗口待实测 |
 | U5.1 并发修复 | `4acad75e8749`，独立 DSH 和独立范围验收库 | [首次推送](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/c2340df726cb185a72b38ab73f11f3f46eb6171e) 后 CI 暴露 SQLite 写锁冲突 | 本地复现后修复，另跑真实订单任务。双进程同时保存实际改动的检查，只产生 1 份结果和 1 条事件 | [失败与复验](U5_RECOVERY.md#ci-失败与范围检查复验) | [修正提交](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/478bc0192e11cf66ab7b4caa8b200599caad99ac) 已通过 [Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51395341181) 与 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51395341606)。统一网关端到端仍使用模拟宿主 |
-| U6.1、U6.2 | `c3bcf2b7c4aa` → `c9ea398a8ed9`，独立 DSH 真实任务与网关联调 | 两轮 2/4 的替换样例，另在两次真实订单任务中采集 TAP 与 JUnit | 正确区分修复与回归。修正基线证据和检查并发后重新实测，两个候选都从 5/7 提升至 7/7 | [逐项验证与复验](U6_CHECK_COMPARISON.md#实测与回归) | 实测已验收，分支 `feat/u6-check-comparison`。U6.3 与 U6.5 待开发 |
+| U6.1、U6.2 | `c3bcf2b7c4aa` → `c9ea398a8ed9`，独立 DSH 真实任务与网关联调 | 两轮 2/4 的替换样例，另在两次真实订单任务中采集 TAP 与 JUnit | 正确区分修复与回归。修正基线证据和检查并发后重新实测，两个候选都从 5/7 提升至 7/7 | [逐项验证与复验](U6_CHECK_COMPARISON.md#实测与回归) | 实测已验收，[首批提交](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/6566a87c8d0f097c5356adee0f76d1bb230e7d3b) 已通过 CI |
+| U6.3 草稿与人工续派 | `925bfb3b0f35`，独立 DSH 原任务两轮 | 数量和金额分步修复，独立检查后生成并核对草稿 | 5/8 → 6/8 → 8/8。草稿读取零写入，原会话只增加一轮，额外 27 组通过 | [真实任务与逐项核对](U6_CHECK_COMPARISON.md#真实任务与逐项核对) | 已验收，分支 `feat/u6-rework-draft`。自动返工及许可待开发 |
 | U6.4 | 临时 Git 项目、模拟宿主与独立 DSH | 采纳后更换时区复测，另核对直接任务 | 工作台保留已采纳和异常提示，回执与文件不变。直接任务显示不适用 | [采纳场景](U6_CHECK_COMPARISON.md#逐项验证) | 原生隔离采纳与真实桌面窗口待实测 |
 
 v1.0.0 的整体验收使用 U8 的超时提醒示例。从 U14 工作流创建草稿，查看 U13 推荐并逐任务确认，模拟中断后按 U5 恢复，复现一次 U6 返工，完成 U10 审查、U12 页面验证和用户采纳。最后核对任务历史、工作区差异、检查结果与采纳回执能否逐项对应。U11 和 U15 如启用，另跑互斥采纳与模板回退场景。

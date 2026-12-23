@@ -10,6 +10,11 @@
 .task-control-feedback label {display:block;font-size:13px;font-weight:600;margin-bottom:7px}
 .task-control-feedback textarea {display:block;width:100%;min-height:76px;padding:9px 12px;border:1px solid var(--control);border-radius:var(--radius);background:var(--surface);color:var(--text);font:inherit;line-height:1.55;resize:vertical;caret-color:var(--accent)}
 .task-control-feedback textarea:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.task-control-feedback textarea:not(:placeholder-shown) {min-height:10rem}
+.rework-draft {font-size:13px;overflow-wrap:anywhere}
+.rework-draft .report {margin-top:8px;max-height:18rem;font-size:13px;line-height:1.65}
+.rework-draft .button {margin-top:10px}
+.rework-draft .button[hidden] {display:none}
 .task-control-submit {margin-top:14px;min-height:40px}
 .task-controls-status:not(:empty) {margin-top:12px}
 .task-control-review {margin-top:18px;max-width:68ch}

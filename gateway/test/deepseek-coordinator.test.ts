@@ -47,6 +47,77 @@ function setup() {
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true })); cleanups.push(() => store.close());
   return { dir, file, store, plugin, coordinator: new DeepSeekCoordinator(store, plugin) };
 }
+async function draftFixture() {
+  const { dir, store, plugin, coordinator, file } = setup();
+  fs.mkdirSync(path.join(dir, "orders"));
+  const workspace = fs.realpathSync.native(path.join(dir, "orders"));
+  const source = path.join(workspace, "value.txt");
+  fs.writeFileSync(source, "1");
+  const spec = { executable: process.execPath, args: ["-e", "process.exit(+require('fs').readFileSync('value.txt','utf8'))"],
+    cwd: workspace, inputs: ["value.txt"], timeoutSeconds: 15 };
+  const taskId = "draft", sessionId = "session";
+  const original = plugin.session.bind(plugin);
+  plugin.session = async args => ({ ...await original(args), workspace });
+  const { task } = await coordinator.send({ expectedSelection: choice, taskId, objective: "correct totals",
+    sessionId, workspace, constraints: ["Only change value.txt"], acceptanceCommands: [JSON.stringify(spec)] });
+  async function failCurrent() {
+    const { requestId, attemptId } = store.get(taskId)!;
+    plugin.emit(requestId, "completed", "TASK_STATUS: completed\nREMAINING_PROBLEMS: worker text must not become draft instructions");
+    assert.equal((await coordinator.sync(taskId)).state, "needs_review");
+    const result = await store.runCheckStage(path.join(dir, "runs"), { taskId, checkId: "check-1", workspace,
+      stage: "after", attemptId, operationId: "operation-" + attemptId, spec }, "copy");
+    assert.equal(result.status, "failed", result.reason ?? undefined);
+    return store.reworkDraft(taskId)!;
+  }
+  const draft = await failCurrent();
+  assert.equal(draft.status, "review", draft.reasons.join(", "));
+  const input = { taskId, feedback: draft.feedback, expectedDraftId: draft.draftId, expectedSelection: choice };
+  return { coordinator, store, plugin, file, draft, input, source, task, failCurrent };
+}
+
+test("U6.3 DSH previews are read-only and the reviewed attempt is consumed once across two clients", async () => {
+  const { coordinator, store, plugin, file, draft, input, task, failCurrent } = await draftFixture();
+  const reconnect = new DeepSeekStore(file);
+  cleanups.push(() => reconnect.close());
+  const other = new DeepSeekCoordinator(reconnect, plugin);
+  assert.deepEqual(reconnect.reworkDraft(task.taskId), draft);
+  assert.deepEqual(draft.scope, task.constraints);
+  assert.doesNotMatch(draft.feedback, /worker text|process\.exit/);
+  assert.equal(plugin.prompts.length, 1);
+  const results = await Promise.allSettled([coordinator.continue(input), other.continue(input)]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(store.attempts(task.taskId).length, 2);
+  assert.equal(store.reworkDraft(task.taskId), null);
+  const next = store.get(task.taskId)!;
+  assert.deepEqual(next.constraints, task.constraints);
+  assert.deepEqual(next.expectedSelection, task.expectedSelection);
+  assert.equal(next.sessionId, task.sessionId);
+  assert.notEqual(next.attemptId, task.attemptId);
+  const repeated = await failCurrent();
+  assert.equal(repeated.status, "paused");
+  assert.match(repeated.reasons.join(), /进展/);
+  await assert.rejects(other.continue(input), /DRAFT_STALE/);
+  await assert.rejects(other.continue({ ...input, expectedDraftId: repeated.draftId }), /DRAFT_STALE/);
+  assert.equal(plugin.prompts.length, 2);
+});
+
+test("U6.3 DSH rejects altered checks, model drift, stale inputs and missing stop evidence", async () => {
+  const { coordinator, store, plugin, source, task, input, draft } = await draftFixture();
+  await assert.rejects(coordinator.continue({ ...input, acceptanceCommands: task.acceptanceCommands }), /original checks/);
+  plugin.selected = { ...choice, reasoningEffort: "low" };
+  await assert.rejects(coordinator.continue(input), /MODEL_BINDING_CHANGED/);
+  plugin.selected = choice;
+  fs.writeFileSync(source, "0");
+  await assert.rejects(coordinator.continue(input), { code: "CHECK_STAGE_STALE" });
+  assert.deepEqual(store.reworkDraft(task.taskId), draft, "the snapshot reader does not inspect current project files");
+  store.update(task.taskId, task.attemptId, { runOpen: true });
+  const paused = store.reworkDraft(task.taskId)!;
+  assert.equal(paused.status, "paused");
+  assert.match(paused.reasons.join(), /停止/);
+  await assert.rejects(coordinator.continue(input), /DRAFT_STALE/);
+  assert.equal(plugin.prompts.length, 1);
+});
+
 test("taskId duplicate dispatches once and atomically locks a session across stores", async () => {
   const { coordinator, plugin, file } = setup();
   const task = await coordinator.send({ expectedSelection: choice, taskId: "one", objective: "write", sessionId: "session" });

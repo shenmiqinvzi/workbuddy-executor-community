@@ -4,7 +4,7 @@ import { HttpSource } from './http-source.mjs';
 import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
 import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
-import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls } from './controls.mjs';
+import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls, renderReworkDraft } from './controls.mjs';
 import { mountWorktrees } from './worktrees.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
@@ -337,6 +337,7 @@ function render(preserveDetail = false) {
 function section(title, content, side = null) { return h('section', { class: 'section' }, h('div', { class: 'section-title' }, h('h3', {}, title), side ? h('small', {}, side) : null), content); }
 function renderDetail() {
     const el = $('detail');
+    const previousFeedback = $('control-feedback');
     const focusedTab = el.contains(document.activeElement) && document.activeElement.getAttribute('role') === 'tab' ? document.activeElement.id : null;
     el.replaceChildren();
     el.setAttribute('aria-busy', String(state.detailBusy));
@@ -361,12 +362,13 @@ function renderDetail() {
     if (record.presentation.blockingReason) el.append(h('p', { class: 'notice' }, '已存提示：', record.presentation.blockingReason));
     if (hasRetestProblem(record)) el.append(h('p', { class: 'notice' }, '已采纳，但复测异常或证据不足。请在“检查与审查”核对原因及证据。'));
     el.append(h('div', { class: 'proofs', 'aria-label': '交付凭证，三个事实分别记录' }, proofs(record).map((proof, i) => h('div', { class: 'proof' }, h('div', { class: 'proof-label' }, icon(['file', 'circle', 'check'][i]), proof.label), h('div', { class: 'proof-value' + (proof.confirmed ? ' confirmed' : '') }, proof.value), h('div', { class: 'proof-detail' }, proof.detail)))));
+    const draftCard = state.tab === 'checks' ? renderReworkDraft(record) : null;
     if (state.source.kind === 'live') {
         const refresh = async id => { linkedTask = id; await refreshTasks(); };
         trees.attachTask(el, record.taskId);
         const attention = renderAttention(record, { refresh, desktopAvailable: desktopControlsAvailable && !state.detailError });
         if (attention) el.append(attention);
-        if (desktopControlsAvailable && !state.detailError && record.view.revision && record.view.attempt?.id) el.append(renderDesktopControls(record, { refresh }));
+        if (desktopControlsAvailable && !state.detailError && record.view.revision && record.view.attempt?.id) el.append(renderDesktopControls(record, { refresh, draftCard, previousFeedback }));
         else {
             const unavailable = renderControlUnavailable(record, { desktopAvailable: desktopControlsAvailable, live: !state.detailError, capacity: state.capacity });
             if (unavailable) el.append(unavailable);
@@ -386,8 +388,10 @@ function renderDetail() {
         const report = record.presentation.report;
         panel.append(section('执行报告', report ? h('div', {}, h('details', { class: 'report-disclosure', open: true }, h('summary', {}, '执行器原始回报'), h('pre', { class: 'report' }, report.text)), h('p', { class: 'report-caption' }, report.truncated ? '报告超过显示上限，此处仅保留前 64,000 字符。' : '执行器自报与独立检查分开保存；报告中的“通过”不等于最终验收。')) : h('p', { class: 'small muted' }, '尚未提供执行报告。没有报告不等于执行失败。')));
     }
-    else if (state.tab === 'checks')
+    else if (state.tab === 'checks') {
+        if (draftCard) panel.append(draftCard);
         renderChecks(panel, record);
+    }
     else if (state.tab === 'files')
         renderFiles(panel, record);
     else

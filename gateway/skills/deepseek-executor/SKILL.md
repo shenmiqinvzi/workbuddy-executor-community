@@ -27,6 +27,8 @@ Codex 负责派工、必要核对和返工；DeepSeek Harness 的原生会话使
 
 ## 监督与返工
 
+- 在支持返工草稿的开发版，原轮已结束且独立检查有失败时，调用 `deepseek_list_tasks`，带原 `taskId` 和 `detail: "draft"`。只读核对 `reworkDraft` 的轮次、范围、未满足项及暂停原因。约束是原文，人工核对实际差异。仅当状态为 `review` 并已确认同任务返工时，编辑反馈后通过 `deepseek_continue_task` 携带原 `taskId`、`expectedDraftId`（草稿的 `draftId`）、`feedback` 和原 `expectedSelection`。不得替换检查或绕过过期校验。已提交或结果未知时先回读原任务，勿再发一轮。`paused` 先解决原因。草稿不提供自动派工许可。
+
 - 默认精简返回；完整事件保留本地。使用约40–50秒的有界 `deepseek_wait`，有新事件再处理，不反复读取全量历史或独立重做已交出的任务。
 - 消息受理只表示进入会话；`working` 表示执行中，`needs_review` 表示本轮结束等待核对，`accepted` 表示已记录独立验收。没有成果或明确失败就如实报告。
 - `blocked` 时同时检查 `runOpen` 与 `blockingKind`。仍在运行且等待输入或权限时，在原生 Harness 界面处理；不扩大执行权限、不自动批准未知操作。已结束且回报阻塞或失败时，按实际问题补充条件，再决定原会话返工。取消请求与实际停止分开判断，取消后确认原轮次停止再派下一轮。

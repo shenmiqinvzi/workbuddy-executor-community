@@ -136,7 +136,11 @@ export class DeepSeekCoordinator {
     }
     return { ok: true, task, next: task.runOpen ? "Continue supervision with wait/get. An open run cannot be resent or reworked, even after a timeout or disconnect." : task.state === "needs_review" ? "Review actual outputs and relevant checks, then accept with evidence or continue with feedback." : "Inspect the terminal report." };
   }
-  async continue(input: { expectedSelection?: DshSelection; taskId: string; feedback: string; acceptanceCommands?: string[]; acceptanceMode?: "append" | "replace"; timeoutSeconds?: number }) {
+  async continue(input: { expectedSelection?: DshSelection; taskId: string; feedback: string; expectedDraftId?: string; acceptanceCommands?: string[]; acceptanceMode?: "append" | "replace"; timeoutSeconds?: number }) {
+    if (input.expectedDraftId !== undefined) {
+      if (input.acceptanceCommands || input.acceptanceMode === "replace") throw new Error("A reviewed draft must keep the original checks.");
+      this.store.assertCurrentDraft(input.taskId, input.expectedDraftId);
+    }
     if (input.acceptanceMode === "replace" && !input.acceptanceCommands?.length) throw new Error("Replacing acceptance checks requires a nonempty complete revised list");
     const current = await this.sync(input.taskId);
     if (current.runOpen) throw new Error("Harness run has not been confirmed stopped. Wait, resolve pending input in the App, or cancel and await a terminal event before rework.");
@@ -155,7 +159,7 @@ export class DeepSeekCoordinator {
       acceptanceCommands: [...new Set(input.acceptanceMode === "replace" ? input.acceptanceCommands! : [...current.acceptanceCommands, ...(input.acceptanceCommands ?? [])])], lastEventSeq: -1,
       lastProgress: undefined, report: undefined, artifacts: [], evidence: [], blockingReason: undefined, blockingKind: undefined, syncError: undefined,
       cancelRequested: false, cancelNote: undefined, cancelledAt: undefined, reviewNote: undefined, reviewedAt: undefined };
-    this.store.reserve(task, input.feedback);
+    this.store.reserve(task, input.feedback, input.expectedDraftId);
     return this.dispatch(task, buildDeepSeekPrompt(task, input.feedback), expectedSelection, current.expectedSelection ? undefined : session.selectedModel);
   }
   async cancel(taskId: string, reason = "Cancellation requested by Codex") {

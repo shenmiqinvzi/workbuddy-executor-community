@@ -7,7 +7,7 @@ import { AdmissionError, defaultModelPolicy } from "./collaboration.js";
 import { AutomationService, type AutomationServiceOptions } from "./automation.js";
 import { contractExecution } from "./task-contract.js";
 import type { StoredTask, StoredTaskEvent } from "./task-store.js";
-import { readTaskProjection } from "./task-view-reader.js";
+import { readTaskProjection, type TaskProjectionSuccess } from "./task-view-reader.js";
 import { capacityResource } from "./capacity-view.js";
 import { buildRoutingEvidence } from "./resource-routing.js";
 import { buildPlanResourceReference, planExecutionFrom, readExecutionLinks, type ExecutionLinkSource, type PlanResourceExecution } from "./plan-resource-reference.js";
@@ -245,6 +245,9 @@ export class TaskApplicationService {
     return { ...updated, observation: { operationId: targetOperationId, before: summary(view), after: summary(updated) } };
   }
 
+  readReworkDraft(snapshot: TaskProjectionSuccess) {
+    return this.coordinator.store.reviews.reworkDraft(snapshot);
+  }
   /** Stored facts only: deliberately bypasses every synchronising coordinator method. */
   readProjection(taskId: string) {
     return readTaskProjection({ store: this.coordinator.store, runsDir: this.runsDir }, taskId);

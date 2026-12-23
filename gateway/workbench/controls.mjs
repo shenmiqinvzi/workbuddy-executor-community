@@ -79,10 +79,39 @@ function comparisonDelta(delta, from, to) {
     return area;
 }
 
+function checkedDraft(record) {
+    const draft = record?.reworkDraft;
+    return draft?.schemaVersion === 1 && ['rework', 'follow_up'].includes(draft.kind) &&
+        ['review', 'paused'].includes(draft.status) && Array.isArray(draft.reasons) &&
+        typeof draft.feedback === 'string' && draft.feedback.trim() ? draft : null;
+}
+
+function sameAttempt(record, source) {
+    return !!record.taskId && !!record.view?.attempt?.id && !!record.view.revision &&
+        record.taskId === source?.taskId && record.view.attempt.id === source.attemptId &&
+        record.view.revision === source.revision;
+}
+
+export function renderReworkDraft(record) {
+    const draft = checkedDraft(record);
+    if (!draft) return null;
+    const title = draft.kind === 'follow_up' ? '后续修复草稿' : '返工草稿';
+    const paused = draft.status === 'paused';
+    const reasons = [...new Set(draft.reasons.filter(reason => typeof reason === 'string' && reason.trim() && !draft.feedback.includes(reason)))];
+    const stale = draft.kind === 'rework' && record.view && !sameAttempt(record, draft);
+    return el('section', {class: 'section rework-draft', 'aria-label': title},
+        el('div', {class: 'section-title'}, el('h3', {}, title), el('small', {}, paused ? '已暂停' : '待人工核对')),
+        paused ? el('p', {class: 'comparison-issue'}, '暂停原因 ', reasons.join(' · ') || (draft.reasons.length ? '见下方草稿。' : '未提供。')) : null,
+        stale ? el('p', {class: 'muted'}, '无法核对草稿所属的任务、轮次或版本，仅供参考。') : null,
+        draft.kind === 'follow_up' ? el('p', {class: 'muted'}, '保留原采纳回执。此草稿仅供后续修复参考。') : null,
+        el('pre', {class: 'report'}, draft.feedback));
+}
+
 // Diagnostic snapshots stay separate from the current review and desktop permissions.
 export function renderCheckComparisons(record) {
     const rows = comparisonRows(record);
     if (!rows.length) return null;
+    const hasFollowUpDraft = checkedDraft(record)?.kind === 'follow_up';
     const adoption = {not_applicable: '不适用', pending: '待采纳', adopted: '已采纳', discarded: '已丢弃'};
     return el('section', {class: 'section check-comparisons', 'aria-label': '三阶段检查对照'},
         el('div', {class: 'section-title'}, el('h3', {}, '三阶段检查对照'), el('small', {}, '只读')),
@@ -100,7 +129,7 @@ export function renderCheckComparisons(record) {
                     comparisonStage('采纳后', adopted ? row.adopted : null, absent)),
                 comparisonDelta(row.changes, '修改前', '修改后'),
                 adopted ? comparisonDelta(row.postChanges, '修改后', '采纳后') : null,
-                row.followUp ? el('p', {class: 'comparison-follow-up'}, el('strong', {}, '后续建议 '), row.followUp) : null);
+                row.followUp && !hasFollowUpDraft ? el('p', {class: 'comparison-follow-up'}, el('strong', {}, '后续建议 '), row.followUp) : null);
         }));
 }
 
@@ -176,7 +205,7 @@ export function renderControlUnavailable(record,options={}) {
 }
 
 /** The host remains authoritative; these are candidate controls, not grants. */
-export function renderDesktopControls(record,{refresh}) {
+export function renderDesktopControls(record,{refresh,draftCard=null,previousFeedback=null}) {
     const view=record.view, taskId=record.taskId, attemptId=view.attempt.id, revision=view.revision;
     const candidates=controlCandidates(record), review=currentReview(record);
     const root=el('section',{class:'task-controls','aria-label':'任务操作'});
@@ -187,11 +216,43 @@ export function renderDesktopControls(record,{refresh}) {
     const feedback=el('textarea',{id:'control-feedback',rows:'3',maxlength:'4000',placeholder:'说明需要修正的问题和验收标准'});
     const feedbackSubmit=el('button',{class:'button dispatch-primary task-control-submit',type:'button',onclick:()=>void submit('rework')},'核对返工');
     const feedbackPanel=el('div',{class:'task-control-feedback',hidden:true},el('label',{for:'control-feedback'},'返工要求'),feedback,feedbackSubmit);
+    // The detail view is rebuilt when changing tabs. Never move edits to a different task, round or revision.
+    Object.assign(feedback.dataset, {taskId, attemptId, revision});
+    if (candidates.includes('rework') && previousFeedback?.value && sameAttempt(record, previousFeedback.dataset)) {
+        feedback.value = previousFeedback.value;
+        feedbackPanel.hidden = false;
+    }
     const reviewPanel=el('div',{class:'task-control-review',hidden:true}),reviewNote=el('textarea',{id:'control-review-note',rows:'3',maxlength:'4000',placeholder:'说明你实际检查的内容与结果'}),reviewFiles=el('textarea',{id:'control-review-files',rows:'3',placeholder:'例如 src/example.js，每行一个项目内文件'}),requirementsList=el('div',{class:'task-control-requirements'});
     const reviewSubmit=el('button',{class:'button dispatch-primary task-control-submit',type:'button',onclick:()=>void submit('review')},'核对独立审查');
     reviewPanel.append(el('p',{class:'task-controls-note'},'请先在项目中阅读实际交付文件并完成必要检查，再逐项记录真实判断。原约定中的命令会在确认后运行。'),requirementsList,el('label',{for:'control-review-files'},'已检查文件（每行一个）'),reviewFiles,el('label',{for:'control-review-note'},'独立检查说明'),reviewNote,reviewSubmit);
     const buttons=new Map();let busy=false,receipts=[],requirements=[],observeButton;
-    function setBusy(value){busy=value;root.dataset.busy=String(value);for(const [kind,button] of buttons)button.disabled=value||receipts.some(r=>r.kind===kind&&r.state!=='rejected'&&(kind!=='review'||r.state!=='succeeded'||r.revision===revision));feedback.disabled=value;feedbackSubmit.disabled=value||Boolean(buttons.get('rework')?.disabled);reviewSubmit.disabled=value||Boolean(buttons.get('review')?.disabled);reviewPanel.querySelectorAll('textarea,select').forEach(control=>control.disabled=value);if(observeButton)observeButton.disabled=value;}
+    let receiptsReady = false, fillDraft;
+    const draft = checkedDraft(record);
+    function matchesDraft() {
+        return draft && draft === checkedDraft(record) && draft.kind === 'rework' && draft.status === 'review' &&
+            sameAttempt(record, draft) && sameAttempt(record, feedback.dataset) &&
+            draft.feedback.length <= Number(feedback.getAttribute('maxlength')) && controlCandidates(record).includes('rework');
+    }
+    function updateDraftButton() {
+        if (!fillDraft) return;
+        fillDraft.hidden = !receiptsReady || !matchesDraft() || buttons.get('rework')?.disabled !== false;
+        fillDraft.disabled = fillDraft.hidden || feedback.value.length > 0;
+        fillDraft.title = feedback.value ? '已保留编辑内容，清空返工要求后可填入草稿。' : '填入后可编辑，仍需手动核对。';
+    }
+    function setBusy(value) {
+        busy = value;
+        root.dataset.busy = String(value);
+        for (const [kind,button] of buttons) {
+            button.disabled = value || receipts.some(r => r.kind === kind && r.state !== 'rejected' &&
+                (kind !== 'review' || r.state !== 'succeeded' || r.revision === revision));
+        }
+        feedback.disabled = value;
+        feedbackSubmit.disabled = value || Boolean(buttons.get('rework')?.disabled);
+        reviewSubmit.disabled = value || Boolean(buttons.get('review')?.disabled);
+        reviewPanel.querySelectorAll('textarea,select').forEach(control => control.disabled = value);
+        if (observeButton) observeButton.disabled = value;
+        updateDraftButton();
+    }
     function describe(receipt) {
         if(receipt.state==='succeeded')return receipt.kind==='cancel'?(view.remoteStopped===true?'原生停止已确认。':'停止请求已提交，更新执行状态以确认原生停止。'):receipt.kind==='rework'?'返工请求已提交，请更新执行状态。':receipt.kind==='review'?'独立审查已保存，请查看检查结果。':'验收操作已提交，请刷新任务查看结果。';
         return receipt.message||messages[receipt.state]||'操作状态待核查。';
@@ -204,6 +265,7 @@ export function renderDesktopControls(record,{refresh}) {
             const list=await desktopRequest('control_list',{taskId,attemptId});
             receipts=Array.isArray(list)?list:[];
             if(!root.isConnected)return;
+            receiptsReady=true;
             setBusy(busy);
             if(receipts.length)status.textContent=describe(receipts[0]);
         }
@@ -263,6 +325,20 @@ export function renderDesktopControls(record,{refresh}) {
     for(const kind of candidates){
         const button=el('button',{class:'button task-control-button',type:'button',onclick:()=>{if(kind==='rework'&&feedbackPanel.hidden){feedbackPanel.hidden=false;reviewPanel.hidden=true;feedback.focus();return;}if(kind==='review'&&reviewPanel.hidden){void prepareReview();return;}void submit(kind);}},labels[kind]);
         buttons.set(kind,button);actions.append(button);
+    }
+    if (draftCard && buttons.has('rework') && matchesDraft()) {
+        fillDraft = el('button', {type: 'button', class: 'button task-control-button', hidden: true, disabled: true, onclick: () => {
+            updateDraftButton();
+            if (!root.isConnected || !draftCard.isConnected || fillDraft.disabled) return;
+            feedback.value = draft.feedback;
+            feedbackPanel.hidden = false;
+            reviewPanel.hidden = true;
+            updateDraftButton();
+            feedback.focus();
+            status.textContent = '已填入返工要求，可继续编辑。尚未提交。';
+        }}, '填入返工草稿');
+        feedback.addEventListener('input', updateDraftButton);
+        draftCard.append(fillDraft);
     }
     if(view.remoteStopped!==true){observeButton=el('button',{class:'text-button task-control-observe',type:'button',onclick:()=>void observe()},'更新执行状态');actions.append(observeButton);}
     root.append(heading,note,actions,feedbackPanel,reviewPanel,status);

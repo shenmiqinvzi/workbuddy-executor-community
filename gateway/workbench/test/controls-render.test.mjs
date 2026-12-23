@@ -13,7 +13,7 @@ MiniElement.prototype.focus=function(){document.activeElement=this};
 // its own, so answer the one question the card asks: is this still mounted?
 Object.defineProperty(MiniElement.prototype,'isConnected',{get(){let node=this;while(node.parent)node=node.parent;return node===document.body||node===body}});
 globalThis.window={addEventListener(){}};
-const {renderDesktopControls,renderControlUnavailable,renderCheckComparisons,hasRetestProblem,controlCandidates}=await import('../controls.mjs');
+const {renderDesktopControls,renderControlUnavailable,renderCheckComparisons,renderReworkDraft,hasRetestProblem,controlCandidates}=await import('../controls.mjs');
 const tick=()=>new Promise(r=>setImmediate(r));
 const record=()=>({taskId:'desktop-task-1',businessState:'needs_review',
   presentation:{objective:'把结算模块的超时策略改成显式配置',report:{authentication:'authenticated'}},
@@ -157,4 +157,118 @@ test('U6 legacy records remain unchanged and external names, reasons and referen
     {id:'suite-b',name:'重复名称',before:'failed',after:'failed',change:'persistent_failure'}
   ]}}));
   assert.match(repeated.textContent,/重复名称suite-a.*新增用例.*重复名称suite-b.*持续失败/);
+});
+
+const reworkDraft = (fields = {}) => ({
+  schemaVersion:1,taskId:'desktop-task-1',attemptId:'attempt-1',revision:'rev-7',kind:'rework',status:'review',reasons:[],
+  feedback:'预期 A 通过\n实际 A 失败\n复现 node --test\n允许范围 src/module.js\n复验 check-1',
+  items:[{checkId:'check-1',kind:'command',status:'failed',expected:'A 通过',actual:'A 失败',reproduce:'node --test'}],
+  scope:['src/module.js'],recheck:['check-1'],...fields
+});
+
+async function mountDraft(task, receipts = [], previousFeedback = null) {
+  const requests = [];
+  serve(action => { requests.push(action); return action === 'control_list' ? receipts : null; });
+  const draftCard = renderReworkDraft(task);
+  const controls = renderDesktopControls(task,{refresh:async()=>{},draftCard,previousFeedback});
+  body.replaceChildren(controls,draftCard);
+  await tick();
+  return {controls,draftCard,requests,feedback:controls.querySelector('#control-feedback'),fill:draftCard?.querySelector('button')};
+}
+
+test('U6.3 browser reads the complete draft once with no action, editor or dependency on a review', () => {
+  const draft = reworkDraft();
+  const card = renderReworkDraft({reworkDraft:draft});
+  assert.equal(card.querySelector('pre').textContent,draft.feedback);
+  assert.equal(card.textContent.split('node --test').length,2);
+  assert.equal(card.querySelector('button'),null);
+  assert.equal(card.querySelector('textarea'),null);
+  for (const reworkDraft of [undefined,null,{}, {...draft,schemaVersion:2}, {...draft,feedback:' '}]) {
+    assert.equal(renderReworkDraft({reworkDraft}),null);
+  }
+});
+
+test('U6.3 filling a current desktop draft only edits the blank buffer, never previews or submits', async () => {
+  const task = {...record(),reworkDraft:reworkDraft()};
+  const saved = JSON.stringify(task);
+  const {feedback,fill,controls,requests} = await mountDraft(task);
+  assert.equal(fill.textContent,'填入返工草稿');
+  assert.equal(fill.hidden,false);
+  assert.equal(feedback.value,'');
+  assert.equal(controls.querySelector('.task-control-feedback').hidden,true);
+  fill.click();
+  assert.equal(feedback.value,task.reworkDraft.feedback);
+  assert.equal(controls.querySelector('.task-control-feedback').hidden,false);
+  assert.equal(document.activeElement,feedback);
+  assert.match(controls.textContent,/尚未提交/);
+  feedback.value='请先保留我的修改';
+  feedback.dispatch('input');
+  assert.equal(fill.disabled,true);
+  fill.click();
+  await tick();
+  assert.equal(feedback.value,'请先保留我的修改');
+  assert.equal(JSON.stringify(task),saved);
+  assert.deepEqual(requests,['control_list']);
+});
+
+test('U6.3 manual feedback survives tab changes, is never overwritten and stays with the original attempt', async () => {
+  const task = {...record(),reworkDraft:reworkDraft()};
+  const first = await mountDraft(task);
+  first.controls.querySelector('.task-control-button').click();
+  first.feedback.value='  已写反馈  ';
+  first.fill.click(); // A programmatic change need not have fired an input event.
+  assert.equal(first.feedback.value,'  已写反馈  ');
+  const restored = await mountDraft(task,[],first.feedback);
+  assert.equal(restored.feedback.value,'  已写反馈  ');
+  assert.equal(restored.fill.disabled,true);
+  const newer = {...task,view:{...task.view,revision:'rev-8'},reworkDraft:reworkDraft({revision:'rev-8'})};
+  assert.equal((await mountDraft(newer,[],restored.feedback)).feedback.value,'');
+  const editing = await mountDraft(task,[],restored.feedback);
+  editing.feedback.value='';
+  editing.feedback.dispatch('input');
+  assert.equal(editing.fill.disabled,false);
+  editing.fill.click();
+  assert.equal(editing.feedback.value,task.reworkDraft.feedback);
+});
+
+test('U6.3 paused drafts and follow-ups stay read-only and render untrusted feedback and reasons as text', async () => {
+  const unsafe = '<img src=x onerror="alert(1)">';
+  const paused = await mountDraft({...record(),reworkDraft:reworkDraft({status:'paused',reasons:[unsafe,unsafe],feedback:'复现 '+unsafe})});
+  assert.equal(paused.fill,null);
+  assert.match(paused.draftCard.textContent,/已暂停.*暂停原因/);
+  assert.equal(paused.draftCard.querySelector('img'),null);
+  assert.equal(paused.draftCard.textContent.split(unsafe).length-1,1);
+  const task = {...record(),reworkDraft:reworkDraft({kind:'follow_up',status:'paused',reasons:['请核实环境',unsafe]}),
+    checkComparisons:[comparison({adoption:'adopted',followUp:'重复提示'})]};
+  const followUp = await mountDraft(task);
+  assert.match(followUp.draftCard.textContent,/后续修复草稿.*暂停原因.*请核实环境.*<img/);
+  assert.equal(followUp.draftCard.querySelector('img'),null);
+  assert.equal(followUp.fill,null);
+  assert.doesNotMatch(renderCheckComparisons(task).textContent,/重复提示/);
+  assert.equal((await mountDraft({...task,reworkDraft:reworkDraft({kind:'follow_up'})})).fill,null);
+});
+
+test('U6.3 stale or oversized drafts, no remaining attempt, and unresolved receipts cannot populate feedback', async () => {
+  for (const fields of [{taskId:'other'},{attemptId:'older'},{revision:'rev-6'},{revision:null},{feedback:'a'.repeat(4001)}]) {
+    const {draftCard,fill} = await mountDraft({...record(),reworkDraft:reworkDraft(fields)});
+    assert.ok(draftCard);
+    assert.equal(fill,null);
+  }
+  const task = {...record(),reworkDraft:reworkDraft()};
+  const exhausted = {...task,view:{...task.view,attempt:{...task.view.attempt,limit:1}}};
+  assert.equal((await mountDraft(exhausted)).fill,null);
+  const blocked = await mountDraft(task,[{kind:'rework',state:'outcome_unknown'}]);
+  assert.equal(blocked.fill.hidden,true);
+  assert.equal(blocked.fill.disabled,true);
+  assert.equal(blocked.feedback.value,'');
+  const current = await mountDraft(task);
+  task.view.remoteStopped = false;
+  current.fill.click();
+  assert.equal(current.feedback.value,'');
+  task.view.remoteStopped = true;
+  const changed = await mountDraft(task);
+  task.view.revision = 'rev-9';
+  changed.fill.click();
+  assert.equal(changed.feedback.value,'');
+  assert.deepEqual(changed.requests,['control_list']);
 });

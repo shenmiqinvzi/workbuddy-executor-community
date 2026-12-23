@@ -275,8 +275,8 @@
     },
     {
       "path": "docs/DEEPSEEK.md",
-      "sha256": "7fd1d01e8a13428d5e911cadfe4d9ea4f672df7e0328d11205edb8ee0d229b30",
-      "bytes": 12089
+      "sha256": "5c6c56d86c992baf04acd31edba5ed9045e90b91a467e8d3b0cc2eccf741272f",
+      "bytes": 13513
     },
     {
       "path": "docs/DEPLOYMENT_ACCEPTANCE.md",
@@ -600,8 +600,8 @@
     },
     {
       "path": "scripts/workbench-read-store.mjs",
-      "sha256": "03d7cc10570dbe232035d2f3025c595d9f4cfc7fb5af417253a9480faf2169e9",
-      "bytes": 19730
+      "sha256": "3825ca49c86aace886b5c2da1d50513963f0f358528aa7d0935d2422627f1ac5",
+      "bytes": 19844
     },
     {
       "path": "scripts/workbench-smoke.mjs",
@@ -625,8 +625,8 @@
     },
     {
       "path": "skills/deepseek-executor/SKILL.md",
-      "sha256": "3ea1bb1baad9f2aad9c7553406f736f70c0a16bb728616e5886995d056f70159",
-      "bytes": 7435
+      "sha256": "e67ff002df115a6bb31b6049553068a2be266656b72b68d44a37825c9834c983",
+      "bytes": 8098
     },
     {
       "path": "skills/deepseek-executor/references/setup.md",
@@ -635,8 +635,8 @@
     },
     {
       "path": "skills/workbuddy-executor/SKILL.md",
-      "sha256": "f3a7de988bd70c23d670d6435fdebf2a87444f61ff1db309e1461ab41772c4b6",
-      "bytes": 6559
+      "sha256": "d550fefec61d18c9dce027c62c6ad407e632c8484a5734770a34175c37f62ede",
+      "bytes": 7019
     },
     {
       "path": "skills/workbuddy-executor/agents/openai.yaml",
@@ -650,8 +650,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "e7bcd39b7d14fbe3cb95ba7b03ea43ee5dd1c95a53651d3d8bd9d27db6c27763",
-      "bytes": 35398
+      "sha256": "b74d9caf29007685f83217bf21055ad685460c30dec9394e7a40e43353172863",
+      "bytes": 36550
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -735,8 +735,8 @@
     },
     {
       "path": "src/check-stages.ts",
-      "sha256": "318795ca98661de8385d4cc46b96139e51763f8117b9faf450a6e0db182b1970",
-      "bytes": 10774
+      "sha256": "a9767c59d0ecc2eb7a75406ef1bcdc42d4d22e411698cf57562454ec5bf3661e",
+      "bytes": 10891
     },
     {
       "path": "src/collaboration.ts",
@@ -775,8 +775,8 @@
     },
     {
       "path": "src/deepseek-coordinator.ts",
-      "sha256": "7ec24ac375cf3e6c1b0971d8e513707e8a73d48cc547791e2fcd1568a52cab49",
-      "bytes": 18505
+      "sha256": "8d56e89640d6469eb9a621d8407ebc28bb99135cdae53cb83aec9b1c92957a0d",
+      "bytes": 18827
     },
     {
       "path": "src/deepseek-evidence.ts",
@@ -795,13 +795,13 @@
     },
     {
       "path": "src/deepseek-server.ts",
-      "sha256": "976164b5b2a9954b881628ad17f11b7908bb86ebb71a3b349ebac4dfa785762d",
-      "bytes": 11887
+      "sha256": "ddcbdff8ede7bc0bd55ef62dfe898b7e3bb58fc9df1679d3321381e9b8a35536",
+      "bytes": 12399
     },
     {
       "path": "src/deepseek-store.ts",
-      "sha256": "fb56d6360639003cbb176611b47b40bc98ef3a09c273876f178ca34905abc667",
-      "bytes": 17675
+      "sha256": "528377e18a5cd55f39cf72fcbbdc9300e8f29485b41a565c1109fcb842aca7ba",
+      "bytes": 19655
     },
     {
       "path": "src/delivery-export.ts",
@@ -1239,6 +1239,11 @@
       "bytes": 3217
     },
     {
+      "path": "src/rework-draft.ts",
+      "sha256": "8e8af8441f6ae3e79fcfd920071b9471b42f1ee2a5c822dee29160a36700cdbb",
+      "bytes": 8497
+    },
+    {
       "path": "src/run-evidence.ts",
       "sha256": "922b4abb6aa29d2ff3d2362f077aadb98fda7a1135c815f0e66c7854c2c45994",
       "bytes": 3555
@@ -1310,8 +1315,8 @@
     },
     {
       "path": "src/task-application-service.ts",
-      "sha256": "6907b860b09658ca5e769460d3c94b798f48af7c21fb0ab925d4e8d5a6c88452",
-      "bytes": 35599
+      "sha256": "fd6d68c66d59f1d6b5c075c704eddf998bf5a93bae89f1f14942e6b2d85d0727",
+      "bytes": 35749
     },
     {
       "path": "src/task-contract.ts",
@@ -1330,8 +1335,8 @@
     },
     {
       "path": "src/task-reviews.ts",
-      "sha256": "dac0cb9c2d5327065d1805063ae3d2eb01d435db807d53e1cf6dcb945377b308",
-      "bytes": 38965
+      "sha256": "f2b8a4c3b3d89630659a1e3c63e0f9d90e3d437f5af76b22a6e1652d4ee4d8b7",
+      "bytes": 41027
     },
     {
       "path": "src/task-store.ts",
@@ -1350,8 +1355,8 @@
     },
     {
       "path": "src/task-view-reader.ts",
-      "sha256": "679060523f57d9336484d70b2d38c9da1cb4e0a35e02cb787631530afeed543c",
-      "bytes": 22356
+      "sha256": "5482827a86641305b35344fab2d76a85dff6acb4fca49fd18c6a0ef71b658a1b",
+      "bytes": 22758
     },
     {
       "path": "src/task-view-stage.ts",
@@ -1405,8 +1410,8 @@
     },
     {
       "path": "src/workbench-panel.ts",
-      "sha256": "f681374a04868a459aff8769357fe39de1118b1e575488701a757db63b1fc08e",
-      "bytes": 7565
+      "sha256": "7d3f798c93e17d044d1fee2829037fc165506490bcf404cda32870cac95e8d31",
+      "bytes": 7814
     },
     {
       "path": "src/workbuddy-client.ts",
@@ -1600,8 +1605,8 @@
     },
     {
       "path": "test/deepseek-coordinator.test.ts",
-      "sha256": "70fb39a378ba6cbc1545370515d2e1189b09cf195705c85cfdee8a94dbaf1861",
-      "bytes": 38626
+      "sha256": "72e0ddbb56f307ebfa8f5757aebba8777102def26172f2397905cc479fde9a33",
+      "bytes": 43012
     },
     {
       "path": "test/deepseek-model-stdio.test.ts",
@@ -2204,6 +2209,11 @@
       "bytes": 14778
     },
     {
+      "path": "test/rework-draft-integration.test.ts",
+      "sha256": "6404249ef9bab431861168b2a891e67ed9197560d76151198e9d9b27e86742db",
+      "bytes": 9317
+    },
+    {
       "path": "test/run-journal.test.ts",
       "sha256": "d19911bc53ed01fdd69f809de86246c7db1e0415397d689c59254d5656ee7c0c",
       "bytes": 13388
@@ -2520,8 +2530,8 @@
     },
     {
       "path": "workbench/app.mjs",
-      "sha256": "90ecf02c23e541eb66490dcce187970739df2f7e8a58a3d5c88a012129347a5d",
-      "bytes": 60856
+      "sha256": "ef92a5dc3c57b670d4617dba680edfc41fff4ac1399c69dff3dff5199dc362a0",
+      "bytes": 61093
     },
     {
       "path": "workbench/attention.mjs",
@@ -2550,13 +2560,13 @@
     },
     {
       "path": "workbench/controls.css",
-      "sha256": "985b18d0173ff48375b0cb982680fab893f756d2e1548378644d939c4170190b",
-      "bytes": 6327
+      "sha256": "6f164d62d94bb16cc0c61da6657fbeb4832131dba4ea63b316c22e8f2a6f169b",
+      "bytes": 6629
     },
     {
       "path": "workbench/controls.mjs",
-      "sha256": "bef206201bfe6697da2c9e2f482730110e1f7c7c5e89e1d5b036f0a9477b1b3b",
-      "bytes": 22520
+      "sha256": "d4154e3667eb1ce53417fc34367d561338618e76a1dfb6cad0311043dd364b4a",
+      "bytes": 26641
     },
     {
       "path": "workbench/demo-source.mjs",
@@ -2710,8 +2720,8 @@
     },
     {
       "path": "workbench/test/controls-render.test.mjs",
-      "sha256": "dcb2acb15e8c3f47f451dd6f2b52ace38b964339dd879ab95ef30e1e9cbfbd8d",
-      "bytes": 11119
+      "sha256": "42d540444c22d2da81b378a01b7327824e235cebaed6775d52f837a04001c4ee",
+      "bytes": 17247
     },
     {
       "path": "workbench/test/controls.test.mjs",

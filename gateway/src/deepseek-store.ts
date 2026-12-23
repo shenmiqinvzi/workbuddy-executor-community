@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { sameDshSelection, type DshSelection } from "./dsh-client.js";
 import type { DeepSeekEvent, DeepSeekRequestModelEvidence } from "./deepseek-client.js";
 import { comparisons } from "./check-ledger.js";
+import { deepSeekRecovery } from "./deepseek-recovery.js";
+import { readDraft } from "./rework-draft.js";
 import { checkDshStages, runDshStage } from "./check-stages.js";
 
 export type DeepSeekTaskState = "queued" | "working" | "blocked" | "failed" | "cancelled" | "needs_review" | "accepted";
@@ -45,6 +47,27 @@ export class DeepSeekStore {
       CREATE TABLE IF NOT EXISTS deepseek_events(attempt_id TEXT NOT NULL, seq INTEGER NOT NULL, raw_json TEXT NOT NULL, PRIMARY KEY(attempt_id,seq));`);
   }
   close() { this.db.close(); }
+  reworkDraft(taskId: string) {
+    const task = this.get(taskId);
+    if (!task || task.state !== "needs_review" || !task.workspace) return null;
+    const reasons: string[] = [];
+    const facts = deepSeekRecovery(this, task).recovery.facts;
+    if (facts.stop !== "terminal_event" || facts.sessionOccupied || !facts.hasResult || task.cancelRequested ||
+        task.syncError || task.dispatchState !== "accepted") reasons.push("缺少本轮停止和报告证据，或原会话仍被占用。");
+    if (facts.model !== "verified") reasons.push("无法核对原请求的来源、模型和推理档位。");
+    const previous = task.attempt > 1 ? this.attempts(taskId).find(a => a.attempt === task.attempt - 1) : undefined;
+    const draft = readDraft(this.db, "dsh", { taskId, attemptId: task.attemptId, workspace: task.workspace,
+      previousAttemptId: previous?.attemptId, revision: null, accepted: false, reasons,
+      scope: task.constraints, scopeIsText: true,
+      checks: task.acceptanceCommands.map((definition, i) => ({ id: "check-" + (i + 1), kind: "command", definition })) });
+    const current = this.get(taskId);
+    return current?.attemptId === task.attemptId && current.state === task.state && current.updatedAt === task.updatedAt ? draft : null;
+  }
+  assertCurrentDraft(taskId: string, draftId: string) {
+    const draft = this.reworkDraft(taskId);
+    if (!draft || draft.draftId !== draftId || draft.status !== "review" || draft.kind !== "rework")
+      throw new Error("DRAFT_STALE: Read the current independent checks and pause reasons before retrying.");
+  }
   checkComparisons(task: DeepSeekTask) {
     const checkIds = task.acceptanceCommands.map((_, index) => "check-" + (index + 1));
     return comparisons(this.db, "dsh", { taskId: task.taskId, workspace: task.workspace, attemptId: task.attemptId, checkIds });
@@ -87,9 +110,14 @@ export class DeepSeekStore {
     };
   }
   /** Identity and session lock commit before the remote prompt can be sent. */
-  reserve(task: DeepSeekTask, feedback?: string): { created: boolean; task: DeepSeekTask } {
+  reserve(task: DeepSeekTask, feedback?: string, expectedDraftId?: string): { created: boolean; task: DeepSeekTask } {
     return this.transaction(() => {
       const current = this.get(task.taskId);
+      if (expectedDraftId !== undefined) {
+        this.assertCurrentDraft(task.taskId, expectedDraftId);
+        if (!current) throw new Error("Unknown rework attempt");
+        checkDshStages(this.db, current, "draft");
+      }
       if (current && task.attempt === 1) return { created: false, task: current };
       if (current && (current.runOpen || current.attempt + 1 !== task.attempt)) throw new Error("Task changed or still has an unconfirmed active run; synchronize before rework");
       if (current && (current.hostId !== task.hostId || current.sessionId !== task.sessionId)) throw new Error("Rework cannot change the bound Harness session");
