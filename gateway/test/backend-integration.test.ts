@@ -98,6 +98,28 @@ test("shared service and MCP read the authenticated queue result without synchro
   assert.deepEqual(fileHashes(f.dir), before, "service and MCP reads leave every stored file unchanged");
 });
 
+test("a valid projection without a draft keeps the original wire shape", async t => {
+  const f = fixture(t);
+  const claim = await f.report();
+  const snapshot = f.service.readProjection(claim.taskId);
+  assert.equal(snapshot.ok, true);
+  const server = new McpServer({ name: "read-projection", version: "0.0.0" });
+  registerTaskProjectionTool(server, f.service);
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "projection-reader", version: "0.0.0" });
+  try {
+    await server.connect(remote);
+    await client.connect(local);
+    const result = await client.callTool({ name: "workbuddy_get_task_projection", arguments: { taskId: claim.taskId } });
+    const payload = JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+    delete payload.runtime;
+    assert.deepEqual(payload, JSON.parse(JSON.stringify(snapshot)));
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("shared projection refuses to promote a tampered report after native stop", async t => {
   const f = fixture(t);
   // persist=false: the task row keeps the dispatch-stage digest that recorded

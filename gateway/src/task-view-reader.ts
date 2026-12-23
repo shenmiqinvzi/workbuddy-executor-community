@@ -530,7 +530,8 @@ export function registerTaskProjectionTool(server: McpServer, sources: TaskProje
         try { reworkDraft = sources.readReworkDraft?.(snapshot) ?? null; }
         catch { /* Older or incomplete evidence must not manufacture a draft. */ }
       }
-      return jsonResult({ ...snapshot, reworkDraft, runtime: runtimeVersion });
+      // Preserve the service's wire shape for failures and tasks without a draft.
+      return jsonResult({ ...snapshot, ...(reworkDraft ? { reworkDraft } : {}), runtime: runtimeVersion });
     },
   );
 }

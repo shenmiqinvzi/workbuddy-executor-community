@@ -1355,8 +1355,8 @@
     },
     {
       "path": "src/task-view-reader.ts",
-      "sha256": "5482827a86641305b35344fab2d76a85dff6acb4fca49fd18c6a0ef71b658a1b",
-      "bytes": 22758
+      "sha256": "5877e7e06bdce10a0f01eee5018408e2f9fe91dfe8fbb24dcdbb0424632937d0",
+      "bytes": 22869
     },
     {
       "path": "src/task-view-stage.ts",
@@ -1515,8 +1515,8 @@
     },
     {
       "path": "test/backend-integration.test.ts",
-      "sha256": "2d4e2e278d579718dbf2ccb1ca3597d3e19d68fe9a6664e56c5ce905454f6b7a",
-      "bytes": 6482
+      "sha256": "5e6d9943b5fde6e6bdfecf8b57530e81b6919e4cc8296aa7277f14fb69aa439f",
+      "bytes": 7445
     },
     {
       "path": "test/bounded-command.test.ts",
