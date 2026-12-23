@@ -1575,8 +1575,8 @@
     },
     {
       "path": "test/check-stages-integration.test.ts",
-      "sha256": "8dab46ac912e0062a37d9d6727af2f3a9a06a4958627128a76efeec33576dfba",
-      "bytes": 12353
+      "sha256": "9f7750f364a28b3eaec01ba8c3153917502cdab9fb824827cb890a0192187f55",
+      "bytes": 12935
     },
     {
       "path": "test/check-stages.test.ts",

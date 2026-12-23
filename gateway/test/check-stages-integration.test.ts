@@ -134,10 +134,11 @@ test("U6.2 a missing baseline preserves the actual result, and a new attempt can
   denyAcceptance(f, "unknown");
 });
 
-test("U6.4 a passing baseline cannot accept work and a changed environment after adoption preserves the receipt", async t => {
+for (const executor of ["workbuddy", "dsh"] as const) test(
+  "U6.4 " + executor + " preserves the adoption receipt when the retest environment changes", async t => {
   let agreed!: CommandSpec;
   const file = "src/change.js";
-  const f = await reviewFixture(t, "workbuddy", {
+  const f = await reviewFixture(t, executor, {
     isolated: true,
     commandSpec(workspace) {
       agreed = { executable: process.execPath,
@@ -190,6 +191,16 @@ test("U6.4 a passing baseline cannot accept work and a changed environment after
   assert.equal(panel.postChanges?.comparable, false);
   assert.match(panel.postChanges?.reason ?? "", /环境/);
   assert.ok(panel.followUp);
+  const reader = openWorkbenchReadStore(f.store.file);
+  try {
+    const detail = readPanelTask(reader, f.runs, ids.taskId);
+    if (!detail.ok) assert.fail(JSON.stringify(detail));
+    assert.equal(detail.reworkDraft?.kind, "follow_up");
+    assert.equal(detail.reworkDraft?.status, "paused");
+    assert.equal(detail.reworkPermission?.state, "off");
+  } finally { reader.close(); }
+  assert.equal(f.store.listAttempts(ids.taskId).length, 1);
+  assert.equal(f.store.operations.forTask(ids.taskId).filter(op => op.kind === "rework").length, 0);
   assert.deepEqual(f.current(), task);
   assert.deepEqual(f.store.worktrees.status(ids.taskId).receipt, receipt);
   assert.deepEqual(fs.readFileSync(adopted), savedBytes);
