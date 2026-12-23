@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "f82ee69deeadc6a3cf5ace39176b21bb44c19ed0ceb34eaabdce69b8ca3074e0",
-      "bytes": 20596
+      "sha256": "d56275ae4ab91398e09218161f022e75f1c61ce96bb396fc0e62ed475e982b5f",
+      "bytes": 21066
     },
     {
       "path": "RELIABILITY_VERIFICATION.json",
@@ -230,12 +230,12 @@
     },
     {
       "path": "desktop/WorkBuddy.Workbench.csproj",
-      "sha256": "c2b3740f501bb3716467b07f01a8a9e422c0f57e859d8e3edf6a5da2b3395710",
+      "sha256": "943edddb54716081734f25b0c6134f7c917e74e2ed63720ddc48cea3142f6e4d",
       "bytes": 1203
     },
     {
       "path": "desktop/app.manifest",
-      "sha256": "a9ffc6894b82e2cf805d0a7c5872907f1482dafd8b9229755adcd5302f083b96",
+      "sha256": "a8f443104d527e67a090b292e4e06324628ae1d67c4d3db1c46d69a3da20ba54",
       "bytes": 760
     },
     {
@@ -295,7 +295,7 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "51bb703b7bb774922e6193a8429e5df41517d1d104fa4a2bfc2228d40c22e48d",
+      "sha256": "fc077a16ecf4fc63d0cc48ac58da2a978478ab7cb02b4fdb6682136e49534c6a",
       "bytes": 23599
     },
     {
@@ -315,8 +315,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES.md",
-      "sha256": "535b69a653eb5cbcb035e9f5187057c4bd72d65cdd4f459c4766dea33227350c",
-      "bytes": 1827
+      "sha256": "26e92640d15d44b7603d512e0c658d50ba1d3887bfabe8e1b8d1fffbc8085ae4",
+      "bytes": 2237
     },
     {
       "path": "docs/RELIABILITY_REPAIR_2026-10-16.md",
@@ -385,12 +385,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "421cb23501793222ff8a5bc5075ed8860bd615d51b9849db7109a3e9edd7baea",
+      "sha256": "2720d5fcc86e3b8187a8a1af0ef56a69152d92e08abed621d558a5a5b5bc0407",
       "bytes": 60704
     },
     {
       "path": "package.json",
-      "sha256": "1f0df765d210164b45d00565c8916655cccb858cd223494964e29af768787bbf",
+      "sha256": "bc664b5e86b11abbf82cc681bcae48468ba1cce9f7550d16bef6fa63c16790bc",
       "bytes": 2289
     },
     {
@@ -1865,7 +1865,7 @@
     },
     {
       "path": "test/p18-source-trust.test.ts",
-      "sha256": "76c93dcbfd05f517799edc79eedebec116ed56fc2b345356593bcf0375621d43",
+      "sha256": "f7ef4f3274bc2476c8ff45279609421f932d933d00d5eb95205675ea8ed02692",
       "bytes": 8561
     },
     {
@@ -1880,13 +1880,13 @@
     },
     {
       "path": "test/p22-schema-migration.test.ts",
-      "sha256": "161066b16b5b5e3fcbc0042602054119b84d2969e3132f45e97c6b2351532398",
-      "bytes": 7093
+      "sha256": "d6666db721161412e4dbb5e2e2112de733882d95dd60b2c1624223ef91952455",
+      "bytes": 7151
     },
     {
       "path": "test/p22-schema-report.test.ts",
-      "sha256": "a124dbcf6176df297b7d03288682d4e3d596a46e8e60b79e737a7afa3827ef95",
-      "bytes": 4115
+      "sha256": "6418704d159548c357a2cddc4c63ffa482ef5787aaccf9b83577ff967799964e",
+      "bytes": 4177
     },
     {
       "path": "test/p22-window-start-readonly.test.ts",
@@ -2155,8 +2155,8 @@
     },
     {
       "path": "test/support/desktop-dispatch-fixture.mjs",
-      "sha256": "66099531b01519c42769050f1dce6084bcbf029636d31a21dcc36f236a4d9bd7",
-      "bytes": 14060
+      "sha256": "8d4bae5f71ecb1e0e3db87a74451d287f0ac883cb431724e1ce128cea6600d97",
+      "bytes": 14054
     },
     {
       "path": "test/support/fault-matrix.ts",

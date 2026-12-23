@@ -1,10 +1,16 @@
-# Agent Hub：本机 Agent 执行工作台
+# WorkBuddy Executor 社区版 v0.9.0
+
+[下载与升级说明](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.0) · [Windows 桌面派工指南](https://github.com/shenmiqinvzi/workbuddy-executor-community/blob/v0.9.0/docs/T7B_DESKTOP_DISPATCH.md)
+
+受控桌面可使用 WorkBuddy 或 DSH 在 Git 隔离目录试做，逐文件审查后选择采纳或放弃。保存项目模板后，每次派工仍需重新选择模型、核对费用和确认。
 
 T7A 执行器只读任务面板使用 `npm run workbench`，访问 `http://127.0.0.1:18493/workbench/`；运行和数据边界见[只读工作台](docs/WORKBENCH.md)。该面板与下方上游 Hub 入口分开，不提供任务写操作或原生权限批准。
 
 社区版 Windows 安装请先读 [INSTALL_WINDOWS](docs/INSTALL_WINDOWS.md)，下面保留上游多入口说明。来源与许可状态见 [社区仓库授权说明](https://github.com/shenmiqinvzi/workbuddy-executor-community/blob/main/AUTHORIZATION.md)。
 
-当前版本 **v0.7.0**。目标是让不同项目、程序和 Agent 通过统一接口使用已有执行器。首期接入 **WorkBuddy**；DeepSeek Harness 原桥接保留，尚未加入聚合接口；qodex 后续单独确认接入。
+## 上游 Agent Hub v0.7.0 使用说明（历史版本）
+
+目标是让不同项目、程序和 Agent 通过统一接口使用已有执行器。首期接入 **WorkBuddy**；DeepSeek Harness 原桥接保留，尚未加入聚合接口；qodex 后续单独确认接入。
 
 已提供本机工作台、HTTP API、JavaScript 客户端、CLI 和统一 MCP。项目会话自动准备；任务、执行事件和返工记录持久保存；执行完成与内容验收分开。积分余额与消耗尚未接入，明确返回未知。
 

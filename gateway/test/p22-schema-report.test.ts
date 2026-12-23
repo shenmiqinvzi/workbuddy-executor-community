@@ -10,7 +10,7 @@ import { SCHEMA_REPORT_SCHEMA, inspectSchema } from "../src/schema-report.js";
 import { TaskStore } from "../src/task-store.js";
 import { UsageLedger } from "../src/usage-attribution.js";
 
-const SNAPSHOT = "E:/javaproject/outputs/executor-local-finish-20261114/evidence/P00/attempt-01/tasks-live-fc14-wb41q-snapshot.sqlite";
+const SNAPSHOT = process.env.WORKBUDDY_TEST_HISTORY_SNAPSHOT;
 
 function tempRoot(t: { after: (fn: () => void) => void }): string {
   const root = mkdtempSync(path.join(tmpdir(), "wb-schema-report-"));
@@ -25,10 +25,11 @@ function tempRoot(t: { after: (fn: () => void) => void }): string {
 }
 
 test("reporting a schema never writes to the file", (t) => {
-  if (!existsSync(SNAPSHOT)) {
+  if (SNAPSHOT === undefined) {
     t.skip("no historical snapshot in this workspace");
     return;
   }
+  assert.ok(path.isAbsolute(SNAPSHOT) && existsSync(SNAPSHOT), "WORKBUDDY_TEST_HISTORY_SNAPSHOT must name an existing absolute path");
   const file = path.join(tempRoot(t), "tasks.sqlite");
   copyFileSync(SNAPSHOT, file);
   const before = readFileSync(file);

@@ -11,13 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import { trustedSource, runAutomationCli } from "../src/automation-cli.js";
 
-const OPERATOR = { interactive: true, account: "lenovo" } as const;
+const OPERATOR = { interactive: true, account: "tester" } as const;
 
 test("an interactive operator shell may claim its own user: or a local-operator: label", () => {
-  assert.deepEqual(trustedSource("user:lenovo", {}, OPERATOR), { ok: true, source: "user:lenovo", kind: "user" });
-  assert.deepEqual(trustedSource("user:LENOVO", {}, OPERATOR), {
+  assert.deepEqual(trustedSource("user:tester", {}, OPERATOR), { ok: true, source: "user:tester", kind: "user" });
+  assert.deepEqual(trustedSource("user:TESTER", {}, OPERATOR), {
     ok: true,
-    source: "user:LENOVO",
+    source: "user:TESTER",
     kind: "user",
   }, "the account comparison is case-insensitive, while the audit keeps the operator's spelling");
   assert.deepEqual(trustedSource("local-operator:workshop", {}, OPERATOR), {
@@ -28,8 +28,8 @@ test("an interactive operator shell may claim its own user: or a local-operator:
 });
 
 test("a non-interactive process cannot claim any operator source", () => {
-  for (const value of ["user:lenovo", "local-operator:workshop"]) {
-    const outcome = trustedSource(value, {}, { interactive: false, account: "lenovo" });
+  for (const value of ["user:tester", "local-operator:workshop"]) {
+    const outcome = trustedSource(value, {}, { interactive: false, account: "tester" });
     assert.equal(outcome.ok, false, `${value} must be refused without a terminal`);
     assert.equal(outcome.ok === false && outcome.code, "PLAN_CONFIRMATION_REQUIRED");
     assert.match(outcome.ok === false ? outcome.message : "", /interactive operator terminal/);
@@ -40,7 +40,7 @@ test("a user: claim must match the signed-in account", () => {
   const wrong = trustedSource("user:someone-else", {}, OPERATOR);
   assert.equal(wrong.ok, false);
   assert.match(wrong.ok === false ? wrong.message : "", /does not match the signed-in account/);
-  const missing = trustedSource("user:lenovo", {}, { interactive: true, account: null });
+  const missing = trustedSource("user:tester", {}, { interactive: true, account: null });
   assert.equal(missing.ok, false);
   assert.match(missing.ok === false ? missing.message : "", /does not match the signed-in account/);
 });
@@ -51,7 +51,7 @@ test("a dispatched task cannot authorize a policy", () => {
     { WORKBUDDY_ATTEMPT_ID: "attempt-1" },
     { DESKTOP_QUEUE_ROOT: "C:/queue" },
   ]) {
-    for (const value of ["user:lenovo", "local-operator:workshop"]) {
+    for (const value of ["user:tester", "local-operator:workshop"]) {
       const outcome = trustedSource(value, env, OPERATOR);
       assert.equal(outcome.ok, false, `${value} must be refused inside a task`);
       assert.equal(outcome.ok === false && outcome.code, "PLAN_CONFIRMATION_REQUIRED");
@@ -69,7 +69,7 @@ test("desktop: is refused at the command line, whatever the environment", () => 
 });
 
 test("shapes that are not a source are refused before anything else", () => {
-  for (const value of ["agent:bot", "user:", "user:has space", "", "USER:lenovo", "user:" + "x".repeat(121)]) {
+  for (const value of ["agent:bot", "user:", "user:has space", "", "USER:tester", "user:" + "x".repeat(121)]) {
     assert.equal(trustedSource(value, {}, OPERATOR).ok, false, `${JSON.stringify(value)} must be refused`);
   }
 });
@@ -128,8 +128,8 @@ async function auditTableExists(db: string): Promise<boolean> {
 
 test("the command line refuses a non-TTY claim and writes no audit", async (t) => {
   const env = syntheticDatabase(t);
-  const outcome = await withOutput(() => runAutomationCli(["enable", "--source", "user:lenovo"], {
-    operatorClaim: { interactive: false, account: "lenovo" },
+  const outcome = await withOutput(() => runAutomationCli(["enable", "--source", "user:tester"], {
+    operatorClaim: { interactive: false, account: "tester" },
   }));
   assert.equal(outcome.exitCode, 1, "a non-TTY claim must exit non-zero");
   assert.equal(outcome.body.ok, false);
@@ -141,7 +141,7 @@ test("the command line refuses a non-TTY claim and writes no audit", async (t) =
 test("the command line refuses a task-scoped claim before it touches the saved policy", async (t) => {
   const env = syntheticDatabase(t);
   process.env.WORKBUDDY_TASK_ID = "desktop-abc";
-  const first = await withOutput(() => runAutomationCli(["pause", "--source", "user:lenovo"]));
+  const first = await withOutput(() => runAutomationCli(["pause", "--source", "user:tester"]));
   assert.equal(first.exitCode, 1, "a task-scoped claim must exit non-zero");
   assert.equal(first.body.code, "PLAN_CONFIRMATION_REQUIRED");
   assert.match(String(first.body.message), /cannot authorize its own policy/);

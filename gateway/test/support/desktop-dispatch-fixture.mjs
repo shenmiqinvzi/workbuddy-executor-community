@@ -1,4 +1,4 @@
-// Explicit synthetic test harness, excluded from release packaging. It refuses
+// Explicit synthetic test harness shipped with the E2E tests. It refuses
 // every database outside the marked fixture root. It has no native provider.
 import fs from 'node:fs';
 import path from 'node:path';

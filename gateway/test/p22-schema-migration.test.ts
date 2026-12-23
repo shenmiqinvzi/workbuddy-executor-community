@@ -87,11 +87,12 @@ test("two hosts on one database share the ticket table and neither rebuilds it",
 });
 
 test("an installation that predates automation keeps every task and gains the tables", (t) => {
-  const source = "E:/javaproject/outputs/executor-local-finish-20261114/evidence/P00/attempt-01/tasks-live-fc14-wb41q-snapshot.sqlite";
-  if (!existsSync(source)) {
+  const source = process.env.WORKBUDDY_TEST_HISTORY_SNAPSHOT;
+  if (source === undefined) {
     t.skip("no historical snapshot in this workspace");
     return;
   }
+  assert.ok(path.isAbsolute(source) && existsSync(source), "WORKBUDDY_TEST_HISTORY_SNAPSHOT must name an existing absolute path");
   const root = tempRoot(t);
   const file = path.join(root, "tasks.sqlite");
   copyFileSync(source, file);

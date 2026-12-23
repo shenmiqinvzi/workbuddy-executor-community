@@ -46,6 +46,8 @@ node --import ./test/support/typescript-loader.mjs --test test/task-store.test.t
 
 独立 clone/worktree、配置与数据目录用于避免并发改写业务文件。不要让多个进程同时控制同一原生任务，不为刷新版本重派已有任务。
 
+历史库兼容测试可通过环境变量 `WORKBUDDY_TEST_HISTORY_SNAPSHOT` 指定一份引入自动化表之前的离线 SQLite 快照绝对路径。测试在临时副本上运行。未提供快照时两项相关测试会报告跳过，路径错误则失败。请将快照保存在仓库外。
+
 ## 提交与审查
 
 1. 每个 PR 聚焦一个可审查结果，说明问题、变化、实际验证和已知限制。

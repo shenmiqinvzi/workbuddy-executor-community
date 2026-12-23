@@ -1,4 +1,10 @@
-# Agent Hub v0.7.0
+# WorkBuddy Executor 社区版 v0.9.0
+
+Windows 桌面新增隔离修改审查、确认采纳或放弃、重试清理、双执行器隔离派工、检查表单和项目模板。普通浏览器仍为只读。
+
+[版本说明与下载](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.0) · [社区版 Windows 安装](INSTALL_WINDOWS.md)
+
+## 上游 Agent Hub v0.7.0 发布记录（历史版本）
 
 不同项目可通过工作台、HTTP、JavaScript SDK、CLI 或统一 MCP 调用真实桌面 WorkBuddy，自动准备项目目录对应的原生会话，不必由 Codex 逐步指挥，也无需 Computer Use 或手动为每个项目新开聊天。
 
