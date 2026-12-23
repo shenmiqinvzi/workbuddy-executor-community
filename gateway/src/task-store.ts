@@ -15,6 +15,7 @@ import { RecoveryStore } from "./operation-recovery.js";
 import { NativeStopDeclarations } from "./native-stop-declaration.js";
 import { DshBindingStore } from "./dsh-bindings.js";
 import { WorkspaceProtection } from "./workspace-protection.js";
+import { assertNoPendingBaseline } from "./check-ledger.js";
 import { TaskWorktrees } from "./task-worktrees.js";
 
 export type TaskState = "queued" | "working" | "completed" | "blocked" | "failed" | "cancelled" | "needs_review" | "accepted";
@@ -448,6 +449,7 @@ export class TaskStore {
     return this.transaction(() => {
       const existing = this.get(task.taskId);
       if (existing) return { task: existing, created: false };
+      assertNoPendingBaseline(this.db, task.taskId);
       this.recoveries.assertOpen(task.taskId);
       this.worktrees.assertWorkspace(task.taskId, task.workspace);
       const now = task.createdAt ?? new Date().toISOString();
@@ -560,7 +562,10 @@ export class TaskStore {
     return this.transaction(() => {
       const now = task.createdAt ?? new Date().toISOString();
       this.recoveries.assertOpen(task.taskId);
-      if (!this.get(task.taskId)) this.worktrees.assertWorkspace(task.taskId, task.workspace);
+      if (!this.get(task.taskId)) {
+        assertNoPendingBaseline(this.db, task.taskId);
+        this.worktrees.assertWorkspace(task.taskId, task.workspace);
+      }
       // Same T2-R5 invariant as createOrGet: the winning creator writes the
       // initial revision in the same transaction; conflicting/existing rows
       // are returned untouched.

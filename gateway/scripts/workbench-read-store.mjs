@@ -102,7 +102,9 @@ export function openWorkbenchReadStore(file, options = {}) {
         if (columns.has('revision') || columns.has('contract_dispatch')) throw new Error('Contract storage is missing from a newer task schema.');
         return { state: 'absent' };
     };
-    store.reviews = { list(taskId) {
+    store.reviews = { comparisons(taskId) {
+        return reader(TaskReviews, { store }).comparisons(taskId);
+    }, list(taskId) {
         if (!has('task_review_records')) return [];
         return db.prepare("SELECT digest,body FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => {
             const value = JSON.parse(row.body);

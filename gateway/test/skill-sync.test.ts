@@ -138,7 +138,15 @@ function examplesIn(filename) {
       const parsed = JSON.parse(`{${trimmed}}`);
       return parsed.acceptanceCommands;
     }
-    if (trimmed.startsWith("{")) return [trimmed];
+    if (trimmed.startsWith("{")) {
+      const request = JSON.parse(trimmed);
+      if (request.stage === "before") {
+        assert.equal(request.workspace, request.spec.cwd);
+        assert.ok(request.taskId && request.operationId && request.checkId);
+        return [JSON.stringify(request.spec)];
+      }
+      return [trimmed];
+    }
     return [];
   }).filter(item => item.includes('"executable"'));
 }

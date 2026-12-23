@@ -50,6 +50,23 @@
 .attention-sentence {display:inline-block;margin:4px 0;padding:2px 6px;border-radius:4px;background:var(--border);font-size:12px;overflow-wrap:anywhere}
 .attention-declare .button {margin-top:12px;min-height:38px;padding:7px 13px}
 .attention-declare .button:disabled {opacity:.55;cursor:not-allowed}
+.check-comparisons {font-size:13px;overflow-wrap:anywhere}
+.comparison-check {margin-top:12px;padding:12px 0;border-top:1px solid var(--border)}
+.comparison-check h4 {display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0 0 10px;font-size:14px}
+.comparison-stages {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:6px}
+.comparison-stage {display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:var(--radius);background:var(--raised);font-size:12px}
+.comparison-stage strong {font-size:14px}
+.comparison-stage summary {cursor:pointer;color:var(--accent);padding:4px 0}
+.comparison-delta {margin-top:10px}
+.comparison-table {max-height:22rem;overflow:auto}
+.comparison-delta table {width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}
+.comparison-delta th,.comparison-delta td {text-align:left;vertical-align:top;padding:6px 4px;border-bottom:1px solid var(--rule)}
+.comparison-delta thead th {position:sticky;top:0;color:var(--muted);background:var(--surface)}
+.comparison-delta th:first-child {width:38%}
+.comparison-delta small {display:block;color:var(--muted);font-size:11px;font-weight:400}
+.comparison-ok {color:var(--positive)}
+.comparison-issue {color:var(--warning);font-weight:600}
+.comparison-follow-up {margin-top:10px;white-space:pre-wrap}
 @media (max-width:760px) {.attention-fact {grid-template-columns:1fr;gap:2px}.attention-fact-label {font-size:12px}.task-control-observe {margin-left:0}.task-control-actions {gap:8px}}
 
 

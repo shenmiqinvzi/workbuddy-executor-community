@@ -6,10 +6,14 @@ import type { TaskStore, StoredTask } from "./task-store.js";
 import type { Config } from "./config.js";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest, type OperationOptions } from "./operation-admission.js";
-import { RunJournal, hasNativeStopEvidence } from "./run-journal.js";
+import { RunJournal, hasNativeStopEvidence, writePrivateJson } from "./run-journal.js";
 import { readTaskProjection } from "./task-view-reader.js";
 import { readValidationEvidence, verifyValidationEvidence } from "./worker-result.js";
 import { runBounded, type CommandSpec } from "./bounded-command.js";
+import { captureCheckFingerprint } from "./check-fingerprint.js";
+import { executeInCopy } from "./check-copy.js";
+import { observeResult, requireCoverage, unavailable } from "./check-comparison.js";
+import { baseline, comparisons, lookupStage, prepareLedger, saveStage } from "./check-ledger.js";
 import type { TaskViewCheckResult } from "./task-view.js";
 
 export type CheckStatus = "passed" | "failed" | "unknown" | "not_applicable" | "checker_error";
@@ -35,7 +39,7 @@ export interface ReviewRecord {
 interface Binding { digest: string; agreement: ReviewRecord["agreement"]; scopeDigest: string | null; evidenceDigest: string }
 interface Batch { id: string; taskId: string; attemptId: string; runsDir: string; binding: Binding; checks: ReviewCheck[] }
 interface Inspection { id: string; taskId: string; attemptId: string; bindingDigest: string; note: string; files: Record<string, string>; actor: "independent_reviewer"; channel: "trusted_local_coordinator" }
-interface CommandRecord { id: string; taskId: string; attemptId: string; checkId: string; inventoryDigest: string; status: CheckStatus; path: string; sha256: string }
+interface CommandRecord { id: string; taskId: string; attemptId: string; checkId: string; inventoryDigest: string; status: CheckStatus; path: string; sha256: string; stageId?: string }
 /** The fields of a saved command record the panel may show. Optional because a
  * stored record written by an older build may not carry them all. */
 interface CommandRecordBody { exitCode?: number; reason?: string; cleanupConfirmed?: boolean; processStarted?: boolean; stdout?: string; stderr?: string; after?: Record<string, string> }
@@ -75,6 +79,12 @@ export class TaskReviews {
     return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => this.read<ReviewRecord>(String(row.id), taskId, "review"));
   }
   get(taskId: string, reviewId: string) { return this.read<ReviewRecord>(reviewId, taskId, "review"); }
+  comparisons(taskId: string) {
+    const task = this.store.get(taskId);
+    if (!task?.attemptId || !task.submissionHash) return [];
+    const checkIds = this.terms(task).checks.filter(check => check.kind === "command").map(check => check.id);
+    return comparisons(this.db, "gateway", { taskId, workspace: task.workspace, attemptId: task.attemptId, checkIds });
+  }
   /**
    * Read-only view of the independent command records saved for a task. Nothing
    * here verifies or re-runs anything: it reports what a stored record says and
@@ -228,7 +238,7 @@ export class TaskReviews {
       const checks = [this.check("$provenance", "provenance", task, "passed", ["authenticated_report", "native_stop"], { evidence: binding.evidenceDigest }, "Authenticated current report and explicit native stop verified"),
         this.check("$scope", "scope", task, scope.status, ["workspace_inventory"], { baseline: scope.baselineDigest, inventory: scope.inventoryDigest ?? "unknown" }, scopeNote)];
       for (const required of this.terms(task).checks.filter(check => check.kind === "command")) {
-        const records: Array<{ path: string; sha256: string; status?: CheckStatus; inventoryDigest?: string }> = [];
+        const records: CommandRecord[] = [];
         for (const row of this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='command' ORDER BY rowid DESC").all(task.taskId)) {
           const record = this.read<CommandRecord>(String(row.id), task.taskId, "command");
           if (record.attemptId === task.attemptId && record.checkId === required.id) records.push(record);
@@ -244,14 +254,23 @@ export class TaskReviews {
               if (this.fileHash(record.path) !== record.sha256) return fail("REVIEW_STALE", "Independent command evidence changed.");
               result = this.check(required.id, "command", task, record.status, [record.path], { [record.path]: record.sha256 }, "Independent checker outcome; no worker failure or budget change inferred"); break;
             }
+            if (record.stageId) {
+              const stage = lookupStage(this.db, "gateway", { taskId: task.taskId, checkId: required.id, attemptId: task.attemptId!, stage: "after" });
+              if (stage?.id !== record.stageId || stage.status !== "passed" || stage.evidenceRef !== record.path)
+                return fail("REVIEW_STALE", "Independent command outputs no longer match the latest observation.");
+            }
             verifyValidationEvidence(this.config(runsDir), task.attemptId!, [record]);
             const command = JSON.parse(fs.readFileSync(record.path, "utf8"));
-            if (!this.matches(required.definition, command)) continue;
+            if (!this.matches(required.definition, command)) return fail("REVIEW_STALE", "The latest check definition changed.");
             if (!Object.keys(command.after ?? {}).length) return fail("REVIEW_EVIDENCE_INVALID", "A command must fingerprint its actual inputs.");
             for (const output of [command.stdout, command.stderr]) if (typeof output !== "string" || path.dirname(output) !== path.dirname(record.path)) return fail("REVIEW_EVIDENCE_INVALID", "Command output does not belong to the command directory.");
             const hashes = { ...command.after, [record.path]: record.sha256, [command.stdout]: this.fileHash(command.stdout), [command.stderr]: this.fileHash(command.stderr) };
+            if (record.stageId && typeof command.copyRecord === "string") {
+              if (path.dirname(command.copyRecord) !== path.dirname(record.path)) return fail("REVIEW_STALE", "Copy evidence is outside the command directory.");
+              hashes[command.copyRecord] = this.fileHash(command.copyRecord);
+            }
             result = this.check(required.id, "command", task, "passed", [record.path], hashes, "Original command, source hashes, output and cleanup verified"); break;
-          } catch { result = this.check(required.id, "command", task, "checker_error", [record.path], {}, "Command evidence verification failed; no worker failure was inferred"); }
+          } catch { result = this.check(required.id, "command", task, "checker_error", [record.path], {}, "Command evidence verification failed; no worker failure was inferred"); break; }
         }
         checks.push(result);
       }
@@ -286,15 +305,52 @@ export class TaskReviews {
       if (!Array.isArray(spec.inputs) || !spec.inputs.length) return fail("COMMAND_SPEC_REQUIRED", "Explicit command inputs are required.");
       for (const file of spec.inputs) this.store.workspaceProtection.authorizePath(task.taskId, task.attemptId!, path.resolve(spec.cwd, file), "read");
       const guard = this.store.workspaceProtection.guard(task.taskId);
-      this.store.operations.reviewCommandBoundary(operation.operationId);
-      const result = await runBounded(spec, path.join(runsDir, task.attemptId!, "commands"));
+      const key = { taskId: task.taskId, attemptId: task.attemptId!, checkId: check.id, stage: "after" as const };
+      const directory = path.join(runsDir, task.attemptId!, "commands");
+      const before = baseline(this.db, "gateway", task.taskId, check.id, task.workspace!);
+      const fingerprint = (() => {
+        try { return captureCheckFingerprint(spec, task.workspace!); } catch { return null; }
+      })();
+      // Record a failure even when no process could start: an earlier pass
+      // must not become the latest result of this check.
+      if (!fingerprint) {
+        const stage = unavailable(key, "检查命令未能启动，请核对程序、工作目录、输入和运行环境。");
+        const file = path.join(directory, stage.id + ".json");
+        fs.mkdirSync(directory, { recursive: true });
+        writePrivateJson(file, { processStarted: false, cleanupConfirmed: true, reason: stage.reason });
+        stage.evidenceRef = file;
+        stage.hashes[file] = this.fileHash(file);
+        const record: CommandRecord = { ...key, id: id("command"), stageId: stage.id, status: "checker_error",
+          path: file, sha256: stage.hashes[file]!, inventoryDigest: crypto.createHash("sha256").update(JSON.stringify(guard.inventory)).digest("hex") };
+        this.store.atomic(() => {
+          this.store.operations.assertTaskVersion(operation);
+          prepareLedger(this.db);
+          saveStage(this.db, "gateway", stage);
+          this.save(record.id, task.taskId, "command", record);
+          this.changed(task, "independent_command_recorded", { evidenceId: record.id, status: record.status }, "program");
+        });
+        return { ok: true, evidenceId: record.id, status: record.status, exitCode: null, cleanupConfirmed: true,
+          reason: stage.reason, revision: this.store.get(task.taskId)!.revision! };
+      }
+      const start = () => this.store.operations.reviewCommandBoundary(operation.operationId);
+      let result: Awaited<ReturnType<typeof runBounded>>;
+      if (before && before.status !== "not_run") {
+        result = await executeInCopy(fingerprint, spec, directory, start);
+      } else {
+        start();
+        result = await runBounded(spec, directory);
+      }
       this.store.operations.assertTaskVersion(operation);
       this.store.workspaceProtection.assertGuard(guard);
-      const status: CheckStatus = !result.cleanupConfirmed ? "checker_error" : result.exitCode === 0 ? "passed" : "failed";
+      const stage = requireCoverage(before, observeResult(key, fingerprint, result));
+      const status: CheckStatus = stage.status === "not_run" ? "unknown" : stage.status;
       const verified = status === "passed" ? readValidationEvidence(this.config(runsDir), task.attemptId!, [result.record])[0]! : { path: result.record, sha256: this.fileHash(result.record) };
-      const record: CommandRecord = { id: id("command"), taskId: task.taskId, attemptId: task.attemptId!, checkId: check.id,
+      const record: CommandRecord = { id: id("command"), stageId: stage.id, taskId: task.taskId, attemptId: task.attemptId!, checkId: check.id,
         inventoryDigest: crypto.createHash("sha256").update(JSON.stringify(guard.inventory)).digest("hex"), status, ...verified };
-      this.store.atomic(() => { this.store.operations.assertTaskVersion(operation); this.save(record.id, task.taskId, "command", record); this.changed(task, "independent_command_recorded", { evidenceId: record.id, status }, "program");
+      this.store.atomic(() => { this.store.operations.assertTaskVersion(operation);
+        prepareLedger(this.db);
+        saveStage(this.db, "gateway", stage);
+        this.save(record.id, task.taskId, "command", record); this.changed(task, "independent_command_recorded", { evidenceId: record.id, status }, "program");
         const measured = TaskReviews.outputSizes(result);
         this.publishCallFact(task, `review-call:command:${record.id}`, { checkId: check.id, kind: "command", status, occurredAt: new Date().toISOString(), durationSeconds: measured.durationSeconds, bytes: measured.bytes }); });
       return { ok: result.cleanupConfirmed, evidenceId: record.id, status, exitCode: result.exitCode, cleanupConfirmed: result.cleanupConfirmed, reason: result.reason, revision: this.store.get(task.taskId)!.revision! };

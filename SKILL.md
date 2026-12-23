@@ -30,6 +30,9 @@ description: 将适合的本地开发、修复、测试及资料整理交给桌�
 
 ## 4. 验收与返工
 
+- 支持阶段对照的开发版可以在派工前，按已授权的五字段命令使用 `node dist/check-cli.js gateway --run-copy request.json` 保存基线。先核对任务编号、目录、检查编号和命令。仅运行信任的命令，临时副本不提供进程隔离。未同意运行时用 `--skip` 记录原因。命令请求及阶段说明见[派工与审查](references/dispatch.md#三阶段检查)。
+- 工作台按用例显示修改前后的变化。缺少基线、脚本变化、用例消失或环境不可比时避免归因。只有当前轮独立命令能满足本轮检查。用户明确采纳后才可按原回执另行复测，异常保留决定和证据，不重复写回或回滚。
+
 - 仅 needs_review、当前轮已认证报告及原生停止同时成立才开始验收。独立核对增量和约定。必要时用 run_review_command 执行原约定的命令。用 check_task 保存服务端检查批次，record_inspection 保存文件检查，review_task 保存不可变 reviewId，然后用 accept_task 提交当前 operationId、revision 和 attempt。必需检查未知或失败时不得接受。命令项必须是五键 JSON CommandSpec，精确工作区路径及非空 inputs 按 [派工与审查](references/dispatch.md#命令规格与审查记录的版本绑定)。
 
 ```json

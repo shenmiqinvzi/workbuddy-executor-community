@@ -3,6 +3,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sameDshSelection, type DshSelection } from "./dsh-client.js";
 import type { DeepSeekEvent, DeepSeekRequestModelEvidence } from "./deepseek-client.js";
+import { comparisons } from "./check-ledger.js";
+import { checkDshStages, runDshStage } from "./check-stages.js";
 
 export type DeepSeekTaskState = "queued" | "working" | "blocked" | "failed" | "cancelled" | "needs_review" | "accepted";
 export interface DeepSeekTask {
@@ -43,6 +45,13 @@ export class DeepSeekStore {
       CREATE TABLE IF NOT EXISTS deepseek_events(attempt_id TEXT NOT NULL, seq INTEGER NOT NULL, raw_json TEXT NOT NULL, PRIMARY KEY(attempt_id,seq));`);
   }
   close() { this.db.close(); }
+  checkComparisons(task: DeepSeekTask) {
+    const checkIds = task.acceptanceCommands.map((_, index) => "check-" + (index + 1));
+    return comparisons(this.db, "dsh", { taskId: task.taskId, workspace: task.workspace, attemptId: task.attemptId, checkIds });
+  }
+  runCheckStage(runs: string, input: Parameters<typeof runDshStage>[2], mode: Parameters<typeof runDshStage>[3]) {
+    return runDshStage(this.db, runs, input, mode);
+  }
   hasOpenRun(hostId: string, sessionId: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM deepseek_tasks WHERE host_id=? AND session_id=? AND run_open=1 LIMIT 1").get(hostId, sessionId);
   }
@@ -88,6 +97,7 @@ export class DeepSeekStore {
       const conflict = this.db.prepare("SELECT task_id FROM deepseek_tasks WHERE host_id=? AND session_id=? AND run_open=1 AND task_id<>?").get(task.hostId, task.sessionId, task.taskId) as { task_id: string } | undefined;
       if (conflict) throw new Error(`Harness session already has active task ${conflict.task_id}`);
       if (this.db.prepare("SELECT attempt_id FROM deepseek_attempts WHERE attempt_id=?").get(task.attemptId)) throw new Error("Attempt identity already exists");
+      checkDshStages(this.db, task, "send");
       this.write(task, feedback);
       return { created: true, task };
     });
@@ -193,6 +203,7 @@ export class DeepSeekStore {
           task.modelEvidence.sessionId !== task.sessionId || !sameDshSelection(task.modelEvidence, task.expectedSelection))) {
         throw new Error("Acceptance requires verified model evidence for this attempt");
       }
+      checkDshStages(this.db, task, "accept");
       const next: DeepSeekTask = { ...task, state: "accepted", reviewNote: note, reviewedAt: new Date().toISOString(), evidence, artifacts: [...new Set([...task.artifacts, ...artifacts])], updatedAt: new Date().toISOString() };
       this.write(next); return next;
     });

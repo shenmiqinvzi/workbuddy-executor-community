@@ -4,7 +4,7 @@ import { HttpSource } from './http-source.mjs';
 import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
 import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
-import { renderControlUnavailable, renderDesktopControls } from './controls.mjs';
+import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls } from './controls.mjs';
 import { mountWorktrees } from './worktrees.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
@@ -359,6 +359,7 @@ function renderDetail() {
     const view = record.view, info = stateInfo(record), number = view.attempt.number ?? '—', limit = view.attempt.limit ?? '—';
     el.append(h('div', { class: 'detail-context' }, icon('folder'), workspaceName(record), ' / ', h('span', { class: 'executor-badge', 'data-executor': executorKey(record) }, executorName(record)), record.presentation.model ? [' / ', h('span', { class: 'model-badge' }, record.presentation.model)] : null, ` / 第 ${number} 轮`), h('div', { class: 'detail-heading' }, h('h2', { id: 'detail-title', tabindex: '-1' }, taskName(record))), h('div', { class: 'detail-status' }, status(record)), h('p', { class: 'detail-description' }, info.description));
     if (record.presentation.blockingReason) el.append(h('p', { class: 'notice' }, '已存提示：', record.presentation.blockingReason));
+    if (hasRetestProblem(record)) el.append(h('p', { class: 'notice' }, '已采纳，但复测异常或证据不足。请在“检查与审查”核对原因及证据。'));
     el.append(h('div', { class: 'proofs', 'aria-label': '交付凭证，三个事实分别记录' }, proofs(record).map((proof, i) => h('div', { class: 'proof' }, h('div', { class: 'proof-label' }, icon(['file', 'circle', 'check'][i]), proof.label), h('div', { class: 'proof-value' + (proof.confirmed ? ' confirmed' : '') }, proof.value), h('div', { class: 'proof-detail' }, proof.detail)))));
     if (state.source.kind === 'live') {
         const refresh = async id => { linkedTask = id; await refreshTasks(); };
@@ -397,6 +398,8 @@ function renderDetail() {
 function activateTab(tab) { state.tab = tab; renderDetail(); if (tab === 'events' && !state.eventsLoaded && !state.eventsBusy)
     loadEvents(); }
 function renderChecks(panel, record) {
+    const comparison = renderCheckComparisons(record);
+    if (comparison) panel.append(comparison);
     const review = currentReview(record);
     if (!review) {
         panel.append(empty('尚无本轮独立审查记录', '保留执行报告的自报来源，不以它代替独立检查。历史已验收状态也不补造 T6 审查。'));

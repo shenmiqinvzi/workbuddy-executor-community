@@ -1,9 +1,108 @@
 import {desktopRequest} from './dispatch.mjs';
-import {currentReview} from './model.mjs';
+import {CHECKS, currentReview, formatTime} from './model.mjs';
 
 const labels={cancel:'请求停止',rework:'提交返工',review:'开始独立审查',accept:'确认验收'};
 const messages={requested:'操作已登记，正在启动。',started:'操作已启动，结果待确认；可更新原任务状态。',outcome_unknown:'结果尚未明确。请更新原任务状态，勿重复提交。',rejected:'操作未通过当前状态核验，请刷新后重新核对。'};
 const el=(tag,props={},...children)=>{const node=document.createElement(tag);for(const [key,value] of Object.entries(props)){if(key.startsWith('on'))node.addEventListener(key.slice(2),value);else if(key==='class')node.className=value;else if(key==='hidden')node.hidden=Boolean(value);else if(key==='disabled')node.disabled=Boolean(value);else node.setAttribute(key,String(value));}for(const child of children.flat())if(child!==null&&child!==undefined)node.append(child instanceof Node?child:document.createTextNode(String(child)));return node;};
+
+const stageLabels = {...CHECKS, not_run: '未运行'};
+const caseLabels = {passed: '通过', failed: '失败', skipped: '跳过'};
+const changeLabels = {
+    passed: '持续通过', persistent_failure: '持续失败', fixed: '已修复', regression: '新增回归',
+    missing: '用例缺失', added: '新增用例', unknown: '无法判定'
+};
+const label = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : '未知';
+const comparisonRows = record => Array.isArray(record?.checkComparisons)
+    ? record.checkComparisons.filter(row => typeof row?.checkId === 'string') : [];
+
+function retestProblem(row) {
+    if (row.adoption !== 'adopted') return false;
+    return row.adopted?.status !== 'passed' || row.postChanges?.comparable !== true ||
+        !Array.isArray(row.postChanges.cases) || row.postChanges.cases.some(item => ['regression', 'missing', 'unknown'].includes(item?.change));
+}
+
+export function hasRetestProblem(record) {
+    return comparisonRows(record).some(retestProblem);
+}
+
+function comparisonStage(title, stage, absent) {
+    const cell = el('div', {class: 'comparison-stage'}, el('span', {class: 'muted'}, title));
+    if (!stage) {
+        cell.append(el('strong', {}, absent));
+        return cell;
+    }
+    const format = label({tap: 'TAP', junit: 'JUnit', exit: '仅退出码'}, stage.format);
+    const count = stage.format !== 'exit' && stage.total > 0 ? ' · ' + stage.passed + '/' + stage.total : '';
+    const exit = stage.exitCode == null ? '无退出码' : '退出码 ' + stage.exitCode;
+    cell.append(
+        el('strong', {class: stage.status === 'passed' ? 'comparison-ok' : 'comparison-issue'}, label(stageLabels, stage.status) + count),
+        el('span', {class: 'muted'}, format + ' · ' + exit),
+        el('span', {class: 'muted', title: stage.checkedAt}, formatTime(stage.checkedAt))
+    );
+    if (stage.reason) cell.append(el('span', {class: 'comparison-issue'}, stage.reason));
+    cell.append(el('details', {}, el('summary', {}, '记录与证据'), el('div', {}, '记录 ', stage.id),
+        el('div', {}, '证据引用 ', stage.evidenceRef || '未提供'),
+        stage.codeVersion ? el('div', {}, '代码版本 ', stage.codeVersion) : null,
+        stage.commandHash ? el('div', {}, '命令摘要 ', stage.commandHash) : null));
+    return cell;
+}
+
+function comparisonDelta(delta, from, to) {
+    const area = el('div', {class: 'comparison-delta'});
+    const comparable = delta?.comparable === true;
+    const cases = Array.isArray(delta?.cases) ? delta.cases.filter(item => item?.name != null) : [];
+    if (!comparable || delta.reason || !cases.length) {
+        const reason = delta?.reason || (comparable ? '仅比较整条命令，无逐项用例记录。' : '对照证据不足。');
+        area.append(el('p', {class: comparable ? 'muted' : 'comparison-issue'},
+            from + ' → ' + to + (comparable ? ' · ' : ' · 不可比 · '), reason));
+    }
+    if (cases.length) {
+        const status = value => value == null ? '无记录' : label(caseLabels, value);
+        const names = new Set(), repeated = new Set();
+        for (const item of cases) {
+            if (names.has(item.name)) repeated.add(item.name);
+            names.add(item.name);
+        }
+        const rows = cases.map(item => {
+            // Keep observations visible when the baseline, runner or environment differs.
+            const change = comparable || ['missing', 'added'].includes(item.change) ? item.change : 'unknown';
+            const tone = ['fixed', 'passed'].includes(change) ? 'comparison-ok' : change === 'added' ? '' : 'comparison-issue';
+            return el('tr', {},
+                el('th', {scope: 'row', title: item.id}, item.name, repeated.has(item.name) ? el('small', {}, item.id) : null),
+                el('td', {}, status(item.before)), el('td', {}, status(item.after)),
+                el('td', {class: tone}, label(changeLabels, change)));
+        });
+        area.append(el('div', {class: 'comparison-table'}, el('table', {'aria-label': from + '与' + to + '用例对照'},
+            el('thead', {}, el('tr', {}, ['用例', from, to, '变化'].map(title => el('th', {scope: 'col'}, title)))),
+            el('tbody', {}, rows))));
+    }
+    return area;
+}
+
+// Diagnostic snapshots stay separate from the current review and desktop permissions.
+export function renderCheckComparisons(record) {
+    const rows = comparisonRows(record);
+    if (!rows.length) return null;
+    const adoption = {not_applicable: '不适用', pending: '待采纳', adopted: '已采纳', discarded: '已丢弃'};
+    return el('section', {class: 'section check-comparisons', 'aria-label': '三阶段检查对照'},
+        el('div', {class: 'section-title'}, el('h3', {}, '三阶段检查对照'), el('small', {}, '只读')),
+        el('p', {class: 'muted'}, '仅用于诊断。必需项以本轮修改后的独立检查为准。'),
+        rows.map(row => {
+            const adopted = row.adoption === 'adopted';
+            const problem = retestProblem(row);
+            const absent = adopted ? '缺少复测记录' : label(adoption, row.adoption);
+            return el('article', {class: 'comparison-check'},
+                el('h4', {}, '检查 ', row.checkId, adopted ? el('span', {class: problem ? 'comparison-issue' : ''},
+                    problem ? '已采纳 · 复测异常或证据不足' : '已采纳') : null),
+                el('div', {class: 'comparison-stages'},
+                    comparisonStage('修改前', row.before, '缺少基线'),
+                    comparisonStage('修改后', row.after, '缺少本轮记录'),
+                    comparisonStage('采纳后', adopted ? row.adopted : null, absent)),
+                comparisonDelta(row.changes, '修改前', '修改后'),
+                adopted ? comparisonDelta(row.postChanges, '修改后', '采纳后') : null,
+                row.followUp ? el('p', {class: 'comparison-follow-up'}, el('strong', {}, '后续建议 '), row.followUp) : null);
+        }));
+}
 
 export function controlCandidates(record) {
     const view=record?.view, attempt=view?.attempt, review=currentReview(record), state=view?.businessState;
@@ -32,7 +131,6 @@ function capacityNote(capacity,taskId){
     return{code:'capacity_occupied_other',text:`执行容量同一时间只允许一项任务，当前由任务 ${occupant.taskId} 占用；这不表示本条任务仍在运行。`};
 }
 
-const CHECKS={failed:'未通过',unknown:'未知',not_applicable:'不适用',checker_error:'检查器错误'};
 /** A review that exists but cannot carry an acceptance is a different fact
  * from a missing review, and both differ from a review of an older revision.
  * The text names which one it is; nothing is inferred from an absent record. */

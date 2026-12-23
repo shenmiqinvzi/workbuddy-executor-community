@@ -123,3 +123,30 @@ node scripts/deepseek-call.mjs deepseek_list_models
 - 同一首轮记录的 MCP JSON 返回量：原始 `full` 为334536字节，`evidence` 为9873字节；两者使用相同80条事件上限。这是返回体积测量，不代表整个任务的 token 节省比例。
 
 当前构建、Skill 校验、项目127项测试和插件26项测试全部通过。回归用例覆盖上述两处已复现问题、新验收列表非空约束及真实 MCP 证据视图；未扩大为网页或复杂长任务验证。测试成果和原始执行历史仅保留本机。
+
+## 独立 DSH 对照检查
+
+使用候选网关的 `dist/check-cli.js`。`DEEPSEEK_DB_FILE` 必须指向与原 MCP 一致的绝对路径。请求文件放在项目之外，仅交给本地命令。先核对本次模型、命令和执行范围。
+
+```json
+{
+  "taskId": "task-example",
+  "stage": "before",
+  "checkId": "check-1",
+  "operationId": "baseline-example",
+  "workspace": "<本次实际工作区>",
+  "spec": {
+    "executable": "<node 的绝对路径>",
+    "args": ["--test", "--test-reporter=tap", "checks/acceptance.test.mjs"],
+    "cwd": "<本次实际工作区>",
+    "timeoutSeconds": 30,
+    "inputs": ["src/paid-summary.mjs", "checks/acceptance.test.mjs"]
+  }
+}
+```
+
+派工前运行 `node dist/check-cli.js dsh --run-copy request.json`。将示例换成本次已确认的值，`spec` 要与派工时的五字段命令一致。按 `acceptanceCommands` 的顺序使用 `check-1`、`check-2` 等。未允许执行时用 `--skip` 记录原因。副本以外仍受本机进程权限影响，只运行可信命令。
+
+本轮到达 `needs_review` 且已停止后，`stage` 改成 `after`，新增本轮 `attemptId`，为本次检查指定新 `operationId`，其他字段不变，再运行相同命令。退出码 0 为通过，1 为检查失败，2 为未执行、操作错误或证据不足。同一操作可重复查询，不能用新编号重复未知操作。通过 `deepseek_get_task` 的 `evidence` 或 `full` 查看 `checkComparisons`。独立 DSH 不执行项目采纳。
+
+已登记任一阶段的任务要求当前轮全部命令独立通过。验收时重新核对输入、环境、程序和输出证据。未登记阶段的旧流程保留由协调者独立检查后登记验收的方式。

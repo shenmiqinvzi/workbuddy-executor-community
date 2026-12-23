@@ -270,3 +270,29 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 一次审查的 revision 变化是单向的：`send_task`/`continue_task` 定下检查项（revision 1，返工加一）→ `run_review_command` 或 check_task 执行并登记**命令记录**（不改 revision，但记录与本次 attempt 绑定）→ `record_inspection` 记语义检查（同样不改 revision）→ `review_task` 出不可变 reviewId（绑定当时的 revision/attempt）→ `accept_task` 只认这个 reviewId 与当前 revision/attempt。任何一步之后 revision 或 attempt 变了，之前那份 review 就作废，要重新走。
 
 写成裸命令（如 `node -p "..."`）现在会在派工时被拒（`COMMAND_SPEC_REQUIRED`，附出错位置、原因与可复制示例），不会发出任何原生请求；只有历史上已按自由文本落库的检查项仍保留可读记录、永远判 `unknown`，accept 时会以 `CHECKS_REQUIRED` 拒绝——`unknown` 与 `failed` 一样不可接受。`inputs` 不能为空、`cwd` 必须在工作区内、路径用正斜杠。原约定为精确 JSON CommandSpec 时可显式调用 run_review_command 复核，由网关自己执行并登记独立记录，不调用模型。详情见 [派工与审查示例](dispatch.md)。需要修正且确认原生停止后，沿原任务 continue_task，保留会话与失败历史；默认首次加两轮返工，不换键绕过限制。超时的认证迟到报告可供审查，任务仍是 blocked，不能直接验收。
+
+## 三阶段检查
+
+在含 `dist/check-cli.js` 的开发版网关目录操作。只为已经确认范围及命令的任务运行。请求文件保存在项目外，使用相同的任务库和运行目录。派工前按任务草稿写入以下字段，工作目录、程序、任务编号、操作编号及检查编号均替换为实际值。把 `spec` 对应的五字段 JSON 作为同一项命令约定。
+
+```json
+{
+  "stage": "before",
+  "taskId": "task-example",
+  "operationId": "baseline-example",
+  "checkId": "check-1",
+  "workspace": "<工作区绝对路径>",
+  "spec": {
+    "executable": "<node>",
+    "args": ["--test", "--test-reporter=tap", "checks/acceptance.test.mjs"],
+    "cwd": "<工作区绝对路径>",
+    "timeoutSeconds": 30,
+    "inputs": ["src/paid-summary.mjs", "checks/acceptance.test.mjs"]
+  }
+}
+```
+
+1. 有授权时运行 `node dist/check-cli.js gateway --run-copy request.json`。无授权时用 `--skip` 只记未执行。桌面草稿按原列表位置使用 `check-1` 等编号，契约使用原检查编号。非契约命令按位置使用 `legacy-command-1` 等编号。隔离派工以准备好的隔离工作区为准。
+2. 本轮原生停止后，用原有 `workbuddy_run_review_command` 或桌面审查执行原命令，按操作回执更新任务版本。登记过修改前检查时，修改后检查也使用同样规则创建临时副本。对照会出现在检查与审查页。只读查看不能启动命令。TAP、JUnit 解析失败时核查证据。只有退出码的命令不判断用例变化。
+3. 采纳复测需要用户已明确决定采纳，任务已验收，且回执来自支持来源核验的版本。`stage` 用 `adopted`，加上当前 `attemptId` 和采纳回执的 `previewId`。改用新操作编号，`workspace` 指向原项目，保留原隔离命令 `spec`，由网关验证并映射到原项目副本。重复查询使用同一操作编号和内容。失败时保留采纳决定，人工检查后续修复草稿。
+4. 额外阶段在临时副本运行，跳过 Git 控制目录，拒绝链接及过大项目。副本不会隔离网络、外部路径或程序权限，只运行已核对的可信命令。显式列出动态依赖。CLI 退出码 0 表示通过，1 表示检查失败，2 表示未运行、证据不足或操作错误。基线失败可用于对照，不会代替本轮验收。

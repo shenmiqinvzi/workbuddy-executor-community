@@ -35,6 +35,8 @@ Codex 负责派工、必要核对和返工；DeepSeek Harness 的原生会话使
 
 ## 核对与交付
 
+支持阶段对照的开发版可以在派工前对已授权的原命令运行 `node dist/check-cli.js dsh --run-copy request.json`，在项目副本保存基线。未授权的阶段用 `--skip` 留下记录。只执行信任的命令，副本不限制进程访问。启用对照后，本轮停止并进入 `needs_review` 时，在同一任务库按原命令逐项运行 `after`，用 `deepseek_get_task` 的 `evidence` 查看 `checkComparisons`。只有本轮各项独立通过且输入及证据仍匹配，才能登记验收。缺少基线只说明无法比较。未使用对照的历史任务沿用原验收方式。
+
 1. 核对新任务的 `expectedSelection` 与本次请求的 `modelEvidence`。记录缺失或不符时不得验收。用 `deepseek_get_task(detail: "evidence")` 查看精简执行证据，核对 Host、sessionId、attemptId、工具调用和当前轮次结束；只用当前请求关联的结果判断完成。字段标记截断或有具体排查需要时再读 `detail: "full"`，不要将其中系统提示、推理流和私人历史贴回聊天。
 2. 按任务读必要的实际成果：小文件看内容，代码看相关 diff 与测试，事实查询核对关键来源。简短回报和文件非空不能代替内容验收。
 3. 不合格用 `deepseek_continue_task` 集中列出问题及改好标准，保留原目标、会话、模型绑定与修改范围。历史任务没有绑定时，首次续派要传入用户已确认的 `expectedSelection`。验收标准默认追加；要求明确改变且与旧标准冲突时，使用 `acceptanceMode: "replace"` 并给出完整、非空的新 `acceptanceCommands`，避免同时要求旧值与新值。等新轮次结束再核对。

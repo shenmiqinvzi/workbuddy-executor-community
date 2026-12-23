@@ -14,9 +14,14 @@ import { DesktopQueue } from "../../src/desktop-queue.js";
 import { SelectedModelClient } from "./selected-model-client.js";
 import type { Config } from "../../src/config.js";
 import { RunJournal } from "../../src/run-journal.js";
+import type { CommandSpec } from "../../src/bounded-command.js";
 
 /** Synthetic native adapters only. Actual temp files, Git, SQLite and report authentication. */
-export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: { semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean } = {}) {
+export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: {
+  semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean;
+  commandSpec?: (workspace: string) => CommandSpec;
+  beforeSend?: (store: TaskStore, workspace: string, command: CommandSpec, runs: string) => Promise<void>;
+} = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "t6-review-"))), original = path.join(root, "project"), runs = path.join(root, "runs");
   let workspace = original;
   fs.mkdirSync(workspace); fs.mkdirSync(path.join(workspace, "src"));
@@ -33,6 +38,7 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
     apiBaseUrl: "https://synthetic.invalid", tokenFile: path.join(root, "unused.json"), oauthRedirectUri: "http://127.0.0.1", oauthPort: 8787,
     oauthScopes: "", requestTimeoutMs: 1000, cliElectronPath: process.execPath, cliScriptPath: "unused", cliPermissionMode: "deny", acpPermissionMode: "deny", gatewayUrl: "http://127.0.0.1:1" };
   let store = new TaskStore(config.dbFile);
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
   if (options.isolated) {
     workspace = store.worktrees.prepare("task", original).workspace;
     source = path.join(workspace, "src", "input.js");
@@ -55,14 +61,14 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
   };
   const dsh = new DshTaskCoordinator(store, client, runs), service = new TaskApplicationService(wb, 3, runs, dsh);
   store.collaboration.registerWorkspace("project", workspace, "Synthetic review project");
-  const command = { executable: process.execPath, args: ["-e", `process.stdout.write('independent verification\\n');process.exit(${options.commandExitCode ?? 0})`], cwd: workspace, timeoutSeconds: 10, inputs: [source] };
-  const requiredChecks = [...(options.semantic ? [{ id: "behavior", kind: "semantic", definition: "Preserve the requested behavior" }] : []), ...(options.command ? [{ id: "test", kind: "command", definition: JSON.stringify(command) }] : [])];
+  const command = options.commandSpec?.(workspace) ?? { executable: process.execPath, args: ["-e", `process.stdout.write('independent verification\\n');process.exit(${options.commandExitCode ?? 0})`], cwd: workspace, timeoutSeconds: 10, inputs: [source] };
+  const requiredChecks = [...(options.semantic ? [{ id: "behavior", kind: "semantic", definition: "Preserve the requested behavior" }] : []), ...(options.command || options.commandSpec ? [{ id: "test", kind: "command", definition: JSON.stringify(command) }] : [])];
   const proposal = { schemaVersion: "workbuddy-executor/vnext-2", taskId: "task", workspaceId: "project", title: "Independent review", objective: "Verify the real files using synthetic native delivery", execution, timeoutSeconds: 600, maxAttempts: 3, scope: { allowedChanges: ["src/**"], permittedMetadata: [] }, requiredChecks, collaboration: { planId: "pending", expectedPlanRevision: "pending" } };
   const plan = service.createCollaborationPlan(proposal, { mode: "manual", reason: "Synthetic fixture only" });
   service.authorizeCollaborationPlan(plan.planId, plan.revision, "synthetic-user");
   const contract = { ...proposal, collaboration: { planId: plan.planId, expectedPlanRevision: plan.revision } };
+  await options.beforeSend?.(store, workspace, command, runs);
   await service.send({ taskId: "task", objective: contract.objective, contract, sessionId: "session" });
-  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
   const current = () => store.get("task")!;
   const op = () => ({ taskId: "task", operationId: crypto.randomUUID(), expectedRevision: current().revision!, expectedAttemptId: current().attemptId! });
   async function finish(stopped = true, validationRecords?: Array<{ path: string; sha256: string }>, edit?: () => void) {

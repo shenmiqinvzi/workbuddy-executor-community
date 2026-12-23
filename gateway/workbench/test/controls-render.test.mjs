@@ -13,7 +13,7 @@ MiniElement.prototype.focus=function(){document.activeElement=this};
 // its own, so answer the one question the card asks: is this still mounted?
 Object.defineProperty(MiniElement.prototype,'isConnected',{get(){let node=this;while(node.parent)node=node.parent;return node===document.body||node===body}});
 globalThis.window={addEventListener(){}};
-const {renderDesktopControls,renderControlUnavailable}=await import('../controls.mjs');
+const {renderDesktopControls,renderControlUnavailable,renderCheckComparisons,hasRetestProblem,controlCandidates}=await import('../controls.mjs');
 const tick=()=>new Promise(r=>setImmediate(r));
 const record=()=>({taskId:'desktop-task-1',businessState:'needs_review',
   presentation:{objective:'把结算模块的超时策略改成显式配置',report:{authentication:'authenticated'}},
@@ -56,4 +56,105 @@ test('a stopped task with nothing to explain renders no unavailable card at all'
   const card=renderControlUnavailable(pending,{desktopAvailable:true,live:true,capacity:null});
   assert.equal(card.tagName==='SECTION'||card.type!=='',true);
   assert.ok(card.textContent.includes('尚未确认原生停止'),'the real reason is named: '+card.textContent);
+});
+
+const stage = (id, fields = {}) => ({
+  id, status:'failed', reason:null, checkedAt:'2026-12-23T09:00:00Z', exitCode:1,
+  format:'tap', passed:2, total:4, evidenceRef:'evidence-'+id, ...fields
+});
+const comparison = (fields = {}) => ({
+  checkId:'node-test', before:stage('baseline'), after:stage('current'), adopted:null, adoption:'not_applicable',
+  changes:{comparable:true,reason:null,cases:[
+    {id:'A',name:'A',before:'passed',after:'passed',change:'passed'},
+    {id:'B',name:'B',before:'failed',after:'failed',change:'persistent_failure'},
+    {id:'C',name:'C',before:'failed',after:'passed',change:'fixed'},
+    {id:'D',name:'D',before:'passed',after:'failed',change:'regression'}
+  ]}, postChanges:null, followUp:null, ...fields
+});
+const comparisonCard = (...rows) => renderCheckComparisons({checkComparisons:rows});
+
+test('U6.1 equal 2/4 counts retain all four case outcomes and evidence without any review', () => {
+  const card = comparisonCard(comparison({after:stage('current',{codeVersion:'rev-42',commandHash:'command-digest'})}));
+  assert.deepEqual(card.querySelectorAll('tr').map(row => row.children.map(cell => cell.textContent)), [
+    ['用例','修改前','修改后','变化'],
+    ['A','通过','通过','持续通过'], ['B','失败','失败','持续失败'],
+    ['C','失败','通过','已修复'], ['D','通过','失败','新增回归']
+  ]);
+  assert.equal(card.textContent.match(/2\/4/g).length, 2);
+  assert.match(card.textContent,/node-test.*evidence-baseline.*evidence-current.*采纳后不适用/);
+  assert.match(card.textContent,/代码版本 rev-42.*命令摘要 command-digest/);
+  assert.equal(hasRetestProblem({checkComparisons:[comparison()]}),false);
+});
+
+test('U6.1 missing cases stay visible and a changed script invalidates attribution', () => {
+  const missing = {id:'D',name:'D',before:'failed',after:null,change:'missing'};
+  const removed = comparisonCard(comparison({changes:{comparable:false,reason:'缺少必需用例',cases:[missing]}}));
+  assert.match(removed.textContent,/缺少必需用例.*D失败无记录用例缺失/);
+  assert.doesNotMatch(removed.textContent,/已修复/);
+  const replaced = comparisonCard(comparison({changes:{...comparison().changes,comparable:false,reason:'检查脚本已更换'}}));
+  assert.match(replaced.textContent,/不可比.*检查脚本已更换.*C失败通过无法判定/);
+  assert.doesNotMatch(replaced.textContent,/新增回归|已修复/);
+});
+
+test('U6.2 failed launch, timeout, missing baseline and environment differences name the gap', () => {
+  const card = comparisonCard(...[
+    ['checker_error','命令无法启动'], ['unknown','运行超时'], ['not_run','未获准运行'], ['passed','环境已变化']
+  ].map(([status,reason],i) => comparison({
+    checkId:'command-'+i, before:null,
+    after:stage('current-'+i,{status,reason,format:'exit',passed:0,total:0,exitCode:i===3 ? 0 : null,evidenceRef:null}),
+    changes:{comparable:false,reason:'运行环境不可比',cases:[]}
+  })));
+  assert.equal(card.querySelectorAll('article').length,4);
+  assert.match(card.textContent,/缺少基线.*检查器错误.*无退出码.*命令无法启动.*证据引用 未提供/);
+  assert.match(card.textContent,/未知.*运行超时.*未运行.*未获准运行.*通过.*仅退出码.*退出码 0.*环境已变化/);
+  assert.doesNotMatch(card.textContent,/0\/0|新增回归|已修复/);
+  const exit = stage('exit-only',{status:'passed',format:'exit',passed:0,total:0,exitCode:0});
+  const command = comparisonCard(comparison({before:exit,after:exit,changes:{comparable:true,reason:null,cases:[]}}));
+  assert.match(command.textContent,/仅比较整条命令/);
+  assert.equal(command.querySelector('table'),null);
+});
+
+test('U6.4 keeps adoption visible alongside retest problems, with no actions or new review permissions', () => {
+  const row = comparison({
+    adoption:'adopted', adopted:stage('original',{format:'junit'}),
+    postChanges:{comparable:false,reason:'原项目的环境不同',cases:[]}, followUp:'按原约定范围修复。'
+  });
+  const task = {...record(),reviews:[],checkComparisons:[row]};
+  const card = renderCheckComparisons(task);
+  assert.equal(hasRetestProblem(task),true);
+  assert.match(card.textContent,/已采纳.*复测异常.*采纳后未通过.*JUnit.*evidence-original/);
+  assert.match(card.textContent,/修改后 → 采纳后.*不可比.*原项目的环境不同.*后续建议.*原约定范围修复/);
+  assert.deepEqual(controlCandidates(task),controlCandidates({...task,checkComparisons:null}));
+  assert.equal(card.querySelector('button'),null);
+  assert.equal(card.querySelector('a'),null);
+  assert.match(comparisonCard({...row,adopted:null,postChanges:null}).textContent,/已采纳.*缺少复测记录/);
+  const passed = {...row,adopted:stage('post',{status:'passed',passed:4,exitCode:0}),postChanges:{comparable:true,reason:null,cases:[
+    {name:'D',id:'case-d',before:'failed',after:'passed',change:'fixed'}
+  ]},followUp:null};
+  assert.equal(hasRetestProblem({checkComparisons:[passed]}),false);
+  assert.equal(hasRetestProblem({checkComparisons:[{...passed,postChanges:row.postChanges}]}),true);
+  const post = comparisonCard(passed).querySelectorAll('table')[1];
+  assert.match(post.textContent,/修改后采纳后变化D失败通过已修复/);
+  assert.equal(post.querySelector('tbody').querySelector('th').getAttribute('title'),'case-d');
+});
+
+test('U6 legacy records remain unchanged and external names, reasons and references are always text', () => {
+  for (const checkComparisons of [undefined,null,[],[null]]) {
+    assert.equal(renderCheckComparisons({checkComparisons}),null);
+    assert.equal(hasRetestProblem({checkComparisons}),false);
+  }
+  const unsafe = '<img src=x onerror="alert(1)">';
+  const card = comparisonCard(comparison({
+    checkId:unsafe, before:stage('baseline',{reason:unsafe,evidenceRef:unsafe}),
+    changes:{comparable:true,reason:null,cases:[{id:'id',name:unsafe,before:'skipped',after:'passed',change:'unknown'}]},
+    followUp:unsafe
+  }));
+  assert.equal(card.textContent.split(unsafe).length-1,5);
+  assert.equal(card.querySelector('img'),null);
+  assert.match(card.textContent,/跳过通过无法判定/);
+  const repeated = comparisonCard(comparison({changes:{comparable:true,reason:null,cases:[
+    {id:'suite-a',name:'重复名称',before:null,after:'passed',change:'added'},
+    {id:'suite-b',name:'重复名称',before:'failed',after:'failed',change:'persistent_failure'}
+  ]}}));
+  assert.match(repeated.textContent,/重复名称suite-a.*新增用例.*重复名称suite-b.*持续失败/);
 });

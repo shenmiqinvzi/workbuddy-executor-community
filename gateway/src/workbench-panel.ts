@@ -107,6 +107,7 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
       // cleanup fact are shown next to the check instead of hiding inside a
       // record file the operator would have to find and parse by hand.
       commandChecks: detail ? (() => { try { return store.reviews.commands(taskId); } catch { return null; } })() : null,
+      checkComparisons: detail ? (() => { try { return store.reviews.comparisons(taskId); } catch { return null; } })() : null,
       // Per-attempt model observations, read back from what each attempt
       // recorded. Null means no observation was stored: the panel says unknown
       // rather than repeating the session-level or contract-level model.
