@@ -1,46 +1,95 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DeepSeekRpcError, type DeepSeekTransport } from "./deepseek-client.js";
+import { DeepSeekRpcError } from "./deepseek-client.js";
+import { sameDshSelection, type DshSelection, type DshTransport, type DshSession } from "./dsh-client.js";
 import { DeepSeekStore, type DeepSeekTask } from "./deepseek-store.js";
 import { admitCommandSpecs, commandSpecAdmissionMessage } from "./command-spec.js";
 
-export interface DeepSeekSendInput { taskId?: string; hostId?: string; sessionId: string; objective: string; workspace?: string; constraints?: string[]; acceptanceCommands?: string[]; timeoutSeconds?: number; }
+export interface DeepSeekSendInput { expectedSelection?: DshSelection; taskId?: string; hostId?: string; sessionId: string; objective: string; workspace?: string; constraints?: string[]; acceptanceCommands?: string[]; timeoutSeconds?: number; }
 export class DeepSeekCoordinator {
-  constructor(readonly store: DeepSeekStore, readonly client: DeepSeekTransport) {}
+  constructor(readonly store: DeepSeekStore, readonly client: DshTransport) {}
+
+  private async selection(hostId: string, supplied?: DshSelection, bound?: DshSelection): Promise<DshSelection> {
+    if (bound && supplied && !sameDshSelection(supplied, bound)) throw new Error("MODEL_BINDING_CHANGED: Rework cannot switch the original model.");
+    const chosen = bound ?? supplied;
+    const valid = (v: unknown) => typeof v === "string" && v.length > 0 && v.trim() === v;
+    if (!chosen || !valid(chosen.providerId) || !valid(chosen.modelId) ||
+        !(chosen.reasoningEffort === null || valid(chosen.reasoningEffort))) {
+      throw new Error("MODEL_REQUIRED: Use deepseek_list_models and supply the user's confirmed expectedSelection (providerId, modelId, reasoningEffort).");
+    }
+    const expected = { providerId: chosen.providerId, modelId: chosen.modelId, reasoningEffort: chosen.reasoningEffort };
+    const catalog = await this.client.models(hostId);
+    if (!catalog.models.some(m => m.providerId === expected.providerId && m.modelId === expected.modelId &&
+        Array.isArray(m.reasoningEfforts) && (expected.reasoningEffort === null ? m.reasoningEfforts.length === 0 : m.reasoningEfforts.includes(expected.reasoningEffort)))) {
+      throw new Error("MODEL_UNVERIFIED: The exact provider, model and reasoning choice must be available on this host. Use null only for models without reasoning options.");
+    }
+    return expected;
+  }
   requireTask(taskId: string): DeepSeekTask { const task = this.store.get(taskId); if (!task) throw new Error(`Unknown DeepSeek task: ${taskId}`); return task; }
   async send(input: DeepSeekSendInput) {
     const taskId = input.taskId ?? `deepseek-${crypto.randomUUID()}`;
     const existing = this.store.get(taskId);
-    if (existing) return { ok: true, created: false, task: existing, message: "Task already exists. No duplicate prompt was dispatched; synchronize it or continue after review." };
+    if (existing) return duplicate(existing, input.expectedSelection);
     const hostId = this.client.resolveHostId(input.hostId);
     const session = await this.client.session({ hostId, sessionId: input.sessionId });
-    if (session.sessionId !== input.sessionId) throw new Error("Harness returned a different session identity");
-    if (session.busy) throw new Error("Harness session is busy. Wait for its active turn before dispatching.");
+    assertIdle(session, input.sessionId);
     const workspace = verifiedWorkspace(input.workspace, session.workspace);
     assertCommandChecks(input.acceptanceCommands, workspace ?? null);
+    const expectedSelection = await this.selection(hostId, input.expectedSelection);
     const now = new Date().toISOString(); const attemptId = crypto.randomUUID();
-    const task: DeepSeekTask = { taskId, objective: input.objective, hostId, sessionId: session.sessionId, workspace,
+    const task: DeepSeekTask = { taskId, expectedSelection, objective: input.objective, hostId, sessionId: session.sessionId, workspace,
       constraints: input.constraints ?? [], acceptanceCommands: input.acceptanceCommands ?? [], state: "queued", attemptId, attempt: 1,
       requestId: attemptId, runOpen: true, dispatchState: "reserved", createdAt: now, updatedAt: now,
       deadlineAt: deadline(input.timeoutSeconds), lastEventSeq: -1, artifacts: [], evidence: [] };
     const reservation = this.store.reserve(task);
-    if (!reservation.created) return { ok: true, created: false, task: reservation.task };
-    return this.dispatch(task, buildDeepSeekPrompt(task));
+    if (!reservation.created) return duplicate(reservation.task, expectedSelection);
+    return this.dispatch(task, buildDeepSeekPrompt(task), expectedSelection, session.selectedModel);
   }
-  private async dispatch(task: DeepSeekTask, text: string) {
+  private async dispatch(task: DeepSeekTask, text: string, expectedSelection: DshSelection, initialModel: DshSelection | null | undefined) {
+    const { hostId, sessionId, requestId } = task;
+    let promptCalled = false;
+    const checkReservation = () => {
+      const current = this.requireTask(task.taskId);
+      if (current.attemptId !== task.attemptId || !current.runOpen || current.dispatchState !== "reserved" ||
+          current.cancelRequested || Date.parse(current.deadlineAt) <= Date.now()) {
+        throw new Error("Reservation changed, cancelled or expired before prompt admission.");
+      }
+    };
+    const checkSession = (s: DshSession) => {
+      assertIdle(s, sessionId);
+      verifiedWorkspace(task.workspace, s.workspace);
+      return sameDshSelection(s.selectedModel, expectedSelection);
+    };
     try {
-      const result = await this.client.prompt({ hostId: task.hostId, sessionId: task.sessionId, requestId: task.requestId, text });
+      // The task and exclusive session reservation must precede any native model change.
+      const before = await this.client.session({ hostId, sessionId });
+      if (!checkSession(before)) {
+        // Undefined disallows changes on rework. Null means a newly created, unconfigured session.
+        if (initialModel === undefined || (initialModel === null ? before.selectedModel !== null : !sameDshSelection(before.selectedModel, initialModel))) {
+          throw new Error("MODEL_BINDING_CHANGED: Session selection changed before model preparation.");
+        }
+        checkReservation();
+        if (!checkSession(await this.client.selectModel({ hostId, sessionId, ...expectedSelection }))) {
+          throw new Error("MODEL_BINDING_CHANGED: Harness did not confirm the selected model.");
+        }
+      }
+      if (!checkSession(await this.client.session({ hostId, sessionId }))) {
+        throw new Error("MODEL_BINDING_CHANGED: Restore the confirmed model in the original session before continuing.");
+      }
+      checkReservation();
+      promptCalled = true;
+      const result = await this.client.prompt({ hostId, sessionId, requestId, text, expectedSelection });
       if (result.requestId !== task.requestId || result.accepted !== true) throw new Error("Harness did not confirm the reserved request identity; dispatch remains uncertain");
       const updated = this.store.update(task.taskId, task.attemptId, { state: "working", dispatchState: "accepted", turnId: result.turnId, blockingReason: undefined, blockingKind: undefined }, { expectedOpen: true, expectedDispatchStates: ["reserved", "uncertain"] });
       return { ok: true, created: true, task: updated, next: "Call deepseek_wait repeatedly. Independently inspect artifacts/checks before accept; use continue for corrections." };
     } catch (error) {
-      const message = errorText(error);
-      const rejectedBeforeAdmission = error instanceof DeepSeekRpcError && error.admissionRejected === true;
+      const message = error instanceof DeepSeekRpcError ? error.code + ": " + error.message : errorText(error);
+      const rejectedBeforeAdmission = !promptCalled || (error instanceof DeepSeekRpcError && error.admissionRejected === true);
       // Only explicit pre-admission rejection may release the lock. A lost response
       // or bridge/admission-unknown can follow a successful native dispatch.
       const updated = this.store.update(task.taskId, task.attemptId, rejectedBeforeAdmission
-        ? { state: "failed", runOpen: false, dispatchState: "rejected", blockingKind: "executor", blockingReason: `Harness rejected the prompt before admission: ${message}` }
+        ? { state: "failed", runOpen: false, dispatchState: "rejected", blockingKind: "executor", blockingReason: `Prompt not admitted: ${message}` }
         : { state: "blocked", dispatchState: "uncertain", blockingKind: "dispatch_unknown", blockingReason: `Dispatch outcome unknown: ${message}. Never resend this attempt; synchronize its persisted events.` }, { expectedOpen: true });
       return { ok: false, created: true, task: updated, error: message, dispatchUncertain: updated.runOpen };
     }
@@ -61,7 +110,7 @@ export class DeepSeekCoordinator {
         }
       }
       if (!Array.isArray(result.events) || !Number.isSafeInteger(result.cursor)) throw new Error("Malformed Harness event response");
-      this.store.applyEvents(taskId, task.attemptId, result.events, result.cursor);
+      this.store.applyEvents(taskId, task.attemptId, result.events, result.cursor, result.modelEvidence);
       const updated = this.store.syncSucceeded(taskId, task.attemptId, pageLimit);
       if (updated.runOpen && Date.now() >= Date.parse(updated.deadlineAt)) return this.store.update(taskId, task.attemptId, { state: "blocked", blockingKind: "deadline", blockingReason: "Supervision deadline elapsed. Harness may still be running; cancellation or a persisted terminal event is required before rework." }, { expectedOpen: true });
       return updated;
@@ -77,23 +126,27 @@ export class DeepSeekCoordinator {
     }
     return { ok: true, task, next: task.runOpen ? "Continue supervision with wait/get. An open run cannot be resent or reworked, even after a timeout or disconnect." : task.state === "needs_review" ? "Review actual outputs and relevant checks, then accept with evidence or continue with feedback." : "Inspect the terminal report." };
   }
-  async continue(input: { taskId: string; feedback: string; acceptanceCommands?: string[]; acceptanceMode?: "append" | "replace"; timeoutSeconds?: number }) {
+  async continue(input: { expectedSelection?: DshSelection; taskId: string; feedback: string; acceptanceCommands?: string[]; acceptanceMode?: "append" | "replace"; timeoutSeconds?: number }) {
     if (input.acceptanceMode === "replace" && !input.acceptanceCommands?.length) throw new Error("Replacing acceptance checks requires a nonempty complete revised list");
     const current = await this.sync(input.taskId);
     if (current.runOpen) throw new Error("Harness run has not been confirmed stopped. Wait, resolve pending input in the App, or cancel and await a terminal event before rework.");
     if (current.state === "cancelled") throw new Error("Cancelled tasks cannot be continued; create a new task explicitly");
     const session = await this.client.session({ hostId: current.hostId, sessionId: current.sessionId });
-    if (session.sessionId !== current.sessionId || session.busy) throw new Error("Bound Harness session is busy or changed; no rework was dispatched");
+    assertIdle(session, current.sessionId);
     verifiedWorkspace(current.workspace, session.workspace);
     assertCommandChecks(input.acceptanceCommands, current.workspace ?? null);
+    const expectedSelection = await this.selection(current.hostId, input.expectedSelection, current.expectedSelection);
+    if (current.expectedSelection && !sameDshSelection(session.selectedModel, expectedSelection)) {
+      throw new Error("MODEL_BINDING_CHANGED: Restore the original selection before rework.");
+    }
     const attemptId = crypto.randomUUID();
-    const task: DeepSeekTask = { ...current, attemptId, requestId: attemptId, attempt: current.attempt + 1, turnId: undefined,
+    const task: DeepSeekTask = { ...current, expectedSelection, modelEvidence: undefined, modelMismatch: undefined, attemptId, requestId: attemptId, attempt: current.attempt + 1, turnId: undefined,
       state: "queued", dispatchState: "reserved", runOpen: true, updatedAt: new Date().toISOString(), deadlineAt: deadline(input.timeoutSeconds),
       acceptanceCommands: [...new Set(input.acceptanceMode === "replace" ? input.acceptanceCommands! : [...current.acceptanceCommands, ...(input.acceptanceCommands ?? [])])], lastEventSeq: -1,
       lastProgress: undefined, report: undefined, artifacts: [], evidence: [], blockingReason: undefined, blockingKind: undefined, syncError: undefined,
       cancelRequested: false, cancelNote: undefined, cancelledAt: undefined, reviewNote: undefined, reviewedAt: undefined };
     this.store.reserve(task, input.feedback);
-    return this.dispatch(task, buildDeepSeekPrompt(task, input.feedback));
+    return this.dispatch(task, buildDeepSeekPrompt(task, input.feedback), expectedSelection, current.expectedSelection ? undefined : session.selectedModel);
   }
   async cancel(taskId: string, reason = "Cancellation requested by Codex") {
     const task = await this.sync(taskId);
@@ -117,6 +170,17 @@ export class DeepSeekCoordinator {
       return `Verified artifact exists: ${file} (${stat.size} bytes)`;
     });
     return this.store.accept(taskId, task.attemptId, note, [...evidence, ...fileEvidence], artifactPaths);
+  }
+}
+function duplicate(task: DeepSeekTask, choice?: DshSelection) {
+  if (choice && task.expectedSelection && !sameDshSelection(choice, task.expectedSelection)) {
+    return { ok: false, created: false, task, error: "MODEL_BINDING_CHANGED: This taskId already has a different binding. No prompt was sent." };
+  }
+  return { ok: true, created: false, task, message: "Task already exists. No duplicate prompt was dispatched; synchronize it or continue after review." };
+}
+function assertIdle(session: DshSession, sessionId: string) {
+  if (session.sessionId !== sessionId || session.attached !== true || session.busy !== false || session.running !== false) {
+    throw new Error("Harness session is busy, detached or changed. Verify the original idle session.");
   }
 }
 function verifiedWorkspace(requested?: string, actual?: string): string | undefined {

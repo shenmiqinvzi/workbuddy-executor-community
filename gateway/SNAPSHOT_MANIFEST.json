@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "d56275ae4ab91398e09218161f022e75f1c61ce96bb396fc0e62ed475e982b5f",
+      "sha256": "c7624ce24de530e3426a00a630a1cb7984575566a1994ddd14d6132e2f41136a",
       "bytes": 21066
     },
     {
@@ -230,12 +230,12 @@
     },
     {
       "path": "desktop/WorkBuddy.Workbench.csproj",
-      "sha256": "943edddb54716081734f25b0c6134f7c917e74e2ed63720ddc48cea3142f6e4d",
+      "sha256": "f369ea633fc71d63795f25bc224d03169f12ee5ff2c764f7b12acd49d32f7945",
       "bytes": 1203
     },
     {
       "path": "desktop/app.manifest",
-      "sha256": "a8f443104d527e67a090b292e4e06324628ae1d67c4d3db1c46d69a3da20ba54",
+      "sha256": "bb36ce8bedf6f353ee37ddc8c37bd5368536882174b0e7ceb928e3b2b67a4f50",
       "bytes": 760
     },
     {
@@ -275,8 +275,8 @@
     },
     {
       "path": "docs/DEEPSEEK.md",
-      "sha256": "d87ab7296fd7e3773dcbe88d803ff9bca1d0c1a28dd9327de9750ad691e16e33",
-      "bytes": 8068
+      "sha256": "5f1bbf2d15937974d85d309c5f6bd6afdf3fe36a6c5c78a58873f8fc448fcd38",
+      "bytes": 9751
     },
     {
       "path": "docs/DEPLOYMENT_ACCEPTANCE.md",
@@ -295,7 +295,7 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "fc077a16ecf4fc63d0cc48ac58da2a978478ab7cb02b4fdb6682136e49534c6a",
+      "sha256": "b043c493e9f6db522b60c35506ef49b146a7286f8dc89bcb4c581d1d50045ce4",
       "bytes": 23599
     },
     {
@@ -315,8 +315,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES.md",
-      "sha256": "26e92640d15d44b7603d512e0c658d50ba1d3887bfabe8e1b8d1fffbc8085ae4",
-      "bytes": 2237
+      "sha256": "15fad62ea281446a34b7bf6d25cd41ed7111b8b42f3ed46c22cfca0731186fe4",
+      "bytes": 2394
     },
     {
       "path": "docs/RELIABILITY_REPAIR_2026-10-16.md",
@@ -385,12 +385,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "2720d5fcc86e3b8187a8a1af0ef56a69152d92e08abed621d558a5a5b5bc0407",
+      "sha256": "9267c6e20e0ff1b80544ad4b8835f3ee0761077e276df8461785eb499bb0e025",
       "bytes": 60704
     },
     {
       "path": "package.json",
-      "sha256": "bc664b5e86b11abbf82cc681bcae48468ba1cce9f7550d16bef6fa63c16790bc",
+      "sha256": "5ef3cb9f4652f6be9bc01fc03286f3c0047c3a5671ad966b37a53c182035e365",
       "bytes": 2289
     },
     {
@@ -625,8 +625,8 @@
     },
     {
       "path": "skills/deepseek-executor/SKILL.md",
-      "sha256": "42fa5925d6d5e8eae877904b9abe29bf4490165b4a8386bac4774750b16eb673",
-      "bytes": 4429
+      "sha256": "77f0f613f9fb5f7ea638f61f3e3b90e5a49ada407969cc3267730053de752f8f",
+      "bytes": 5146
     },
     {
       "path": "skills/deepseek-executor/references/setup.md",
@@ -735,13 +735,13 @@
     },
     {
       "path": "src/deepseek-client.ts",
-      "sha256": "ac870d34474e1c00362f77c16ffc17a70f3ea4f61da205a3196565d3592ca019",
-      "bytes": 8977
+      "sha256": "14cf8a4f6c59c6840be48479f0219ada57f4578e8f2c438db77a08fef11808e5",
+      "bytes": 8996
     },
     {
       "path": "src/deepseek-coordinator.ts",
-      "sha256": "2951b5d8e78515ebe3794070da9003012de53eddd735917484eb4e308558fa7e",
-      "bytes": 14063
+      "sha256": "5b9d0ba0191845afa61a7a2c99871e23306e604b4f5bc421c46f4254285cb379",
+      "bytes": 18523
     },
     {
       "path": "src/deepseek-evidence.ts",
@@ -750,13 +750,13 @@
     },
     {
       "path": "src/deepseek-server.ts",
-      "sha256": "4f09b631f39b4867df68a51a7f7c1576fd9efb6bc1c9fdfc133df840d9f88ad2",
-      "bytes": 9248
+      "sha256": "f447e17a03eb7eb90ce3f6f7b535615a58ccf5d45bc1487ee51bff879056a1bd",
+      "bytes": 10254
     },
     {
       "path": "src/deepseek-store.ts",
-      "sha256": "70bad184663ff6cbbab91794bd1083bffb9f9c579bada22fa1bbf77ae004cf95",
-      "bytes": 12244
+      "sha256": "4bde4709efa94d4f7bd11c8db6543470e64fea32aa1faea6e73eb8b554208782",
+      "bytes": 15006
     },
     {
       "path": "src/delivery-export.ts",
@@ -875,13 +875,13 @@
     },
     {
       "path": "src/dsh-client.ts",
-      "sha256": "30a8092d8e88a8903266db4cd54c4a0415af66d95a0fa042d69a09df38f3f054",
-      "bytes": 3683
+      "sha256": "b2864d6d78a37220c3f96882091d2d86b8e3c07b05a9f624ca35646e027daee4",
+      "bytes": 3909
     },
     {
       "path": "src/dsh-coordinator.ts",
-      "sha256": "14429a2a4fd12cb7b1b46d0bea5840b3f4004850133fefc8780200b6cfcab320",
-      "bytes": 43853
+      "sha256": "62ff1f53a5af979ee0352db3043b5c6a01756ea4bd1ecf6a47eb28e3c54aa0f7",
+      "bytes": 43701
     },
     {
       "path": "src/dsh-discovery.ts",
@@ -1510,13 +1510,18 @@
     },
     {
       "path": "test/deepseek-coordinator.test.ts",
-      "sha256": "be8a6c8ef23a70807fd16ebc1404c0f78b13f467d984e05dc8c4931ef9f23ec3",
-      "bytes": 21449
+      "sha256": "6fc84f20274c097594334dbabf3261238c8f99e87f33c41d423f2f91f5f49ade",
+      "bytes": 30259
+    },
+    {
+      "path": "test/deepseek-model-stdio.test.ts",
+      "sha256": "1e65a1e24e18d850994d4e7414c247e14dd432c4f2a0fa8b3d7a33a11818c12b",
+      "bytes": 7685
     },
     {
       "path": "test/deepseek-server.test.ts",
-      "sha256": "0518cae998b25030ff3e60553210926173abcc51b91a42ff6318a17f2d79b0b0",
-      "bytes": 6874
+      "sha256": "7c687af944c1357bacd2e2ba04fafbbfe99673b9c4eca2ddc2002454813ed546",
+      "bytes": 6952
     },
     {
       "path": "test/delivery-baseline.test.ts",

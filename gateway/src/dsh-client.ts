@@ -6,6 +6,9 @@ import { DeepSeekClient, type DeepSeekTransport, type DeepSeekSession } from "./
 import type { ExecutionSelection } from "./task-contract.js";
 
 export type DshSelection = Pick<ExecutionSelection, "providerId" | "modelId" | "reasoningEffort">;
+export function sameDshSelection(a: DshSelection | null | undefined, b: DshSelection): boolean {
+  return !!a && a.providerId === b.providerId && a.modelId === b.modelId && (a.reasoningEffort ?? null) === b.reasoningEffort;
+}
 export interface DshSession extends DeepSeekSession { selectedModel: DshSelection | null }
 export interface DshCatalog { models: Array<{ providerId: string; modelId: string; reasoningEfforts: string[]; credits: string | null }>; pricingVerified: boolean }
 export interface DshTransport extends DeepSeekTransport {
