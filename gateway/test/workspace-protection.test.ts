@@ -101,6 +101,46 @@ test("T5 actual preparation drift is rejected; known external native write inten
   assert.equal(f.store.workspaceProtection.review(run.taskId, "run-second").status, "failed"); assert.equal(fs.existsSync(path.join(f.dir, "outside.txt")), false);
 });
 
+test("U5 a second observer cannot change the revision between scope validation and insert", t => {
+  const f = fixture(t), run = f.prepare(), db = f.store.database;
+  const other = new DatabaseSync(f.store.file);
+  try {
+    other.exec("PRAGMA busy_timeout=0");
+    const prepare = db.prepare.bind(db);
+    let blocked = 0;
+    // Reproduce the interleaving deterministically, after the final revision
+    // read. A deferred savepoint would let this second writer commit in WAL.
+    t.mock.method(db, "prepare", (sql: string) => {
+      if (sql.startsWith("INSERT INTO workspace_scope_checks")) {
+        try { other.prepare("UPDATE tasks SET revision='competing' WHERE task_id=?").run(run.taskId); }
+        catch (error) {
+          if ((error as {errcode?: number}).errcode !== 5) throw error;
+          blocked++;
+        }
+      }
+      return prepare(sql);
+    });
+    const saved = run.check();
+    assert.equal(saved.status, "passed");
+    assert.equal(blocked, 1);
+    assert.deepEqual(run.check(), saved);
+    assert.equal(other.prepare("SELECT COUNT(*) AS n FROM workspace_scope_checks").get()!.n, 1);
+    assert.equal(f.store.listTaskEvents(run.taskId).events.filter(e => e.type === "workspace_scope_checked").length, 1);
+  } finally { other.close(); }
+});
+
+test("U5 nested scope writes roll back with the original task transaction", t => {
+  const f = fixture(t), run = f.prepare(), before = f.store.get(run.taskId)!.revision;
+  assert.throws(() => f.store.atomic(() => {
+    assert.equal(run.check().status, "passed");
+    throw Error("outer rollback");
+  }), /outer rollback/);
+  assert.equal(f.store.get(run.taskId)!.revision, before);
+  assert.equal(f.store.workspaceProtection.latest(run.taskId), null);
+  assert.equal(f.store.listTaskEvents(run.taskId).events.some(e => e.type === "workspace_scope_checked"), false);
+  assert.equal(run.check().status, "passed");
+});
+
 test("T5 scope facts are durable; read-only views neither scan nor modify stored bytes", t => {
   const f = fixture(t), run = f.prepare(); f.write("src/a.js", "checked"); const check = run.check(), before = fs.readFileSync(f.store.file), revision = f.store.get(run.taskId)!.revision;
   const other = new TaskStore(f.store.file); try { assert.deepEqual(other.workspaceProtection.latest(run.taskId, "run-first"), check); assert.deepEqual(other.workspaceProtection.readView(run.taskId, "run-first").check, check); } finally { other.close(); }

@@ -1300,8 +1300,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "afb4036ce83ae0787cf16b4d8cba2f45e7c8a8900e9b97d00b5d4723f578ea5c",
-      "bytes": 61942
+      "sha256": "791b5cf0e4b561d35c34bb94181402b3c9b710943cb2a1d060234641fdc8635a",
+      "bytes": 61980
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1390,8 +1390,8 @@
     },
     {
       "path": "src/workspace-protection.ts",
-      "sha256": "3357e044c0b606d7e5ed0f1873180209c4f700232930fe01d00f0d0fab9e7d2c",
-      "bytes": 37604
+      "sha256": "14072bbe8f7283cd4d1a3e7da5e2d7533f34318d9dccd05a2bc00e27d716d9a6",
+      "bytes": 37544
     },
     {
       "path": "src/workspace-workers.ts",
@@ -2435,8 +2435,8 @@
     },
     {
       "path": "test/workspace-protection.test.ts",
-      "sha256": "893fc19412dfbfddca4d67fc34333d75a259a6372ade7f44a074b20487d7fd19",
-      "bytes": 29021
+      "sha256": "fa5853237de7778ecfcfd7f73999613983f438aee8d58f63d5237dd87a45a645",
+      "bytes": 30909
     },
     {
       "path": "test/workspace-worker-reclaim.test.ts",

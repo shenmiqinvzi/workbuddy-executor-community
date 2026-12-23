@@ -216,6 +216,7 @@ function changes(baseline: WorkspaceBaseline, current: WorkspaceInventory): Scop
 /** Durable scope facts share the authority database; reads never touch workspace files. */
 export class WorkspaceProtection {
   constructor(private readonly db: DatabaseSync, private readonly dbFile: string,
+    private readonly write: <T>(action: () => T) => T,
     private readonly assertWorkspace?: (taskId: string, workspace: string) => void) {
     db.exec(`CREATE TABLE IF NOT EXISTS workspace_scope_baselines (task_id TEXT PRIMARY KEY, digest TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace_scope_attempts (attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);
@@ -223,7 +224,6 @@ export class WorkspaceProtection {
       CREATE INDEX IF NOT EXISTS workspace_scope_checks_task ON workspace_scope_checks(task_id, check_id);
       CREATE TABLE IF NOT EXISTS workspace_scope_mutations (task_id TEXT NOT NULL, attempt_id TEXT NOT NULL, source_ref TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(task_id,attempt_id,source_ref));`);
   }
-  private write<T>(action: () => T): T { const savepoint = `scope_${crypto.randomBytes(6).toString("hex")}`; this.db.exec(`SAVEPOINT ${savepoint}`); try { const result = action(); this.db.exec(`RELEASE ${savepoint}`); return result; } catch (error) { this.db.exec(`ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`); throw error; } }
   private changed(taskId: string, attemptId?: string, type?: string, payload: Record<string, unknown> = {}) {
     const at = new Date().toISOString(), updated = this.db.prepare("UPDATE tasks SET revision=?,updated_at=? WHERE task_id=?").run(crypto.randomBytes(12).toString("base64url"), at, taskId);
     if (Number(updated.changes) && type) this.db.prepare("INSERT INTO task_events(task_id,event_id,attempt_id,type,occurred_at,observed_at,actor,payload_json,source_ref) VALUES (?,(SELECT COALESCE(MAX(event_id),0)+1 FROM task_events WHERE task_id=?),?,?,?,?,?,?,NULL)").run(taskId, taskId, attemptId ?? null, type, at, at, "program", JSON.stringify(payload));
@@ -343,6 +343,9 @@ export class WorkspaceProtection {
     } catch (error) { check.error = error instanceof AdmissionError ? error.code : "SCOPE_CHECKER_ERROR"; }
     const stable = (value: WorkspaceScopeCheck) => digest({ ...value, checkedAt: null });
     const prior = this.latest(taskId, attemptId);
+    // Keep inventory outside the lock. TaskStore takes the writer lock before
+    // re-reading the revision so concurrent observers cannot upgrade a stale
+    // WAL snapshot between that read and the scope insert.
     return this.write(() => {
       const current = this.db.prepare("SELECT attempt_id,revision FROM tasks WHERE task_id=?").get(taskId) as typeof observed;
       if (!current || current.attempt_id !== attemptId || current.revision !== observed.revision) return fail("READ_CONFLICT", "The task changed during scope observation.");

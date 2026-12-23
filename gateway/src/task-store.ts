@@ -320,7 +320,8 @@ export class TaskStore {
     this.stopDeclarations = new NativeStopDeclarations(this.db, this);
     this.operations = new OperationAdmission(this.db, this);
     this.worktrees = new TaskWorktrees(this);
-    this.workspaceProtection = new WorkspaceProtection(this.db, file, (id, root) => this.worktrees.assertWorkspace(id, root));
+    this.workspaceProtection = new WorkspaceProtection(this.db, file, action => this.atomic(action),
+      (id, root) => this.worktrees.assertWorkspace(id, root));
     this.reviews = new TaskReviews(this.db, this);
   }
 

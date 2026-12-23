@@ -61,6 +61,18 @@
 
 **覆盖边界**　真实故障注入位置在客户端接收回复时，未中断用户的原生应用。两个进程模拟两个观察窗口。统一网关用模拟原生边界验证，工作台用 DOM 和桌面策略测试，尚未进行 WorkBuddy 桌面队列真实派工或原生窗口人工验收。本次没有安装、切换配置或发布。
 
+### CI 失败与范围检查复验
+
+[首次 U5 完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51389020155)的后端串行套件有 1 项失败，发生在统一 DSH 隔离派工重启后的双进程观察。原测试在本地第二次运行时复现。错误栈指向保存工作区检查时的 `SQLITE_BUSY`。两个连接先读同一版本，随后同时尝试写入。[双连接回归测试](../gateway/test/workspace-protection.test.ts)在版本复核与插入之间让另一连接提交，旧实现稳定报 `SQLITE_BUSY_SNAPSHOT`。
+
+修复后通过 [TaskStore](../gateway/src/task-store.ts) 共用事务方法。顶层事务在复核版本前用 `BEGIN IMMEDIATE` 取得写锁，嵌套写入仍用保存点。文件盘点和 Git 检查留在短事务外。另一个观察者若读到新版本，仍按原条件重算一次。新增用例核实竞争写入被挡住，外层事务失败也会撤销检查、事件和版本变更。
+
+**2026-12-24 真实复验**　构建 `4acad75e8749125ca3da332130719f0f343b46f7d7b142a1bfb3fb7a8d0becd8`。在新项目、专用会话和新任务库上使用已经选定的来源、模型及推理档位，价格未知。
+
+1. 派工前用本轮 [WorkspaceProtection](../gateway/src/workspace-protection.ts) 在独立验收库记录工作区基线和唯一可改文件。通过独立 DSH MCP 实际发送一次，丢弃回复，重连两个进程。执行中两端均保留占用，结束后均看到相同待验收结果。76 条事件对应 1 个请求、1 个执行轮次、1 个结束事件，原生请求头匹配。
+2. 在独立验收库中让两个进程完成真实工作区盘点，等两端都读完旧记录再同时保存。一个进程写入，另一个按最新版本复核。两个进程均通过，只保存 1 份检查和 1 条检查事件。再次核验当前文件与检查摘要一致。这里单独调用了范围检查组件，统一网关的整条派工链路仍以模拟宿主测试。
+3. 仅 `src/paid-summary.mjs` 的筛选条件变化。订单测试从 5/7 提升至 7/7，另测 27 组均通过，测试文件、已有修改、未跟踪文件、Git HEAD 和索引摘要均未改变。登记验收后换进程查询为 `accepted`，无缺失项。
+
 ## 回归记录
 
 在 `gateway/` 下构建本轮候选后执行。以下记录仅汇总相关套件。桌面策略复用同一份已构建的 Release 测试程序集，本轮未改 C#。
@@ -69,10 +81,12 @@
 npm run build
 npm run typecheck:task-view
 npm run acceptance:check
-node --import tsx --test --test-concurrency=2 --test-reporter=spec test/preflight-capabilities.test.ts test/project-preflight.test.ts test/deepseek-preflight.test.ts test/deepseek-model-stdio.test.ts test/dispatch-preflight.test.ts test/desktop-preflight-template.test.ts test/mcp-entry.test.ts test/desktop-queue.test.ts test/t4b-operation-recovery.test.ts test/t4c-preparation-observation.test.ts test/t7d-native-stop-declaration.test.ts test/desktop-worktrees.test.ts test/deepseek-coordinator.test.ts test/deepseek-server.test.ts test/dsh-adapter.test.ts test/task-application-service.test.ts test/desktop-dispatch-e2e.test.ts test/skill-copies.test.ts test/skill-sync.test.ts
+node --import tsx --test --test-concurrency=1 --test-reporter=spec test/preflight-capabilities.test.ts test/project-preflight.test.ts test/deepseek-preflight.test.ts test/deepseek-model-stdio.test.ts test/dispatch-preflight.test.ts test/desktop-preflight-template.test.ts test/mcp-entry.test.ts test/desktop-queue.test.ts test/t4b-operation-recovery.test.ts test/t4c-preparation-observation.test.ts test/t7d-native-stop-declaration.test.ts test/desktop-worktrees.test.ts test/deepseek-coordinator.test.ts test/deepseek-server.test.ts test/dsh-adapter.test.ts test/task-application-service.test.ts test/desktop-dispatch-e2e.test.ts test/skill-copies.test.ts test/skill-sync.test.ts test/workspace-protection.test.ts test/task-store.test.ts test/task-reviews.test.ts
 npm run test:workbench
 dotnet desktop/test/bin/Release/net10.0-windows/PolicyTests.dll
 npm run skill:check
 ```
 
-构建、TaskView 类型和验收矩阵校验通过。后端 19 个相关文件合计 199 通过、1 项 POSIX 专用用例跳过，工作台 204 通过，桌面策略 310 通过。`skill:check` 返回 1，仓库主技能和内置副本一致，本机安装的两份技能文档落后于开发版。安装和版本交付另行核对。
+首次推送前，后端 19 个相关文件合计 199 通过、1 项 POSIX 专用用例跳过。修复 SQLite 竞争后按上方命令串行复测 22 个后端文件，271 通过、1 项 POSIX 专用用例跳过。工作台 204 通过，桌面策略 310 通过。构建、TaskView 类型、验收矩阵和源码快照校验均通过。
+
+`skill:check` 在首次推送前返回 1，仓库主技能和内置副本一致，本机安装的两份技能文档落后于开发版。安装和版本交付另行核对。
