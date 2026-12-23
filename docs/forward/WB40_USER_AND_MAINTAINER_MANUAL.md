@@ -21,10 +21,10 @@
 
 ```powershell
 # 1) 校验完整性（每个 zip 旁有 .sha256）
-Get-FileHash .\codex-workbuddy-gateway-v0.9.0.zip -Algorithm SHA256
+Get-FileHash .\codex-workbuddy-gateway-v0.9.1.zip -Algorithm SHA256
 # 2) 解包
-tar -xf .\codex-workbuddy-gateway-v0.9.0.zip
-cd .\codex-workbuddy-gateway-v0.9.0
+tar -xf .\codex-workbuddy-gateway-v0.9.1.zip
+cd .\codex-workbuddy-gateway-v0.9.1
 node scripts/verify-release.mjs
 # 3) 按锁文件装运行时依赖（只装生产依赖，8462ms / 本机实测）
 node scripts/bootstrap.mjs --install-root . --apply
@@ -46,15 +46,15 @@ node scripts/bootstrap.mjs --install-root . --apply
 
 ```powershell
 node scripts/candidate-installation.mjs check `
-  --package .\codex-workbuddy-gateway-v0.9.0.zip `
+  --package .\codex-workbuddy-gateway-v0.9.1.zip `
   --expect-sha256 "<本版 SHA256>"
 ```
 
 **核对配对包**　桌面预览包已含网关，可以单独使用。维护者可在源码目录运行以下命令，核对两包的共享文件及校验值。
 
 ```powershell
-node scripts/verify-pairing.mjs .\codex-workbuddy-gateway-v0.9.0.zip `
-  .\workbuddy-desktop-v0.9.0-desktop-preview.zip
+node scripts/verify-pairing.mjs .\codex-workbuddy-gateway-v0.9.1.zip `
+  .\workbuddy-desktop-v0.9.1-desktop-preview.zip
 # 预期 ok 为 true，mismatched 为空
 ```
 

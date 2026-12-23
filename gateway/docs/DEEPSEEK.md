@@ -46,9 +46,33 @@ codex mcp add deepseek -- /absolute/path/to/project/bin/deepseek-gateway
 ```sh
 node scripts/deepseek-call.mjs deepseek_health
 node scripts/deepseek-call.mjs deepseek_list_sessions
+node scripts/deepseek-call.mjs deepseek_list_models
 ```
 
 该客户端也接受第二个参数作为 JSON 或 `@arguments.json`，用于调用明确指定的 DeepSeek 工具；不会自动创建或派发测试任务。
+
+## 选择模型并绑定任务
+
+先调用 `deepseek_health` 和 `deepseek_list_sessions`，确认 Host、工作目录和专用会话。新任务先调用 `deepseek_list_models`，向用户列出该 Host 的来源、精确模型、推理档位和费用。价格未知时说明可能计费，得到用户本次选择和确认后，才将其填入 `deepseek_send_task` 的 `expectedSelection`。下面的占位符需换成目录里的实际值。
+
+```json
+{
+  "taskId": "<新任务编号>",
+  "hostId": "<已核对的宿主>",
+  "sessionId": "<已核对的空闲会话>",
+  "workspace": "<会话工作目录的绝对路径>",
+  "expectedSelection": {
+    "providerId": "<来源>",
+    "modelId": "<精确模型 ID>",
+    "reasoningEffort": "<推理档位>"
+  },
+  "objective": "按约定范围执行并自检"
+}
+```
+
+只有目录的 `reasoningEfforts` 为空时，才填写 JSON 值 `null`。会话当前的选项不能代替用户确认。网关会先保留任务和会话，再准备、回读并提交绑定。每条 `acceptanceCommands` 必须是包含 `executable`、`args`、`cwd`、`timeoutSeconds`、`inputs` 的 JSON 字符串。验收人仍需独立运行约定检查。
+
+任务回读中的 `expectedSelection` 表示授权选择，`modelEvidence` 表示本轮原生请求头或桥接认证的复用请求头。证据缺失或不符时不得验收。续派沿用原绑定，若会话模型变化，先核实并恢复原选择。旧版任务可继续查询，首次续派缺少历史绑定时需显式提交经确认的选择。遇到 `dispatchState=uncertain` 时只同步原任务，禁止重发。
 
 ## 任务闭环
 

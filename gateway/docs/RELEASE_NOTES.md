@@ -1,8 +1,8 @@
-# WorkBuddy Executor 社区版 v0.9.0
+# WorkBuddy Executor 社区版 v0.9.1
 
-Windows 桌面新增隔离修改审查、确认采纳或放弃、重试清理、双执行器隔离派工、检查表单和项目模板。普通浏览器仍为只读。
+本版修复独立 DeepSeek Harness（DSH）MCP 的模型绑定。首次派工和原会话返工都会把用户确认的来源、模型和推理档位交给原生桥接核对。升级时请更新网关，重新加载 MCP 客户端，并用 `deepseek_health` 确认运行版本。仅更新技能包无法更新发送接口。
 
-[版本说明与下载](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.0) · [社区版 Windows 安装](INSTALL_WINDOWS.md)
+[版本说明与下载](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.1) · [社区版 Windows 安装](INSTALL_WINDOWS.md)
 
 ## 上游 Agent Hub v0.7.0 发布记录（历史版本）
 

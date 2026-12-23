@@ -1,17 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DeepSeekEvent } from "./deepseek-client.js";
+import { sameDshSelection, type DshSelection } from "./dsh-client.js";
+import type { DeepSeekEvent, DeepSeekRequestModelEvidence } from "./deepseek-client.js";
 
 export type DeepSeekTaskState = "queued" | "working" | "blocked" | "failed" | "cancelled" | "needs_review" | "accepted";
 export interface DeepSeekTask {
   taskId: string; objective: string; hostId: string; sessionId: string; workspace?: string;
+  // Snapshots written before 0.9.1 have no model binding.
+  expectedSelection?: DshSelection;
+  modelEvidence?: DeepSeekRequestModelEvidence & { source: "request/header" | "bridge" };
+  modelMismatch?: boolean;
   constraints: string[]; acceptanceCommands: string[]; state: DeepSeekTaskState;
   attemptId: string; attempt: number; requestId: string; turnId?: string;
   runOpen: boolean; dispatchState: "reserved" | "accepted" | "uncertain" | "rejected";
   createdAt: string; updatedAt: string; deadlineAt: string; lastEventSeq: number;
   lastProgress?: string; report?: string; artifacts: string[]; evidence: string[];
-  blockingReason?: string; blockingKind?: "transport" | "dispatch_unknown" | "deadline" | "waiting_input" | "cancel_requested" | "executor";
+  blockingReason?: string; blockingKind?: "transport" | "dispatch_unknown" | "deadline" | "waiting_input" | "cancel_requested" | "executor" | "model";
   syncError?: string; eventPageLimit?: number; cancelRequested?: boolean; cancelNote?: string; cancelledAt?: string;
   reviewNote?: string; reviewedAt?: string;
 }
@@ -48,6 +53,7 @@ export class DeepSeekStore {
       if (current && task.attempt === 1) return { created: false, task: current };
       if (current && (current.runOpen || current.attempt + 1 !== task.attempt)) throw new Error("Task changed or still has an unconfirmed active run; synchronize before rework");
       if (current && (current.hostId !== task.hostId || current.sessionId !== task.sessionId)) throw new Error("Rework cannot change the bound Harness session");
+      if (current?.expectedSelection && !sameDshSelection(task.expectedSelection, current.expectedSelection)) throw new Error("Rework cannot change the model binding");
       const conflict = this.db.prepare("SELECT task_id FROM deepseek_tasks WHERE host_id=? AND session_id=? AND run_open=1 AND task_id<>?").get(task.hostId, task.sessionId, task.taskId) as { task_id: string } | undefined;
       if (conflict) throw new Error(`Harness session already has active task ${conflict.task_id}`);
       if (this.db.prepare("SELECT attempt_id FROM deepseek_attempts WHERE attempt_id=?").get(task.attemptId)) throw new Error("Attempt identity already exists");
@@ -59,15 +65,23 @@ export class DeepSeekStore {
     return this.transaction(() => {
       const task = this.require(taskId);
       if (task.attemptId !== attemptId || task.state === "accepted" || (options.expectedOpen !== undefined && task.runOpen !== options.expectedOpen) || (options.expectedDispatchStates && !options.expectedDispatchStates.includes(task.dispatchState))) return task;
-      const next = { ...task, ...patch, taskId: task.taskId, attemptId: task.attemptId, attempt: task.attempt, requestId: task.requestId, hostId: task.hostId, sessionId: task.sessionId, updatedAt: new Date().toISOString() };
+      const next = { ...task, ...patch, expectedSelection: task.expectedSelection, taskId: task.taskId, attemptId: task.attemptId, attempt: task.attempt, requestId: task.requestId, hostId: task.hostId, sessionId: task.sessionId, updatedAt: new Date().toISOString() };
       this.write(next); return next;
     });
   }
   /** Store raw envelopes locally; only matching request AND turn may update a task. */
-  applyEvents(taskId: string, attemptId: string, events: DeepSeekEvent[], cursor: number): DeepSeekTask {
+  applyEvents(taskId: string, attemptId: string, events: DeepSeekEvent[], cursor: number, anchor?: DeepSeekRequestModelEvidence): DeepSeekTask {
     return this.transaction(() => {
       let task = this.require(taskId);
       if (task.attemptId !== attemptId) return task;
+      // A continuation can reuse the host's earlier header. A header belonging
+      // to this turn takes precedence, even when delivered on a later page.
+      if (task.runOpen && task.expectedSelection && !task.modelEvidence && anchor &&
+          anchor.requestId === task.requestId && anchor.sessionId === task.sessionId &&
+          Number.isSafeInteger(anchor.headerSeq) && anchor.headerSeq >= 0 && anchor.headerSeq <= cursor &&
+          sameDshSelection(anchor, task.expectedSelection)) {
+        task.modelEvidence = { ...task.expectedSelection, headerSeq: anchor.headerSeq, requestId: task.requestId, sessionId: task.sessionId, source: "bridge" };
+      }
       for (const event of events) {
         if (!Number.isSafeInteger(event.seq) || event.seq < 0) continue;
         const exists = this.db.prepare("SELECT seq FROM deepseek_events WHERE attempt_id=? AND seq=?").get(attemptId, event.seq);
@@ -75,6 +89,16 @@ export class DeepSeekStore {
         this.db.prepare("INSERT INTO deepseek_events(attempt_id,seq,raw_json) VALUES(?,?,?)").run(attemptId, event.seq, JSON.stringify(event));
         if (event.requestId !== task.requestId || (task.turnId && event.turnId && event.turnId !== task.turnId) || !task.runOpen) continue;
         task = { ...task, turnId: task.turnId ?? (event.type === "accepted" ? undefined : event.turnId), dispatchState: "accepted", lastProgress: event.text ?? task.lastProgress };
+        if (task.expectedSelection && event.rawType === "request/header") {
+          const config = (event.data as { header?: { config?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } } } | undefined)?.header?.config;
+          const expected = task.expectedSelection;
+          if (event.turnId && event.turnId === task.turnId && config?.provider === expected.providerId &&
+              config.model === expected.modelId && (config.reasoningEffort ?? null) === expected.reasoningEffort) {
+            task.modelEvidence = { ...expected, headerSeq: event.seq, requestId: task.requestId, sessionId: task.sessionId, source: "request/header" };
+          } else {
+            task.modelMismatch = true;
+          }
+        }
         if (event.type === "started" || event.type === "accepted" || event.type === "progress") {
           // Telemetry and parallel tool output may arrive while a question is still
           // pending. Only a new native step proves that execution has resumed.
@@ -93,6 +117,11 @@ export class DeepSeekStore {
           const declared = task.report.match(/^TASK_STATUS:\s*(blocked|failed|cancelled)\s*$/im)?.[1];
           task.state = declared === "blocked" || declared === "failed" || declared === "cancelled" ? declared : "needs_review";
           task.artifacts = [...new Set([...(task.artifacts ?? []), ...(event.artifacts ?? [])])]; task.blockingReason = task.state === "needs_review" ? undefined : task.report; task.blockingKind = task.state === "needs_review" ? undefined : "executor";
+          if (task.state === "needs_review" && task.expectedSelection && (task.modelMismatch || !task.modelEvidence)) {
+            task.state = "blocked";
+            task.blockingKind = "model";
+            task.blockingReason = task.modelMismatch ? "MODEL_BINDING_CHANGED: Native request header differs from the approved model." : "MODEL_UNVERIFIED: Missing model evidence for this request.";
+          }
         } else if (event.type === "failed" || event.type === "cancelled") {
           task.state = event.type; task.runOpen = false; task.report = event.text ?? task.lastProgress;
           task.blockingReason = event.error ?? event.text; task.blockingKind = "executor"; if (event.type === "cancelled") task.cancelledAt = new Date().toISOString();
@@ -128,6 +157,10 @@ export class DeepSeekStore {
     return this.transaction(() => {
       const task = this.require(taskId);
       if (task.attemptId !== attemptId || task.state !== "needs_review" || task.runOpen) throw new Error("Task changed during review or has not completed");
+      if (task.expectedSelection && (task.modelMismatch || task.modelEvidence?.requestId !== task.requestId ||
+          task.modelEvidence.sessionId !== task.sessionId || !sameDshSelection(task.modelEvidence, task.expectedSelection))) {
+        throw new Error("Acceptance requires verified model evidence for this attempt");
+      }
       const next: DeepSeekTask = { ...task, state: "accepted", reviewNote: note, reviewedAt: new Date().toISOString(), evidence, artifacts: [...new Set([...task.artifacts, ...artifacts])], updatedAt: new Date().toISOString() };
       this.write(next); return next;
     });

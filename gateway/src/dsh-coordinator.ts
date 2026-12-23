@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { TaskStore, StoredTask, TaskUpdate } from "./task-store.js";
 import type { DshBinding } from "./dsh-bindings.js";
-import type { DshTransport, DshSelection, DshSession } from "./dsh-client.js";
+import { sameDshSelection as same, type DshTransport, type DshSelection, type DshSession } from "./dsh-client.js";
 import type { ExecutionSelection } from "./task-contract.js";
 import { validateSupportedTaskContract } from "./task-contract.js";
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
@@ -26,7 +26,6 @@ export type DshRateObserver = (selection: ExecutionSelection) => Promise<ModelRa
 /** Compatibility alias for integrations opting into a free-only policy. */
 export type DshFreeRateVerifier = DshRateObserver;
 const fail = (code: string, message: string): never => { throw new AdmissionError(code, message); };
-const same = (a: DshSelection | null | undefined, b: DshSelection) => !!a && a.providerId === b.providerId && a.modelId === b.modelId && (a.reasoningEffort ?? null) === b.reasoningEffort;
 const selection = (e: ExecutionSelection): DshSelection => ({ providerId: e.providerId, modelId: e.modelId, reasoningEffort: e.reasoningEffort });
 const MODEL_DRIFT = "The native request model differs from its immutable selection.";
 const MISSING_MODEL = "DSH stopped without request-level model evidence for this request; the turn cannot be authenticated as the immutable selection.";

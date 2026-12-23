@@ -50,6 +50,8 @@ jobs:
           }
       - name: Deployment, packaging and execution regressions
         run: node --import ./test/support/typescript-loader.mjs --test test/deployment.test.ts test/package.test.ts test/desktop-queue.test.ts test/persistent-service.test.ts test/native-desktop-trigger.test.ts test/native-renderer-url.test.ts test/windows-startup.test.ts test/native-turn-failure.test.ts test/native-failure-diagnostic.test.ts test/brief-result.test.ts test/task-application-service.test.ts test/backend-integration.test.ts test/workbench-http.test.ts test/workbench-panel.test.ts test/evidence-consistency.test.ts test/workspace-workers.test.ts test/inspect-task.test.ts test/task-store.test.ts test/coordinator.test.ts test/queue-reliability.test.ts test/reliability-v2.test.ts test/bounded-command.test.ts test/command-cleanup.test.ts test/native-process.test.ts
+      - name: Standalone DSH MCP model binding and task recovery
+        run: node --import ./test/support/typescript-loader.mjs --test test/deepseek-client-discovery.test.ts test/deepseek-coordinator.test.ts test/deepseek-model-stdio.test.ts
       - name: DSH local transport and native bridge regressions
         run: |
           node --import ./test/support/typescript-loader.mjs --test test/dsh-transport.test.ts

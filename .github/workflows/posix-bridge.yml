@@ -33,5 +33,7 @@ jobs:
         run: npm ci
       - name: Build gateway
         run: npm run build
+      - name: Standalone DSH MCP model binding and task recovery
+        run: node --import ./test/support/typescript-loader.mjs --test test/deepseek-coordinator.test.ts test/deepseek-model-stdio.test.ts
       - name: Unix socket transport, registry privacy and sh launchers
         run: node --import ./test/support/typescript-loader.mjs --test test/deepseek-client.test.ts test/deepseek-server.test.ts test/launcher.test.ts
