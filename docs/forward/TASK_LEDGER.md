@@ -9,7 +9,7 @@
 | D0-01 版本与包/技能核对 | 候选包重建（734 文件）、技能六文件一致性沿用上轮结论 | source + machine | `I\candidate-cp2-extract\…\` 解压根、`docs/forward/I_CHECKPOINT_2.md` §5 | 安装后运行身份 codeHash 对齐需要真装 |
 | D0-02 53 项矩阵 | 新建 `SCENARIO_INDEX.md` 逐项挂本轮证据 | source | `docs/forward/SCENARIO_INDEX.md` | 大量项只能挂 source/synthetic |
 | D0-03 边界与旧任务裁决 | `README.md` 七档等级与禁止说法、旧任务三层分类沿用 A 线结论 | source | `docs/forward/README.md`、`A_LINE_RECEIPT.md` | `rc2-live-20261106b` 仍需人裁决 |
-| D1-01 安装器与回退 | A04 有界锁文件安装 + 首跑内联；隔离安装根自举/重复/升级/回退全 exit 0；**本轮新做**：`desktop:build` 与 `desktop:package` 均 exit 0，桌面包 752 文件 / 2,903,333 B / `cb3effed…` | machine | `A\bootstrap-*.log`、`A\bootstrap-*.json`、`A\drill\`、`I\desktop-build.log`、`I\desktop-package.log`、`I\workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip(.sha256)` | 未在本机或异机真实安装当前候选；窗口层 0 |
+| D1-01 安装器与回退 | A04 有界锁文件安装 + 首跑内联；隔离安装根自举/重复/升级/回退全 exit 0；**本轮新做**：`desktop:build` 与 `desktop:package` 均 exit 0，桌面包 752 文件 / 2,903,333 B / `cb3effed…` | machine | `A\bootstrap-*.log`、`A\bootstrap-*.json`、`A\drill\`、`I\desktop-build.log`、`I\desktop-package.log`、`I\workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip(.sha256)` | 未真实安装当时的候选包；窗口层 0 |
 | D1-02 双端真实代码任务 | 未做 | — | — | 需真实派工确认（外部条件 A1/A4/A5） |
 | D1-03 返工取消恢复 | A03 补 `UnreadableJournalError` 与输入答案只消费一次 | source | `A_LINE_RECEIPT.md`、`test/run-journal.test.ts` | 真实取消/期限路径需 window/live |
 | D1-04 不确定任务围栏 | 原裁决保持，未重开 | source | 原 `F-CONTRACT-1` 记录 | 真实异常卡不补做（已决定） |
@@ -33,12 +33,12 @@
 | D6-04 通知/脱敏导出 | 导出统计整事件流、bytes 与预览一致；通知失败原因透传 | source | `test/delivery-export.test.ts`、`test/notification-center.test.ts` | 窗口未就绪不写通过 |
 | D6-05 统计页面 | 样本/时间窗/覆盖/检查器错误显示 | source | `test/statistics-page.test.ts`、`test/statistics.test.ts` | 无实证省钱结论仍禁止 |
 | D7-01 打包/安装/回退 | 最终候选 final5：745 条目 / 2,483,527 B / ZIP `da0f35d1…` / manifest `8150249b…`、`verify-release` 744/744 hashesMatch、安装前置自检 `ok:true`（totalBytes 8,125,788）；同一 tree 重打包字节一致；桌面包 752 文件 / `cb3effed…`；**final5 在隔离根跑完 drill（含 6 条负例）/upgrade-drill/rollback-plan 全 exit 0，`version-check` 744/744 `exact:true`**；CI 工作流已写未跑 | machine | `I\candidate-final5-verify.txt`、`I\candidate-final5-check.json`、`I\candidate-final5-manifest.json`、`I\candidate-final5-{drill,upgrade,rollback,version}.log`、`I\repro-final.log`、`I\workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip(.sha256)` | 未真实安装、未升级旧安装、CI 未执行 |
-| D7-02 异机 | 未做 | — | — | 需第二台 Windows 与独立操作者（A8） |
+| D7-02（历史编号） | 当时未执行 | — | — | 2026-12-23 已取消 |
 | D7-03 许可与授权说明 | 未做 | — | — | 需权利人决定（A9） |
 | D7-04 CI 与远端 | 未做 | — | — | 未获推送/CI 授权 |
 | D7-05 回执与索引 | 本轮交付总回执、RESUME、53 项索引 | source | 本文件、`SCENARIO_INDEX.md`、`TOTAL_RECEIPT.md` | 发行仍待授权 |
 
 ## 一句话结论
 
-源码层：31 项中的 28 项有本轮代码/测试推进；`D1-02`、`D7-02`、`D7-04` 无任何本轮推进（全部卡在外部条件）。
+源码层：31 项中的 28 项有本轮代码/测试推进；`D1-02`、`D7-02`、`D7-04` 当时未推进。D7-02 已从当前计划移除。
 真实可用层：0 项。本机唯一真实运行证据是 `workbench-entry` 的降级启动（进程存活 + 三个只读端点），不含桌面页渲染、不含真实派工。

@@ -1,11 +1,11 @@
-# 第二台 Windows 实机部署验收
+# Windows 部署核对清单
 
-验收目标：在第二台 Windows 物理电脑上，由维护者本人或测试者仅按 [安装说明](INSTALL_WINDOWS.md)从全新 clone 完成安装与真实任务闭环，使用该机器自己的目录、账号和数据。维护者电脑上的多个临时目录、mock、单元测试和发布包解压验证分别记录，不作为第二台物理机器成功。若由维护者本人操作，报告注明同一操作者，只证明跨机器复现。
+在需要核对安装或升级结果时，按 [安装说明](INSTALL_WINDOWS.md) 检查本机环境。实际部署、真实派工和隔离演练分别记录。涉及真实派工时，每项任务都先核对执行器、来源、模型、推理档位和费用，取得用户确认后再开始。
 
 ## 环境与安装
 
 1. 从社区仓库全新 clone，记录提交和 Node/WorkBuddy 版本；不复制维护者 .env、数据库、会话、登录信息或全局配置。
-2. 选择不同的安装位置，建议包含空格或中文。按说明执行 plan、install、重复 install、doctor；确认重复安装无额外修改。
+2. 选择独立的安装位置，建议包含空格或中文。按说明执行 plan、install、重复 install、doctor；确认重复安装无额外修改。
 3. 审核并合并本机 MCP 片段，连接 workbuddy。每次需要维护者口头补充的步骤都记为文档或程序缺陷，不能省略为“已经装好”。
 4. 登录、原生权限和首次连接初始化由本机使用者处理；不降低系统策略、不自动批准权限、不换收费模型。
 
@@ -28,22 +28,22 @@
 在 gateway 目录执行：
 
 ```powershell
-node scripts/deployment-check.mjs --machine-label second-machine --output "./data/deployment-check-initial.json"
+node scripts/deployment-check.mjs --machine-label local-windows --output "./data/deployment-check-initial.json"
 ```
 
 先得到本地环境检查和 pending 的场景。完成演练后，用自己的真实任务 ID 替换占位值并选用新的报告文件名：
 
 ```powershell
-node scripts/deployment-check.mjs --machine-label second-machine --normal-task "NORMAL_TASK_ID" --rework-task "REWORK_TASK_ID" --cancel-task "CANCEL_TASK_ID" --output "./data/deployment-check-final.json"
+node scripts/deployment-check.mjs --machine-label local-windows --normal-task "NORMAL_TASK_ID" --rework-task "REWORK_TASK_ID" --cancel-task "CANCEL_TASK_ID" --output "./data/deployment-check-final.json"
 ```
 
-工具只读本地状态，不派工、不恢复、不取消任务；不输出真实任务 ID、账号、路径、对话或报告正文。它核对已保存的原生停止、任务/轮次/会话身份、认证回报与独立验收记录。保存证据不是刚刚观察的原生状态。reconnect 永远保留 pending，由实机操作者另写事实与结果；工具不能自动证明物理机器身份。
+工具只读本地状态，不派工、不恢复、不取消任务；不输出真实任务 ID、账号、路径、对话或报告正文。它核对已保存的原生停止、任务/轮次/会话身份、认证回报与独立验收记录。保存证据不是刚刚观察的原生状态。reconnect 永远保留 pending，由实机操作者另写事实与结果。
 
 命令退出码 0 表示本地环境检查通过，不表示整份部署验收完成。检查报告中每个场景以及手工 reconnect/升级/卸载记录，才能给出最终结论。
 
-## 异机可审查部署步骤模板
+## 部署记录模板
 
-下列步骤供 10 线在第二台物理机上逐条记录。每步写真实命令、退出码、起止时间和产物路径；没有记录的一步视为未执行，不用“应该可以”代替。
+在本地记录执行过的命令、退出码、起止时间和产物路径。未执行的步骤标明未验证。
 
 ### 1. 部署步骤
 
@@ -85,7 +85,7 @@ node scripts/candidate-installation.mjs rollback-plan --package "<当前版本�
 
 回退前必须有停止证据；有活动任务、停止不明或常驻服务时安装与回退都不放行，先按安装说明第5节处理。计划的 `schema.decision` 为 `incompatible`/`unknown` 时不做文件替换，保留现有版本与数据，按 [恢复说明](../RESTORE.md) 走相容路线。回退后重跑 `version-check` 与 `doctor`，并把失败补救记录写进报告。
 
-### 4. 异机依赖检查清单
+### 4. 运行依赖检查清单
 
 | 项目 | 期望 | 观测方式 |
 |---|---|---|
@@ -101,6 +101,4 @@ node scripts/candidate-installation.mjs rollback-plan --package "<当前版本�
 
 ## 提交反馈
 
-用匿名机器标签（如 win-02）记录实际操作系统、应用版本、提交、操作者类型、各步骤结果及卡点。模板字段不能用“预计通过”替代实测。公开前检查报告、截图和 Git 元数据；完整原始材料留在私有位置，报告中手写补充也须去除账号和真实业务信息。
-
-当前状态：程序和流程已提供，第二台物理机器真实结果尚未取得。只有拿到异机部署证据并修复阻塞后，才将跨机器支持写成已验证。
+用匿名环境标签（如 local-windows）记录实际操作系统、应用版本、提交、操作者类型、各步骤结果及卡点。模板字段不能用“预计通过”替代实测。公开前检查报告、截图和 Git 元数据；完整原始材料留在私有位置，报告中手写补充也须去除账号和真实业务信息。

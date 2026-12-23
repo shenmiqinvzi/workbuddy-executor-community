@@ -15,7 +15,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { runProductivityCommand } from "../src/desktop-productivity.js";
-import { openProductivityRuntime, PRODUCTIVITY_FILES } from "../src/productivity-runtime.js";
+import { openProductivityRuntime, PRODUCTIVITY_FILES, productivityDirectory } from "../src/productivity-runtime.js";
 import type { DeliveryExportStore } from "../src/delivery-export.js";
 import type { StoredTask } from "../src/task-store.js";
 
@@ -73,6 +73,20 @@ function runtime() {
   const store = fakeStore();
   return { configDir, store, ...openProductivityRuntime({ configDir, store }) };
 }
+
+test("separate workbench data preserves native history and legacy dual-executor defaults", () => {
+  const root = temporaryDirectory();
+  const config = { dbFile: path.join(root, "data", "tasks.sqlite"), workbuddyConfigDir: path.join(root, "native") };
+  assert.equal(productivityDirectory(config, {}), config.workbuddyConfigDir);
+  assert.equal(productivityDirectory(config, { WORKBUDDY_ISOLATED_SERVICE: "1" }), config.workbuddyConfigDir);
+  assert.throws(() => productivityDirectory(config, { WORKBUDDY_WORKBENCH_DATA_DIR: "relative" }), /absolute/);
+  const configDir = productivityDirectory(config, { WORKBUDDY_WORKBENCH_DATA_DIR: path.join(root, "data", "productivity") });
+  assert.equal(configDir, path.join(root, "data", "productivity"));
+  const { commands } = openProductivityRuntime({ configDir, store: fakeStore() });
+  runProductivityCommand(commands, "productivity_template_save", { template: templateBody() });
+  assert.ok(fs.existsSync(path.join(configDir, PRODUCTIVITY_FILES.templates)));
+  assert.equal(fs.existsSync(config.workbuddyConfigDir), false);
+});
 
 test("desktop productivity: non-productivity methods are left to the older channel", () => {
   const { commands } = runtime();

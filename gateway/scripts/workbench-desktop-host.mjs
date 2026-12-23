@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // A desktop-owned, read-only composition root. No native worker, sync, quota
 // collector, dispatch or model preparation is started by opening the window.
-// L06 writes only inside WORKBUDDY_CONFIG_DIR (templates, notification ledger,
-// user-chosen export folder); the task database still changes only through a
-// human stop declaration.
+// L06 uses the selected workbench directory (templates, notification ledger,
+// user-chosen export folder). Worktree decisions and declarations are explicit
+// private desktop commands and never registered on the HTTP listener.
 import fs from 'node:fs';
 import { loadConfig } from '../dist/config.js';
 import { TaskApplicationService } from '../dist/task-application-service.js';
@@ -23,10 +23,11 @@ import { runsDirectory } from '../dist/run-journal.js';
 import { loadDotEnv } from '../dist/env.js';
 import { createDesktopDispatchSession, desktopJournal } from '../dist/desktop-dispatch-runtime.js';
 import { createDesktopControlSession } from '../dist/desktop-control-runtime.js';
-import { installDesktopCommands } from './workbench-desktop-commands.mjs';
+import { DesktopIsolationSession } from '../dist/desktop-isolation.js';
+import { DesktopWorktreeSession } from '../dist/desktop-worktrees.js';
+import { desktopProductivityCommands, installDesktopCommands } from './workbench-desktop-commands.mjs';
 import { statisticsSources } from '../dist/statistics-http.js';
-import { exportStatisticsFrom, openProductivityRuntime } from '../dist/productivity-runtime.js';
-import { runProductivityCommand } from '../dist/desktop-productivity.js';
+import { exportStatisticsFrom, openProductivityRuntime, productivityDirectory } from '../dist/productivity-runtime.js';
 
 loadDotEnv();
 if (process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS === '1') console.error('[host] PATH=' + (process.env.PATH ?? '<unset>') + ' SystemRoot=' + (process.env.SystemRoot ?? '<unset>') + ' temp=' + (process.env.TEMP ?? '<unset>'));
@@ -63,7 +64,7 @@ const service = new TaskApplicationService(coordinator, config.maxTaskAttempts ?
 // the config directory, not in the task database. Nothing here mutates task
 // state; the only task write is still the stop declaration below.
 const productivity = openProductivityRuntime({
-    configDir: config.workbuddyConfigDir,
+    configDir: productivityDirectory(config),
     store,
     // Desktop-only delivery: one line per notification on the same private pipe
     // the window already owns. The ledger, not this frame, is the record.
@@ -78,9 +79,10 @@ const server = new WorkbenchHttpServer({
     productivity: productivity.sources,
     readiness: { observe: () => observeReadiness({ config, origin: 'scripts/workbench-desktop-host.mjs', probes: readinessProbes }) },
 });
+const worktrees = new DesktopWorktreeSession(config, id => store.worktrees.panel(id));
 try {
     const port = await server.listen(0);
-    console.log(JSON.stringify({ event: 'desktop_host_ready', port, readOnly: true, desktopCommands: true, productivity: true, runtime: runtimeVersion }));
+    console.log(JSON.stringify({ event: 'desktop_host_ready', port, readOnly: true, desktopCommands: true, worktrees: worktrees.available, productivity: true, runtime: runtimeVersion }));
 } catch (error) { store.close(); throw error; }
 let closing;
 // Recovery evidence is read-only by construction: it reads saved records and
@@ -88,7 +90,7 @@ let closing;
 const recovery = Object.freeze({ show: identity => store.operationEvidence(identity) });
 // 待处理核对走同一个只读存储：给出一句原因所需的事实，不解决、不重派、不释放容量。
 const attention = Object.freeze({ verify: taskId => store.taskEvidence(taskId) });
-// A declaration is the only write this host performs, and it is created lazily:
+// The stop declaration writer is created lazily:
 // opening the window must still leave the database byte-identical. The record
 // is a human assertion, never native evidence, and it moves no task state.
 let declarationWriter;
@@ -100,10 +102,10 @@ const declarations = Object.freeze({
         return declarationWriter.stopDeclarations.declare({ ...input, snapshot });
     }
 });
-const productivityCommands = Object.freeze({
-    run: (method, parameters) => Promise.resolve(runProductivityCommand(productivity.commands, method, parameters)),
-});
-installDesktopCommands(createDesktopDispatchSession(config),process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands);
+const productivityCommands = desktopProductivityCommands(productivity);
+const dispatch = createDesktopDispatchSession(config);
+const isolation = new DesktopIsolationSession(config, dispatch);
+installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation);
 // Notification episodes are polled on a timer, never pushed by the page: the
 // centre reads saved events, dedupes by event identity and throttles per reason.
 // A failed poll leaves the ledger untouched and is retried on the next tick.

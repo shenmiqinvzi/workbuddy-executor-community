@@ -38,7 +38,7 @@ import {
   workbenchPortFromEnv,
 } from "./workbench-http.js";
 import { statisticsSources } from "./statistics-http.js";
-import { exportStatisticsFrom, openProductivityRuntime } from "./productivity-runtime.js";
+import { exportStatisticsFrom, openProductivityRuntime, productivityDirectory } from "./productivity-runtime.js";
 import { attributeTaskUsageFromLedger } from "./usage-attribution.js";
 import { WorkBuddyQuotaCollector } from "./quota-observation.js";
 import { WorkBuddyCreditBalanceCollector } from "./credit-balance.js";
@@ -105,7 +105,7 @@ async function serveFull(config: Config): Promise<void> {
   // This entry never delivers a notification and never writes a template; a GET
   // only reports what the desktop surface saved earlier.
   const productivity = openProductivityRuntime({
-    configDir: config.workbuddyConfigDir,
+    configDir: productivityDirectory(config),
     store,
     statistics: exportStatisticsFrom(statistics),
   });

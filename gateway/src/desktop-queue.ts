@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config.js";
 import { readDesktopSession } from "./desktop-runtime.js";
+import { resolveWindowsDesktop } from "./native-windows-layout.js";
 import { sameExecutable, sameWorkspacePath, windowsProcessTable } from "./native-process.js";
 import { DurableRuns, RunJournal, runsDirectory, writePrivateJson, hasNativeStopEvidence, type RunRequest, type RunSnapshot } from "./run-journal.js";
 import { TaskStore } from "./task-store.js";
@@ -53,16 +54,18 @@ export function assertDesktopCaller(config: Config): DesktopActor {
  * WorkBuddy process that owns this configuration.
  */
 function assertDesktopCallerWindows(config: Config): DesktopActor {
+  const layout = resolveWindowsDesktop(config.cliElectronPath);
   let table;
   try { table = windowsProcessTable(); }
   catch { throw new Error("Cannot verify the real WorkBuddy desktop process ancestry. Native process metadata is unavailable; reporting is refused."); }
+  layout.assertCurrent();
   const byPid = new Map(table.map((row) => [row.pid, row]));
   let pid = process.ppid;
   for (let step = 0; pid > 0 && step < 30; step++) {
     const row = byPid.get(pid);
     if (!row) break;
     const command = row.commandLine ?? "";
-    if (sameExecutable(row.exe, config.cliElectronPath) && !/--type=|--stdio|sidecar-entry|daemon-app-server|cli[\\/]bin/i.test(command)) return { desktopPid: pid };
+    if (sameExecutable(row.exe, layout.image) && !/--type=|--stdio|sidecar-entry|daemon-app-server|cli[\\/]bin/i.test(command)) return { desktopPid: pid };
     if (row.ppid === pid) break;
     pid = row.ppid;
   }

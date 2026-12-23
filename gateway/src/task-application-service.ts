@@ -204,6 +204,8 @@ export class TaskApplicationService {
   acceptReview(input: ReviewOptions & { reviewId: string }) { return this.coordinator.store.reviews.accept(input); }
   listReviews(taskId: string) { return this.coordinator.store.reviews.list(taskId); }
   readPanelTask(taskId: string) { return readPanelTask(this.coordinator.store, this.runsDir, taskId, true, this.leaseReader); }
+  listPanelWorktrees() { return { items: this.coordinator.store.worktrees.summaries() }; }
+  readPanelWorktree(taskId: string) { return this.coordinator.store.worktrees.panel(taskId); }
   listRecentPanelTasks(limit: number) {
     const tasks = this.coordinator.store.listRecentTasks(limit).map(task => readPanelTask(this.coordinator.store, this.runsDir, task.taskId, false, this.leaseReader));
     return { ok: true as const, readOnly: true, snapshotOnly: true, schemaVersion: PANEL_SCHEMA, tasks, nextAfterTaskId: null };

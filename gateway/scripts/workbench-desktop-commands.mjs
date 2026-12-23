@@ -1,16 +1,34 @@
 import {desktopExact} from '../dist/desktop-dispatch.js';
 import {recommendTask} from '../dist/recommendation.js';
 import {instantiateTemplate} from '../dist/project-template.js';
+import {loadDesktopTemplate} from '../dist/desktop-template.js';
+import {runProductivityCommand} from '../dist/desktop-productivity.js';
+import path from 'node:path';
+
+// Saving, listing and loading must all see the same versioned store.
+export function desktopProductivityCommands(runtime) {
+    return Object.freeze({
+        sources: runtime.sources,
+        run: (method, parameters) => runProductivityCommand(runtime.commands, method, parameters),
+    });
+}
 
 // Private parent/child transport only. Nothing is registered on the HTTP server.
-export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null) {
+export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null) {
     return async (method, parameters) => {
         if (method === 'catalog') { desktopExact(parameters, []); return session.catalog(); }
+        if (method === 'catalog_refresh') { desktopExact(parameters, []); return session.catalog('refresh'); }
         if (method === 'recommend') {
             // An explanation of the catalog the page can already read: no model
             // call, no attempt, and no write to the task store.
             return recommendTask(parameters, await session.catalog(), Date.now());
         }
+        // Only the native shell can request a confirmation or redeem it.
+        // The public web action "worktree" is deliberately not a pipe method.
+        if (isolation && method === 'isolate_review') return isolation.review(parameters);
+        if (isolation && method === 'isolate_commit') return isolation.commit(parameters);
+        if (worktrees && method === 'worktree_review') return worktrees.review(parameters);
+        if (worktrees && method === 'worktree_commit') return worktrees.commit(parameters);
         if (method === 'latest') { desktopExact(parameters, []); return session.latest(); }
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {
@@ -52,10 +70,18 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
             if(confirmation!==`declare native stop ${taskId} ${attemptId} ${revision}`)throw Object.assign(new Error('Type the shown sentence exactly to declare a stop.'),{name:'AdmissionError',code:'CONFIRMATION_REQUIRED'});
             return declarations.declare({taskId,attemptId,revision,statement,actor:'local-interactive-user'});
         }
+        if (productivity && method === 'productivity_template_load') {
+            desktopExact(parameters, ['templateId', 'workspace']);
+            const {templateId, workspace} = parameters;
+            if (typeof templateId !== 'string' || !/^tmpl-[A-Za-z0-9-]{8,64}$/.test(templateId)
+                || typeof workspace !== 'string' || /[\u0000-\u001f\u007f]/.test(workspace) || !path.isAbsolute(workspace))
+                throw Object.assign(new Error('请选择已保存的模板和原项目目录。'), {name:'AdmissionError', code:'INVALID_REQUEST'});
+            const {policy} = await session.catalog();
+            return loadDesktopTemplate(productivity.sources.templates, parameters, policy);
+        }
         if (productivity && method === 'productivity_template_instantiate') {
-            // A saved template becomes a draft only through this command. The
-            // deadline ceiling is read from the stored collaboration policy,
-            // never from the request: a template cannot raise its own budget.
+            // Legacy workspaceId clients receive a draft with the same policy
+            // ceilings. Neither route accepts a caller-supplied budget.
             desktopExact(parameters,['templateId','workspaceId']);
             const {templateId,workspaceId}=parameters;
             if(typeof templateId!=='string'||!/^tmpl-[A-Za-z0-9-]{8,64}$/.test(templateId))throw Error('Invalid template identity.');
@@ -78,8 +104,8 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         throw Error('Unsupported desktop command.');
     };
 }
-export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null) {
-    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity);
+export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null) {
+    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity, worktrees, isolation);
     let pending = 0, buffer = '', dropping = false;
     input.setEncoding('utf8');
     async function receive(line) {
@@ -94,7 +120,10 @@ export function installDesktopCommands(session, input = process.stdin, output = 
             try {
                 const value = await handle(message.method, message.parameters);
                 const reply = JSON.stringify({event:'desktop_command_result',id,ok:true,value});
-                if (Buffer.byteLength(reply)>1_000_000) throw Error('Desktop result exceeded its bound.');
+                if (Buffer.byteLength(reply)>1_000_000) {
+                    if (message.method === 'worktree_review') throw Object.assign(new Error('确认内容超出桌面显示上限，已保留隔离目录。'), {name:'AdmissionError',code:'WORKTREE_LIMIT'});
+                    throw Error('Desktop result exceeded its bound.');
+                }
                 output.write(reply+'\n');
             } finally {pending--;}
         } catch (error) {

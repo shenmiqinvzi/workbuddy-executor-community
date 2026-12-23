@@ -31,7 +31,7 @@ export async function runDeploymentCheck(args=process.argv.slice(2)) {
   const config=loadConfig();
   const report={schemaVersion:"workbuddy-deployment/v1",machineLabel:label,checkedAt:new Date().toISOString(),platform:process.platform,node:process.versions.node,runtime:{release:runtimeVersion.release,codeHash:runtimeVersion.codeHash},
     local:await diagnose(),scenarios:{normal:checkDeploymentTask(config,"normal",parsed.values["normal-task"]),rework:checkDeploymentTask(config,"rework",parsed.values["rework-task"]),cancel:checkDeploymentTask(config,"cancel",parsed.values["cancel-task"]),reconnect:{status:"pending",reason:"Observe reconnection of the original task and record the manual check separately."}},
-    scope:"Local configuration and saved evidence only. No proof of a second physical machine, live native state or manual reconnection is inferred.",taskSent:false};
+    scope:"Local configuration and saved evidence only. Live native state and manual reconnection require separate observation.",taskSent:false};
   if(parsed.values.output){
     const output=path.resolve(parsed.values.output);
     fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+"\n",{flag:"wx",mode:0o600});

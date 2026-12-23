@@ -5,6 +5,9 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { TaskStore } from "../src/task-store.js";
+import { TaskApplicationService } from "../src/task-application-service.js";
+import { WorkbenchHttpServer } from "../src/workbench-http.js";
+import { openWorkbenchReadStore } from "../scripts/workbench-read-store.mjs";
 import { reviewFixture } from "./support/review-fixture.js";
 
 function git(root: string, ...args: string[]) {
@@ -28,6 +31,162 @@ function fixture(t: { after(fn: () => void): void }) {
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); });
   return { root, store, db, trees: store.worktrees };
 }
+
+async function withPanel(db: string, read: (url: string) => Promise<void>) {
+  const store = openWorkbenchReadStore(db);
+  assert.deepEqual(Object.keys(store.worktrees).sort(), ["panel", "summaries"]);
+  const service = new TaskApplicationService({ store } as never, 1, path.join(path.dirname(db), "runs"));
+  const server = new WorkbenchHttpServer({ service, health: () => { throw Error("unexpected health probe"); } });
+  const port = await server.listen(0);
+  try { await read(`http://127.0.0.1:${port}/workbench/v1/panel/worktrees`); }
+  finally { await server.close(); store.close(); }
+}
+
+async function value(url: string) {
+  const response = await fetch(url);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const body = await response.json() as any;
+  assert.equal(response.status, 200, JSON.stringify(body.error));
+  assert.equal(body.readOnly, true);
+  return body.value;
+}
+
+for (const id of [".", ".."]) {
+  test("read-only panel resolves dot-only MCP task ID " + id, async t => {
+    const { trees, root, db } = fixture(t);
+    const { workspace } = trees.prepare(id, root);
+    await withPanel(db, async url => {
+      const detail = url + "?taskId=" + id;
+      const row = await value(detail);
+      assert.equal(row.taskId, id);
+      assert.equal(row.workspace, workspace);
+      assert.equal((await fetch(detail + "&taskId=other")).status, 400);
+      assert.equal((await fetch(url + "/other?taskId=" + id)).status, 400);
+      assert.equal((await fetch(detail, { method: "POST" })).status, 405);
+      assert.equal((await value(url)).items.length, 1);
+    });
+  });
+}
+
+test("worktree panel survives restart and follows a decision without a task revision change", async t => {
+  const f = await reviewFixture(t, "workbuddy", { isolated: true });
+  await f.finish(true, undefined, () => {
+    fs.writeFileSync(path.join(f.workspace, "src", "结果.js"), "export const result = '<b>fixture</b>';\n");
+    fs.writeFileSync(path.join(f.workspace, "src", "change.js"), "new\n");
+    fs.unlinkSync(path.join(f.workspace, "src", "remove.js"));
+  });
+  const review = f.review();
+  f.service.acceptReview({ ...f.op(), reviewId: review.reviewId });
+  const { worktrees } = f.store;
+  const snapshot = () => [f.current(), worktrees.status("task"), f.store.database.prepare("PRAGMA data_version").get(),
+    fs.readFileSync(path.join(f.original, ".git", "index")), fs.readFileSync(path.join(f.original, "src", "input.js")),
+    fs.readdirSync(path.join(f.original, ".git", "objects"), { recursive: true }).sort(), git(f.original, "status", "--porcelain")];
+  const before = snapshot(), initial = f.current();
+  await withPanel(f.config.dbFile, async url => {
+    const list = await value(url);
+    assert.deepEqual(list.items, [{ taskId: "task", source: f.original, workspace: f.workspace, stage: "open", taskState: "accepted", decision: null }]);
+    const preview = await value(url + "/task");
+    assert.equal(preview.canAdopt, true);
+    assert.deepEqual(preview.diffFiles, ["src/change.js", "src/remove.js", "src/结果.js"]);
+    assert.match(preview.diff, /<b>fixture<\/b>/);
+    assert.equal(preview.diffIssue, null);
+    assert.deepEqual(await value(url + "/task"), preview);
+    assert.deepEqual(snapshot(), before);
+    git(f.original, "worktree", "lock", f.workspace);
+    const pending = worktrees.finish("task", "adopt", preview.previewId);
+    assert.equal(pending.cleanupPending, true);
+    const observed = await value(url + "/task");
+    assert.equal(observed.stage, "cleanup");
+    assert.equal(observed.receipt.decision, "adopt");
+    assert.equal("diff" in observed, false);
+    assert.deepEqual(f.current(), initial);
+  });
+  // A second, historical accepted task is still open. Its acceptance label
+  // alone must not authorize writing a patch without closure and review.
+  const another = path.join(f.root, "second");
+  git(f.root, "clone", "-q", f.original, another);
+  const { workspace } = worktrees.prepare("another", another);
+  f.store.createOrGet({ taskId: "another", workspace, state: "accepted", objective: "history", messageId: "m" });
+  await withPanel(f.config.dbFile, async url => {
+    const { items } = await value(url);
+    assert.deepEqual(items.map((row: any) => [row.taskId, row.taskState, row.stage, row.decision]),
+      [["another", "accepted", "open", null], ["task", "accepted", "cleanup", "adopt"]]);
+    const cleanup = (await value(url + "/task")).receipt;
+    assert.deepEqual(cleanup.files, ["src/change.js", "src/remove.js", "src/结果.js"]);
+    assert.equal(cleanup.cleanupPending, true);
+    assert.equal((await value(url + "/another")).canAdopt, false);
+    git(f.original, "worktree", "unlock", f.workspace);
+    worktrees.finish("task", cleanup.decision, cleanup.previewId);
+    const closed = await value(url + "/task");
+    assert.equal(closed.stage, "closed");
+    assert.equal(closed.receipt.resolvedAt, cleanup.resolvedAt);
+    assert.equal(closed.receipt.cleanupPending, false);
+    assert.equal((await value(url)).items.filter((row: any) => row.stage !== "closed").length, 1);
+    assert.deepEqual(f.current(), initial);
+  });
+});
+
+test("worktree panel distinguishes empty, unavailable, unsubmitted, interrupted and conflicting changes", async t => {
+  const { root, db, trees, store } = fixture(t);
+  const { workspace } = trees.prepare("draft", root);
+  await withPanel(db, async url => {
+    const detail = url + "/draft";
+    const initial = await value(detail);
+    assert.equal(initial.taskState, null);
+    assert.equal(initial.source, root);
+    assert.equal(initial.diffIssue, null);
+    assert.equal(initial.adoptionBlocker, "WORKTREE_EMPTY");
+    fs.writeFileSync(path.join(root, "new.js"), "mine");
+    const file = path.join(workspace, "new.js");
+    fs.writeFileSync(file, "candidate");
+    assert.deepEqual((await value(detail)).conflicts, ["new.js"]);
+    fs.writeFileSync(path.join(root, "PATCH_CONFLICT"), "protected");
+    fs.writeFileSync(path.join(workspace, "PATCH_CONFLICT"), "another");
+    assert.deepEqual((await value(detail)).conflictFiles, ["PATCH_CONFLICT", "new.js"]);
+    for (const [content, issue] of [[Buffer.from([0, 65, 255]), "binary"], ["x".repeat(256 * 1024), "limit"],
+        [Buffer.from([254, 255]), "encoding"]] as const) {
+      fs.writeFileSync(file, content);
+      const preview = await value(detail);
+      assert.equal(preview.diffIssue, issue);
+      assert.equal(preview.diff, "");
+      assert.equal(preview.canAdopt, false);
+    }
+    fs.renameSync(workspace, workspace + "-unavailable");
+    assert.equal((await value(url)).items[0].taskId, "draft", "summaries must not traverse the tree");
+    const failure = await fetch(detail);
+    assert.equal(failure.status, 503);
+    assert.doesNotMatch(await failure.text(), /new\.js|ENOENT|wb-tree-test/);
+    for (const stage of ["resolving", "creating"]) {
+      store.database.prepare("UPDATE task_worktrees SET stage=?").run(stage);
+      const interrupted = await value(detail);
+      assert.equal(interrupted.stage, stage);
+      assert.equal("previewId" in interrupted, false);
+    }
+    assert.equal((await fetch(url + "/unknown")).status, 404);
+    assert.equal((await fetch(url + "/%ZZ")).status, 400);
+    assert.equal((await fetch(url + "?source=untrusted")).status, 400);
+    assert.equal((await fetch(url, { headers: { origin: "https://untrusted.invalid" } })).status, 403);
+    assert.equal((await fetch(detail, { method: "POST" })).status, 405);
+    store.database.exec("DROP TABLE task_worktrees");
+    const legacy = await fetch(url);
+    assert.equal(legacy.status, 503);
+    assert.equal(((await legacy.json()) as any).error.code, "WORKTREE_STORAGE_UNAVAILABLE");
+    assert.equal(store.database.prepare("SELECT 1 FROM sqlite_schema WHERE name='task_worktrees'").get(), undefined);
+  });
+});
+
+test("a concurrent decision cannot attach an old preview to a changed stage", t => {
+  const { root, store, trees } = fixture(t);
+  trees.prepare("race", root);
+  const read = trees.preview.bind(trees);
+  trees.preview = taskId => {
+    const result = read(taskId);
+    store.database.prepare("UPDATE task_worktrees SET stage='resolving' WHERE task_id=?").run(taskId);
+    return result;
+  };
+  assert.throws(() => trees.panel("race"), { code: "READ_CONFLICT" });
+  assert.equal(trees.panel("race").stage, "resolving");
+});
 
 test("discard after reconnect preserves staged, unstaged, untracked, ignored and binary source bytes", t => {
   const { root, db, trees, store } = fixture(t);
@@ -85,6 +244,43 @@ test("preview is content-bound, ignored files cannot disappear on an old approva
   assert.equal(active.canDiscard, false);
   assert.throws(() => trees.finish("pending", "discard", active.previewId), { code: "WORKTREE_ACTIVE" });
   assert.equal(fs.readFileSync(path.join(root, "b.txt"), "utf8"), "second\n");
+});
+
+test("discard confirmation binds the isolated index even when the first preview already had staged files", t => {
+  const { root, trees } = fixture(t);
+  const { workspace } = trees.prepare("index", root);
+  fs.writeFileSync(path.join(workspace, "a.txt"), "first edit\n");
+  fs.writeFileSync(path.join(workspace, "b.txt"), "second edit\n");
+  git(workspace, "add", "a.txt");
+  const before = trees.preview("index");
+  assert.equal(before.canDiscard, true);
+  git(workspace, "add", "b.txt");
+  const current = trees.preview("index");
+  assert.deepEqual(current.conflicts, before.conflicts);
+  assert.equal(current.diff, before.diff);
+  assert.notEqual(current.previewId, before.previewId);
+  assert.throws(() => trees.finish("index", "discard", before.previewId), { code: "WORKTREE_STALE" });
+  assert.equal(git(workspace, "show", ":b.txt"), "second edit\n");
+  assert.equal(trees.finish("index", "discard", current.previewId).cleanupPending, false);
+});
+
+test("cleanup protects new index-only edits even with a legacy receipt", t => {
+  const { root, trees, store } = fixture(t);
+  const { workspace } = trees.prepare("pending-index", root);
+  fs.writeFileSync(path.join(workspace, "a.txt"), "candidate\n");
+  const { previewId } = trees.preview("pending-index");
+  git(root, "worktree", "lock", workspace);
+  const pending = trees.finish("pending-index", "discard", previewId);
+  assert.equal(pending.cleanupPending, true);
+  assert.match(pending.indexDigest!, /^[a-f0-9]{64}$/);
+  git(root, "worktree", "unlock", workspace);
+  git(workspace, "add", "a.txt");
+  const retry = () => trees.retryCleanup("pending-index", "discard", previewId);
+  assert.equal(retry().cleanupCode, "WORKTREE_STALE");
+  store.database.exec("UPDATE task_worktrees SET receipt=json_remove(receipt,'$.indexDigest')");
+  assert.equal(retry().cleanupCode, "WORKTREE_STALE");
+  assert.equal(git(workspace, "show", ":a.txt"), "candidate\n");
+  assert.equal(trees.status("pending-index").receipt!.resolvedAt, pending.resolvedAt);
 });
 
 test("replaced worktree or damaged binding can never redirect discard", t => {

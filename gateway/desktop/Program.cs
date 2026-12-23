@@ -101,6 +101,7 @@ internal sealed class WorkbenchWindow : Form
     // authority; this set only prevents repainting the same id inside one window session.
     private readonly HashSet<string> notifiedEpisodes = new(StringComparer.Ordinal);
     private bool confirming;
+    private bool worktreesEnabled;
     // Every confirmation window is recorded here: which window, which agreement, which checkbox
     // state, which button. The gateway only accepts a commit that echoes the issued identity.
     private readonly ConfirmationController confirmations;
@@ -178,6 +179,7 @@ internal sealed class WorkbenchWindow : Form
             using var reply = JsonDocument.Parse(line);
             if (reply.RootElement.GetProperty("event").GetString() != "desktop_host_ready" || !reply.RootElement.GetProperty("port").TryGetInt32(out var port) || port is < 1 or > 65535) throw new InvalidOperationException("本地记录服务的启动回报无效。");
             gatewayRuntime = reply.RootElement.TryGetProperty("runtime", out var runtime) ? runtime.Clone() : null;
+            worktreesEnabled = DesktopControlPolicy.SupportsWorktrees(reply.RootElement);
             origin = new Uri("http://127.0.0.1:" + port);
             progress.Enter("webview");
             commands = new DesktopCommandChannel(ownHost);
@@ -306,7 +308,11 @@ internal sealed class WorkbenchWindow : Form
         try
         {
             if (origin is null || !DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source)) throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能调用桌面操作。");
-            if (e.Request.Method == "GET") reply = new { ok = true, value = new { available = true, confirmation = "native", controls = Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1" } };
+            if (e.Request.Method == "GET")
+            {
+                var enabled = Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1";
+                reply = new { ok = true, value = new { available = true, confirmation = "native", controls = enabled, catalogRefresh = enabled, worktrees = worktreesEnabled } };
+            }
             else
             {
                 if (!ready || commands is null) throw new DesktopCommandError("DESKTOP_NOT_READY", "本地连接尚未就绪，请稍后重试。");
@@ -323,12 +329,36 @@ internal sealed class WorkbenchWindow : Form
                 }
                 var request = DesktopControlPolicy.Decode(Encoding.UTF8.GetString(body.ToArray()));
                 JsonElement result;
-                if (request.Action == "choose_workspace")
+                if (request.Action == "catalog_refresh")
+                {
+                    if (Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") != "1")
+                        throw new DesktopCommandError("DISPATCH_NOT_ENABLED", "当前安装只允许读取已有模型目录。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能连接 WorkBuddy。");
+                    result = await commands.CallAsync(request.Action, request.Parameters);
+                }
+                else if (request.Action == "choose_workspace")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
                     using var picker = new FolderBrowserDialog { Description = "选择已有项目文件夹", UseDescriptionForTitle = true, ShowNewFolderButton = false };
                     confirming = true;
                     try { result = JsonSerializer.SerializeToElement(new { directory = picker.ShowDialog(this) == DialogResult.OK ? picker.SelectedPath : null }); }
+                    finally { confirming = false; }
+                }
+                else if (request.Action is "worktree" or "isolate")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能处理隔离修改。");
+                    var channel = commands;
+                    confirming = true;
+                    try
+                    {
+                        result = await DesktopWorktreeConfirmation.RunAsync(request, channel.CallAsync,
+                            () => !closing && ready && worktreesEnabled && commands == channel && origin is not null
+                               && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source),
+                            (ticket, text, expiresAt) => confirmations.Ask(this, ticket, value => DesktopWorktreeConfirmation.Show(this, value, text, expiresAt)));
+                    }
                     finally { confirming = false; }
                 }
                 else if (request.Action == "dispatch")
@@ -338,9 +368,8 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("review", request.Parameters);
-                        var ticket = ConfirmationTicket.Read("dispatch", draft, "dispatch");
-                        var answer = confirmations.Ask(this, ticket, value => DesktopDispatchConfirmation.Show(this, draft, value));
-                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
+                        var answer = DesktopDraftConfirmation.Ask(this, confirmations, request.Action, draft,
+                            (ticket, expiresAt) => DesktopDispatchConfirmation.Show(this, draft, ticket, expiresAt));
                         // The identity the window just showed travels back with the commit, so the
                         // gateway binds this dispatch to this confirmation instead of to the digest.
                         using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
@@ -355,9 +384,8 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("control_review", request.Parameters);
-                        var ticket = ConfirmationTicket.Read("control", draft, "control");
-                        var answer = confirmations.Ask(this, ticket, value => DesktopControlConfirmation.Show(this, draft, value));
-                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
+                        var answer = DesktopDraftConfirmation.Ask(this, confirmations, request.Action, draft,
+                            (ticket, expiresAt) => DesktopControlConfirmation.Show(this, draft, ticket, expiresAt));
                         using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
                         result = await commands.CallAsync("control_commit", committed.RootElement);
                     }
@@ -537,6 +565,7 @@ internal sealed class WorkbenchWindow : Form
 
     private void StopHost()
     {
+        worktreesEnabled = false;
         commands?.Dispose(); commands = null;
         // Only a host this window still owns is stopped; an episode's replacement is never touched.
         var own = host.Current is { } running ? host.ReleaseIfOwned(running) : null;

@@ -25,6 +25,9 @@ async function fixture() {
     "src/persistent-service.ts": "export {};\n",
     "src/service-cli.ts": "export {};\n",
     "src/native-desktop-trigger.ts": "export {};\n",
+    "src/native-windows-layout.ts": "export {};\n",
+    "dist/native-windows-layout.js": "export {};\n",
+    "dist/native-windows-layout.d.ts": "export {};\n",
     "dist/server.js": "export {};\n",
     "dist/desktop-worker-cli.js": "export {};\n",
     "dist/persistent-service.js": "export {};\n",
@@ -94,7 +97,7 @@ async function fixture() {
   for (const name of ["installation-dependencies", "installation-rollback"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"], ["dist", "d.ts"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
   for (const name of ["automation", "automation-http", "automation-cli"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
   for (const name of ["dsh-bindings", "dsh-client", "dsh-coordinator", "dsh-runtime", "dsh-rate-verifier", "dsh-inspect", "plan"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
-  for (const name of ["desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
+  for (const name of ["desktop-template", "desktop-isolation-checks", "desktop-isolation", "desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
   for (const name of ["contracts", "store", "workbuddy", "engine", "http", "client", "ui", "cli", "mcp"]) {
     files[`src/platform/${name}.ts`] = "export {};\n";
     files[`dist/platform/${name}.js`] = "export {};\n";
@@ -106,7 +109,7 @@ async function fixture() {
     ...["deployment-paths","deployment-safety","deployment-acceptance","setup","doctor","inspect-task"].flatMap(name=>[`src/${name}.ts`,`dist/${name}.js`])])files[name]="fixture\n";
   files["dist/platform/client.d.ts"] = "export {};\n";
   for (const name of ["index.mjs", "adapter.mjs", "events.mjs", "transport.mjs", "private-path.mjs", "private-path.d.mts", "package.json", "cordis.patch.yml", "README.md", "test/adapter.test.mjs", "test/events.test.mjs", "test/transport.test.mjs"]) files[`deepseek-plugin/${name}`] = "fixture\n";
-  for (const name of ["index.html", "master-view.mjs", "master-view.css", "style.css", "app.mjs", "auto-refresh.mjs", "resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css", "model.mjs", "task-link.mjs", "dispatch.mjs", "plan-reference.mjs", "dispatch.css", "attention.mjs", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "statistics.mjs", "statistics.css", "productivity.mjs", "productivity.css", "automation.mjs", "automation.css", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
+  for (const name of ["index.html", "master-view.mjs", "master-view.css", "style.css", "app.mjs", "auto-refresh.mjs", "resources.mjs", "resources-source.mjs", "resources-model.mjs", "resources.css", "model.mjs", "task-link.mjs", "dispatch.mjs", "check-editor.mjs", "draft-templates.mjs", "plan-reference.mjs", "dispatch.css", "attention.mjs", "worktrees.mjs", "worktrees.css", "controls.mjs", "controls.css", "http-source.mjs", "demo-source.mjs", "statistics.mjs", "statistics.css", "productivity.mjs", "productivity.css", "automation.mjs", "automation.css", "fonts/plex-sans.woff2", "fonts/plex-mono.woff2", "fonts/ibmplexsans-OFL.txt", "fonts/ibmplexmono-OFL.txt"]) files[`workbench/${name}`] = "synthetic workbench asset\n";
   for (const name of ["workbench-assets", "workbench-panel"]) for (const suffix of ["src/", "dist/"]) files[`${suffix}${name}.${suffix === "src/" ? "ts" : "js"}`] = "export {};\n";
   for (const name of ["WorkBuddy.Workbench.csproj","Program.cs","ConfirmationController.cs","DesktopProductivityConfirmation.cs","DesktopPolicy.cs","DesktopCommands.cs","DesktopControlPolicy.cs","StartupProgress.cs","GatewayDependencies.cs","app.manifest","workbench.ico","packages.lock.json","WEBVIEW2-LICENSE.txt","test/PolicyTests.csproj","test/Program.cs"]) files[`desktop/${name}`] = "synthetic desktop source fixture\n";
   for (const name of ["build-desktop", "open-workbench", "open-workbench-router", "workbench-desktop-host", "workbench-desktop-commands", "workbench-dispatch-worker", "workbench-control-worker", "workbench-read-store", "package-desktop"]) files[`scripts/${name}.mjs`] = "export {};\n";
@@ -141,6 +144,7 @@ test("release archive uses a file allowlist and hashes every included file", asy
     assert.ok(selected.includes("scripts/resource-source-acceptance.mjs"), "the read-only real-source acceptance tool must ship with the gateway");
     assert.ok(selected.includes("bin/workbuddy-worker"));
     assert.ok(selected.includes("dist/desktop-worker-cli.js"));
+    assert.ok(selected.includes("dist/native-windows-layout.js"));
     for (const filename of ["bin/workbuddy-service", "dist/persistent-service.js", "dist/service-cli.js", "dist/native-desktop-trigger.js"]) assert.ok(selected.includes(filename));
     assert.ok(selected.includes("docs/QUEUE_WORKER.md"));
     for (const name of ["bin/agent-hub", "bin/agent-hub-mcp", "docs/AGENT_HUB.md", "src/platform/engine.ts", "dist/platform/cli.js", "dist/platform/ui.js"]) assert.ok(selected.includes(name), name);

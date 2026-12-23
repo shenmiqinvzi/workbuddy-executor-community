@@ -8,10 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import type { Config } from "./config.js";
 import { DISPATCH_HEARTBEAT_MS } from "./dispatch-settlement.js";
 import { AdmissionError, defaultModelPolicy, type ModelPolicy } from "./collaboration.js";
-import { listModels } from "./workspace-manager.js";
-import { readOnlyWorkbuddyCatalog } from "./read-only-catalog.js";
+import { checkDesktopDraft } from "./desktop-isolation-checks.js";
+import { readOnlyDesktopEndpoint, readOnlyWorkbuddyCatalog, WorkbuddyBridgeUnavailable } from "./read-only-catalog.js";
 import { DshClient } from "./dsh-client.js";
-import { nativeModelPolicy } from "./native-desktop-trigger.js";
+import { NativeDesktopRpcTrigger, nativeModelPolicy } from "./native-desktop-trigger.js";
 import { TaskStore } from "./task-store.js";
 import { TaskCoordinator } from "./coordinator.js";
 import { WorkBuddyClient } from "./workbuddy-client.js";
@@ -48,16 +48,26 @@ function policy(config: Config): ModelPolicy {
 const SESSION_CATALOG_LIMIT = 200;
 type WorkbuddyCatalogReader = (config: Config) => Promise<{ models?: Array<{ id: string; credits?: unknown }> }>;
 export type CatalogReaders = { workbuddy: WorkbuddyCatalogReader; dsh: (registry?: string, host?: string) => Pick<DshClient, "resolveHostId" | "models" | "sessions"> };
-const catalogReaders: CatalogReaders = { workbuddy: listModels, dsh: (registry, host) => new DshClient(registry, host) };
 /**
  * R1 — readers for observation-only callers. WorkBuddy is read through the non-launching catalog
  * read, so an unarmed evaluation or a workbench probe cannot start, restart or reconfigure the
  * native client just to look at it.
  */
 export function readOnlyCatalogReaders(overrides: Partial<CatalogReaders> = {}): CatalogReaders {
-  return { workbuddy: readOnlyWorkbuddyCatalog, dsh: catalogReaders.dsh, ...overrides };
+  return { workbuddy: readOnlyWorkbuddyCatalog, dsh: (registry, host) => new DshClient(registry, host), ...overrides };
 }
-export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv = process.env, readers: CatalogReaders = catalogReaders): Promise<DesktopCatalogSource> {
+// The first refresh after WorkBuddy restarts may need a new in-memory bridge.
+// Use a fresh trigger so the read-only probe's existing socket cannot skip
+// initialization. Recheck the registered process and renderer, never auto-launch.
+async function connectRunningWorkbuddy(config: Config) {
+  const { bound, cdpPort } = readOnlyDesktopEndpoint(config);
+  const trigger = new NativeDesktopRpcTrigger(bound, cdpPort, false);
+  try { return await trigger.listModels(); }
+  finally { trigger.close(); }
+}
+export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv = process.env,
+  readers: CatalogReaders = readOnlyCatalogReaders(), preferredSessionIds: readonly string[] = [],
+  mode: "read" | "refresh" = "read"): Promise<DesktopCatalogSource> {
   const pinned = nativeModelPolicy(env);
   const source: DesktopCatalogSource = {models:[],sessions:[],policy:policy(config),requiredFreeModel:pinned.model||null,requireZeroRate:pinned.requireZeroRate,dispatchEnabled:env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED==="1",errors:[],diagnostics:[]};
   const diagnostic=(origin:"workbuddy"|"dsh",code:string,message:string)=>{source.diagnostics!.push({source:origin,code,message});source.errors.push(message);};
@@ -69,7 +79,12 @@ export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv
     try { await read(); return { status: "fulfilled", value: undefined }; } catch (reason) { return { status: "rejected", reason }; }
   };
   const readWorkbuddy = async () => {
-      const result = await readers.workbuddy(config) as unknown as {models?:Array<{id:string;credits?:unknown}>};
+      let result: Awaited<ReturnType<WorkbuddyCatalogReader>>;
+      try { result = await readers.workbuddy(config); }
+      catch (error) {
+        if (mode !== "refresh" || !source.dispatchEnabled || !(error instanceof WorkbuddyBridgeUnavailable)) throw error;
+        result = await connectRunningWorkbuddy(config);
+      }
       if (!Array.isArray(result?.models)) throw new Error("invalid catalog");
       for(const model of result.models) if(model&&typeof model.id==="string") source.models.push({execution:{executorId:"workbuddy",connectionId:"local-workbuddy",providerId:"workbuddy-native",modelId:model.id,reasoningEffort:null},credits:typeof model.credits==="string"?model.credits:null,pricingVerified:typeof model.credits==="string"});
     };
@@ -94,16 +109,29 @@ export async function desktopModelCatalog(config: Config, env: NodeJS.ProcessEnv
         // receive a dispatch are offered first and the rest are cut with a stated count. Inside the
         // bound the native order is preserved exactly as reported.
         const known=sessions.filter(s=>typeof s.workspace==="string");
-        const attached=known.filter(s=>s.attached!==false);
-        const detached=known.filter(s=>s.attached===false);
-        const offered=known.length<=SESSION_CATALOG_LIMIT?known:attached.length>=SESSION_CATALOG_LIMIT?attached.slice(0,SESSION_CATALOG_LIMIT):[...attached,...detached.slice(0,SESSION_CATALOG_LIMIT-attached.length)];
+        // A newly created DSH session may follow hundreds of old sessions.
+        // Preserve its real state (including busy/disconnected and duplicates).
+        const order = new Map(preferredSessionIds.map((id, i) => [id, i]));
+        const rank = (item: typeof known[number]) => order.get(item.sessionId) ??
+          (preferredSessionIds.length + (item.attached === false ? 1 : 0));
+        const offered = known.length <= SESSION_CATALOG_LIMIT ? known :
+          [...known].sort((a, b) => rank(a) - rank(b)).slice(0, SESSION_CATALOG_LIMIT);
         if(offered.length<known.length)source.errors.push(`目录列出 ${offered.length} 个 DSH 会话（共 ${known.length} 个）；未列出的会话无法接收派工。`);
-        source.sessions=offered.map(s=>({hostId,sessionId:s.sessionId,workspace:s.workspace!,attached:s.attached===true,busy:s.busy!==false,
-          availability:s.attached===false?"disconnected":s.busy===true?"busy":s.attached===true&&s.busy===false?"idle":"unknown"}));
+        source.sessions=offered.map(s=>{
+          const running = (s as { running?: boolean }).running === true;
+          return {hostId,sessionId:s.sessionId,workspace:s.workspace!,attached:s.attached===true,busy:running || s.busy!==false,
+            availability:s.attached===false?"disconnected":running || s.busy===true?"busy":s.attached===true&&s.busy===false?"idle":"unknown"};
+        });
       } catch {diagnostic("dsh","sessions_unavailable","无法读取 DSH 会话；请检查当前宿主连接后刷新。");}
     };
   const observations = [await settle(readWorkbuddy), await settle(readDsh)];
-  observations.forEach((result,index)=>{if(result.status==="rejected")diagnostic(index===0?"workbuddy":"dsh",index===0?"catalog_unavailable":"source_unavailable",index===0?"无法读取 WorkBuddy 模型目录，请检查原应用连接后刷新。":"DSH 来源不可用；请检查已有连接后刷新。");});
+  if (observations[0]?.status === "rejected") {
+    const hint = source.dispatchEnabled && observations[0].reason instanceof WorkbuddyBridgeUnavailable
+      ? "WorkBuddy 已运行，连接尚未建立。点击「刷新来源与费率」连接当前应用，不会启动、重启或派工。"
+      : "无法读取 WorkBuddy 模型目录。请确认原应用已启动、本机端口已启用且安装路径正确，待更新完成后刷新。";
+    diagnostic("workbuddy", "catalog_unavailable", hint);
+  }
+  if (observations[1]?.status === "rejected") diagnostic("dsh", "source_unavailable", "DSH 来源不可用；请检查已有连接后刷新。");
   return normalizedDesktopCatalog(source);
 }
 function desktopStateDir(config: Config, env: NodeJS.ProcessEnv) {
@@ -122,7 +150,8 @@ export function desktopProjects(config: Config, env: NodeJS.ProcessEnv = process
 }
 export function createDesktopDispatchSession(config: Config, env: NodeJS.ProcessEnv=process.env) {
   const journal=desktopJournal(config,env),projects=desktopProjects(config,env);
-  return new DesktopDispatchSession({requireConfirmation:true,catalog:()=>desktopModelCatalog(config,env),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
+  return new DesktopDispatchSession({requireConfirmation:true,isolationDatabase:config.dbFile,
+    catalog:(preferred,mode)=>desktopModelCatalog(config,env,readOnlyCatalogReaders(),preferred,mode),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
     assertDesktopDispatchDatabase(config);
     const draft=journal.request(id);if(!draft||journal.receipt(id)?.state!=="submitted")throw new AdmissionError("OPERATION_PENDING","请先核对原派工回执。");
     const store=new TaskStore(config.dbFile);
@@ -168,8 +197,10 @@ export async function runDesktopDispatchWorker(config:Config,requestId:string,en
   const beat=setInterval(()=>{try{journal.heartbeat(requestId,owner);}catch{}},DISPATCH_HEARTBEAT_MS);
   try {
     if(Date.parse(draft.expiresAt)<=Date.now())throw new AdmissionError("DRAFT_EXPIRED","Desktop agreement expired before dispatch.");
-    const current=await desktopModelCatalog(config,env),model=current.models.find(m=>sha(m.execution)===sha(draft.contract.execution));
+    const current=await desktopModelCatalog(config,env,readOnlyCatalogReaders(),draft.sessionId?[draft.sessionId]:[]),model=current.models.find(m=>sha(m.execution)===sha(draft.contract.execution));
     if(!current.dispatchEnabled||!model||current.policy.version!==draft.policyVersion||(model.pricingVerified?model.credits:null)!==draft.quote.credits||model.pricingVerified!==draft.quote.pricingVerified)throw new AdmissionError("QUOTE_CHANGED","The selected source or quote changed before dispatch.");
+    DesktopDispatchSession.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
+    checkDesktopDraft(config.dbFile, draft);
     if(Date.parse(draft.expiresAt)<=Date.now())throw new AdmissionError("DRAFT_EXPIRED","Desktop agreement expired while refreshing its source.");
     store=new TaskStore(config.dbFile);
     const coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));
@@ -180,6 +211,8 @@ export async function runDesktopDispatchWorker(config:Config,requestId:string,en
   } catch(error) {
     const operation=store?.operations.get(draft.operationId);
     const uncertain=!!operation&&operation.state!=="rejected";
-    journal.finish(requestId,uncertain?"outcome_unknown":"failed",error instanceof AdmissionError?error.code:"DISPATCH_FAILED",uncertain?"派工结果尚未明确。请查询原任务和原操作，不要重复派工。":"派工未完成。请检查原任务与操作记录后处理，不会自动换模型或重试。");
+    const reason = error instanceof AdmissionError && ["WORKTREE_PATH", "WORKTREE_INPUT_MISSING", "WORKTREE_BINDING", "WORKTREE_STALE", "SESSION_REQUIRED", "TEMPLATE_PATH", "TEMPLATE_INPUT_MISSING"].includes(error.code)
+      ? error.message : "派工未完成。请检查原任务与操作记录后处理，不会自动换模型或重试。";
+    journal.finish(requestId,uncertain?"outcome_unknown":"failed",error instanceof AdmissionError?error.code:"DISPATCH_FAILED",uncertain?"派工结果尚未明确。请查询原任务和原操作，不要重复派工。":reason);
   } finally {clearInterval(beat);store?.close();}
 }

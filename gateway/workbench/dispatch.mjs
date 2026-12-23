@@ -1,3 +1,5 @@
+import { createCheckEditor } from './check-editor.mjs';
+import { createDraftTemplates } from './draft-templates.mjs';
 import { mountPlanReference } from './plan-reference.mjs';
 
 const route = '/workbench/desktop/command';
@@ -13,11 +15,24 @@ function el(tag, properties = {}, ...children) {
     for (const child of children.flat(Infinity)) if (child !== undefined && child !== null) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
     return node;
 }
+// Review and commit each have a 90 second pipe budget, in addition to
+// the five minute native confirmation window and transport overhead.
+const confirmedActions = new Set(['dispatch', 'control', 'isolate', 'worktree']);
+export const desktopTimeout = action => confirmedActions.has(action) ? 490000 : 95000;
 export async function desktopRequest(action, parameters = {}) {
     const body=JSON.stringify({action,parameters});
     if(new TextEncoder().encode(body).byteLength>65536)throw Object.assign(new Error('任务约定过长，请缩短目标、范围或验收文字。'),{code:'REQUEST_TOO_LARGE'});
-    const response = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(95000) });
-    const result = await response.json();
+    let response, result;
+    try {
+        response = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(desktopTimeout(action)) });
+        result = await response.json();
+    } catch (error) {
+        if (error.name !== 'TimeoutError' && error.name !== 'AbortError') throw error;
+        const hint = ['worktree','isolate'].includes(action)
+            ? '请从「待处理 → 隔离修改」刷新目录和回执。结果未知时不要重复操作。'
+            : '请核对当前状态或原回执，避免重复操作。';
+        throw Object.assign(new Error('等待桌面响应超时。' + hint), {code:'DESKTOP_TIMEOUT'});
+    }
     if (!response.ok || result.ok !== true) throw Object.assign(new Error(result.error?.message || '本地请求未完成，请查询原任务后再处理。'), { code: result.error?.code || 'DESKTOP_UNAVAILABLE' });
     return result.value;
 }
@@ -36,7 +51,7 @@ export function leaseLabel(dispatch) { return !dispatch ? '无记录' : (leaseLa
 export function recoveryConclusionText(conclusion) { return { outcome_unsettled: '效果不可排除：保留原请求与执行容量，由后端按证据判断。', succeeded: '原操作已成功完成。', rejected: '原操作被拒绝，未产生效果。', active: '原操作仍在进行，等待回执。', dispatch_only: '只有派工请求记录，没有原操作记录。' }[conclusion] || '证据不足，请保留原编号。'; }
 /** Refusals the gateway raises before anything was handed to an executor. They
  * are definite: the terms can be corrected under the same task identity. */
-const definiteRefusals = new Set(['DISPATCH_NOT_ENABLED', 'MODEL_UNVERIFIED', 'MODEL_POLICY_BLOCKED', 'MODEL_SELECTION_REQUIRED', 'QUOTE_CHANGED', 'POLICY_CHANGED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'SESSION_AMBIGUOUS', 'DRAFT_EXPIRED', 'DRAFT_CHANGED', 'DRAFT_CONSUMED', 'PLAN_ALREADY_CONSUMED', 'CATALOG_EXPIRED', 'CATALOG_TOO_LARGE', 'BUDGET_EXCEEDED', 'INVALID_REQUEST', 'INVALID_CONTRACT', 'SCOPE_NOT_DECLARED', 'PROJECT_NOT_REGISTERED', 'PROJECT_IDENTITY_CHANGED', 'PROJECT_NOT_FOUND', 'PROJECT_ACCESS_DENIED', 'PROJECT_NOT_DIRECTORY', 'PROJECT_UNREADABLE', 'PROJECT_LINK_UNRESOLVED', 'GATEWAY_UPGRADE_REQUIRED', 'DISPATCH_PREPARATION_FAILED']);
+const definiteRefusals = new Set(['DISPATCH_NOT_ENABLED', 'MODEL_UNVERIFIED', 'MODEL_POLICY_BLOCKED', 'MODEL_SELECTION_REQUIRED', 'QUOTE_CHANGED', 'POLICY_CHANGED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'SESSION_AMBIGUOUS', 'DRAFT_EXPIRED', 'DRAFT_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING', 'TEMPLATE_PATH', 'TEMPLATE_INPUT_MISSING', 'PLAN_ALREADY_CONSUMED', 'CATALOG_EXPIRED', 'CATALOG_TOO_LARGE', 'BUDGET_EXCEEDED', 'INVALID_REQUEST', 'INVALID_CONTRACT', 'SCOPE_NOT_DECLARED', 'PROJECT_NOT_REGISTERED', 'PROJECT_IDENTITY_CHANGED', 'PROJECT_NOT_FOUND', 'PROJECT_ACCESS_DENIED', 'PROJECT_NOT_DIRECTORY', 'PROJECT_UNREADABLE', 'PROJECT_LINK_UNRESOLVED', 'GATEWAY_UPGRADE_REQUIRED', 'DISPATCH_PREPARATION_FAILED']);
 export function isDefiniteRefusal(code) { return definiteRefusals.has(code); }
 /**
  * One confirmation has three possible endings, and the page must not blur them:
@@ -48,6 +63,7 @@ export function confirmFailure(error, identity) {
     const code = error?.code, message = error?.message;
     if (code === 'CONFIRMATION_CANCELLED') return { tone: 'info', consumed: false, receipt: false, text: '已在本机确认窗口取消，尚未派工。原约定仍然有效，可以再次打开确认或返回修改。' };
     if (code === 'PLAN_ALREADY_CONSUMED') return { tone: 'error', consumed: true, receipt: false, text: `同一份任务约定已在任务 ${identity.taskId} 上派工，不能换一个任务身份重复提交。结果不明时按操作编号 ${identity.operationId} 查询原请求。` };
+    if (code === 'DRAFT_EXPIRED' || code === 'CATALOG_EXPIRED') return { tone: 'error', consumed: false, receipt: false, text: `尚未派工。 ${message || '确认已过期'}。请返回修改，刷新来源与费率后重新核对。不会自动换模型、换档位或重试。` };
     if (isDefiniteRefusal(code)) return { tone: 'error', consumed: false, receipt: false, text: `尚未派工：${message || '准备阶段的核验没有通过'}。已保留原任务与操作编号；返回修改后重新核对即可，不会自动换模型、换档位或重试。` };
     return { tone: 'error', consumed: true, receipt: true, text: `无法确认本次派工是否已经开始：${message || '本地连接中断'}。请按操作编号 ${identity.operationId} 查询原回执或恢复证据，不要重复派工。` };
 }
@@ -58,6 +74,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     const sheet = document.querySelector('.sheet'), heading = document.querySelector('.heading-tools');
     const open = el('button', { type: 'button', class: 'button dispatch-primary', id: 'new-task', disabled: true, title: '在独立桌面应用中准备任务' }, '新建任务');
     heading.prepend(open);
+    let activeTemplate = null, checkEditor;
+    let supportsIsolation = false, supportsRefresh = false, isolation = null, originalChecks = '', isolationError = '';
     let available = false, catalog, draft, busy = false, timer, stage = 'edit', polls = 0, receiptSignature = '', catalogGeneration = 0, catalogLoading = false, editorGeneration = 0;
     /** The chosen remembered identity, the agreement being revised and the one
      * agreement already dispatched. All three survive a catalog refresh so a
@@ -68,7 +86,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
      * command at all, whether the user touched the selection, and the digest the
      * explanation was computed from. A host that cannot answer keeps the composer
      * working: the panel degrades to hidden instead of blocking a dispatch. */
-    let recommendation = null, recommendationSupported = null, recommendationGeneration = 0, recommendationTimer = null, selectionTouched = false;
+    let recommendation = null, recommendationInputs = null, recommendationSupported = null, recommendationGeneration = 0, recommendationTimer = null, selectionTouched = false;
     const recommendationBody = el('div', { id: 'recommendation-body' });
     const recommendationRefresh = el('button', { class: 'text-button', id: 'recommendation-refresh', type: 'button', onclick: () => refreshRecommendation(null) }, '评估选择');
     const recommendationPanel = el('section', { class: 'dispatch-recommendation', id: 'recommendation', 'aria-label': '推荐与排除原因' },
@@ -94,6 +112,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     function close() {
         if(busy&&!catalogLoading){showNotice('请等待原请求返回。若关闭窗口，重新打开后先查询原派工回执。');return;}
         if(catalogLoading){catalogGeneration++;catalogLoading=false;busy=false;sourceChanged();}
+        isolation = null; originalChecks = '';
         editorGeneration++; clearTimeout(timer); planReference?.reset(); panel.hidden = true; sheet.classList.remove('composing');
         document.getElementById('page-title').textContent = '任务工作台';
         document.querySelector('.page-intro').textContent = '执行有记录，交付有依据。';
@@ -107,13 +126,17 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         if(isDemo()&&!panel.hidden&&stage!=='receipt')showNotice('演示模式不支持派工，请切换回已保存任务。');
         else if(notice.textContent==='演示模式不支持派工，请切换回已保存任务。')showNotice('');
         if(preview)updateChoice();
-        if(confirm)confirm.disabled=busy||isDemo()||!catalog?.dispatchEnabled;
+        if(confirm)confirm.disabled=busy||isDemo()||!catalog?.dispatchEnabled||consumedDraftId===draft?.draftId;
+        const revise=document.getElementById('revise-task');
+        if(revise)revise.disabled=busy;
     }
     window.addEventListener('workbench-sourcechange', sourceChanged);
     open.addEventListener('click', async () => {
+        if (busy) return;
         clearTimeout(timer); panel.hidden = false; sheet.classList.add('composing');
         document.getElementById('page-title').textContent = '新建任务'; document.querySelector('.page-intro').textContent = '先明确约定，再启动执行。';
-        draft = null; catalog = null; polls = 0; receiptSignature = ''; selectedProjectId = null; revising = null; consumedDraftId = null; showNotice(''); renderEditor();
+        isolation = null; originalChecks = '';
+        activeTemplate = null; selectionTouched = false; draft = null; catalog = null; polls = 0; receiptSignature = ''; selectedProjectId = null; revising = null; consumedDraftId = null; showNotice(''); renderEditor();
         busy=true;sourceChanged();
         const saved = (() => { try { return localStorage.getItem(receiptKey); } catch { return null; } })();
         try {const latest=await desktopRequest('latest');const receipt=latest??(saved&&/^[a-f0-9-]{36}$/.test(saved)?await desktopRequest('status',{requestId:saved}):null);if(receipt){renderReceipt(receipt);return;}}
@@ -121,12 +144,97 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         finally{busy=false;sourceChanged();}
         await loadCatalog(); controls.workspace.focus();
     });
+    const isolated = () => controls.mode?.value === 'isolated';
+    function resetIsolation() {
+        if (isolation) showNotice('原隔离目录已保留，可从「待处理 → 隔离修改」找回。');
+        isolation = null; isolationError = '';
+        revising = null;
+        controls.session.value = '';
+    }
+    function readyIsolation(choice) {
+        return !!(isolation && choice && isolation.modelKey === choice.key && isolation.requested === controls.workspace.value.trim()
+            && (choice.execution.executorId === 'dsh' ? isolation.sessionId && controls.session.value === isolation.sessionId : !isolation.sessionId));
+    }
+    function updateIsolation(choice, hasProject) {
+        const box = document.getElementById('isolation-controls');
+        if (!box) return;
+        const enabled = isolated(), button = document.getElementById('prepare-isolation');
+        document.getElementById('isolation-guide').hidden = !enabled;
+        box.hidden = !enabled;
+        if (!enabled) return;
+        const dsh = choice?.execution.executorId === 'dsh';
+        button.textContent = dsh ? '创建隔离目录和 DSH 空会话' : '创建隔离目录';
+        button.hidden = !!isolation;
+        button.disabled = busy || !catalog?.dispatchEnabled || !supportsIsolation || isDemo() || !choice || !!choice.blockedReason || !hasProject || !!isolation;
+        const status = document.getElementById('isolation-status');
+        if (!isolation) {
+            status.textContent = isolationError || '选择项目和执行模型后再创建。离开草稿后可从「待处理 → 隔离修改」找回目录。';
+            return;
+        }
+        status.replaceChildren(el('dl', { class: 'dispatch-facts' },
+            el('dt', {}, '原项目'), el('dd', {}, isolation.source),
+            el('dt', {}, '基线'), el('dd', {}, isolation.base),
+            el('dt', {}, '隔离目录'), el('dd', {}, isolation.workspace),
+            ...(isolation.sessionId ? [el('dt', {}, '专属会话'), el('dd', {}, isolation.sessionId)] : [])),
+            el('p', {}, readyIsolation(choice) ? '尚未派工。离开草稿后可从「隔离修改」找回。' :
+                '模型、档位或会话与创建时不符。请恢复原选择并刷新，或从「隔离修改」处理原目录。'));
+    }
+    async function prepareIsolation() {
+        const choice = selectedChoice(), workspace = controls.workspace.value.trim();
+        if (!isolated() || isolation || busy || !supportsIsolation || !catalog?.dispatchEnabled || !workspace || isDemo() || !choice || choice.blockedReason) return;
+        const generation = editorGeneration;
+        busy = true;
+        sourceChanged();
+        showNotice('请在桌面窗口核对项目与基线。此步不会派工。');
+        isolationError = '';
+        let created = false;
+        try {
+            const projectId = selectedProjectId;
+            const result = await desktopRequest('isolate', { workspace, catalogId: catalog.catalogId, modelKey: choice.key, ...(projectId ? {projectId} : {}) });
+            if (generation !== editorGeneration || selectedProjectId !== projectId || !isolated() || workspace !== controls.workspace.value.trim() || isDemo() ||
+                !result?.taskId || !result.source || !result.base || !result.workspace || result.workspace === result.source)
+                throw Error('当前选择已变化，请从「待处理 → 隔离修改」核对原目录。');
+            isolation = { ...result, modelKey: choice.key, requested: workspace };
+            created = true;
+            showNotice('隔离目录已创建，尚未派工。');
+        } catch (error) {
+            isolationError = error.code === 'CONFIRMATION_CANCELLED' ? '已取消创建，尚未派工。' :
+                (error.code ? error.message : '创建结果待核对。请先从「待处理 → 隔离修改」查看目录，未自动重试。');
+            showNotice(isolationError, true);
+        } finally {
+            busy = false;
+            sourceChanged();
+        }
+        if (created && isolation?.sessionId) await loadCatalog();
+    }
+    function loadTemplate(identity, values, warnings) {
+        const project = controls.workspace.value, mode = controls.mode.value, hadTree = !!isolation;
+        selectionTouched = false;
+        planReference?.reset();
+        // The destination belongs to this editor. A template must not downgrade a registered project to a bare path.
+        draft = revising = consumedDraftId = isolation = null;
+        originalChecks = '';
+        activeTemplate = identity;
+        renderEditor();
+        controls.workspace.value = project;
+        controls.mode.value = mode;
+        for (const [key,value] of Object.entries(values)) controls[key].value = value;
+        checkEditor.set(values.checks);
+        updateChoice();
+        showNotice(['已从「' + identity.name + '」创建新草稿。请核对目标与范围，重新选择执行来源和模型。',
+            hadTree ? '原隔离目录可从「隔离修改」找回。' : '', ...warnings].filter(Boolean).join(' '));
+        controls.objective.focus();
+    }
     function renderEditor() {
+        isolationError = '';
         const editor=++editorGeneration;
+        clearTimeout(recommendationTimer);
+        recommendationGeneration++;
         setStage('edit');
-        recommendation=null; recommendationBody.replaceChildren(el('p',{class:'dispatch-hint',id:'recommendation-idle'},'填写目标与范围后点「评估选择」，或直接选择执行来源；两者都不会开始派工。'));
+        recommendation = recommendationInputs = null;
+        recommendationBody.replaceChildren(el('p',{class:'dispatch-hint',id:'recommendation-idle'},'填写目标与范围后点「评估选择」，或直接选择执行来源；两者都不会开始派工。'));
         const workspace = field('workspace', '项目文件夹', el('input', { required: true, autocomplete: 'off', placeholder: '已有项目的绝对路径' }), '任务只作用于此目录；原有改动继续受保护。');
-        const typedProject = () => { selectedProjectId = null; if (controls.project) controls.project.value = ''; updateProjectNotice(); };
+        const typedProject = () => { resetIsolation(); selectedProjectId = null; if (controls.project) controls.project.value = ''; updateProjectNotice(); };
         controls.workspace.addEventListener('input', () => { typedProject(); controls.session.value=''; if(catalog&&controls.model.value) updateSessions(); });
         workspace.append(el('button', { type: 'button', class: 'text-button', onclick: async () => { const prior=controls.workspace.value; try { const selected = await desktopRequest('choose_workspace'); if(editor!==editorGeneration||panel.hidden||controls.workspace.value!==prior)return; if (selected.directory) { controls.workspace.value = selected.directory; typedProject(); controls.session.value=''; if(catalog&&controls.model.value) updateSessions(); } } catch (error) { if(editor===editorGeneration&&!panel.hidden)showNotice(error.message, true); } } }, '选择文件夹'));
         const project = field('project', '已登记项目（可选）', el('select', { onchange: () => selectProject(controls.project.value) }), '从已核验的项目身份中选择；直接填写路径同样有效，预览时会重新核验目录身份。');
@@ -135,14 +243,36 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const model = field('model', '精确模型', el('select', { required: true, onchange: () => { selectionTouched = true; updateEfforts(); } }));
         const effort = field('effort', '推理档位', el('select', { required: true, onchange: () => { selectionTouched = true; updateChoice(); } }));
         const session = field('session', 'DSH 原会话', el('select', { onchange: updateChoice }), '选择属于本项目、已连接且空闲的会话；不会自动创建或续接其他会话。'); session.id = 'compose-session-field'; session.hidden = true;
-        const main = el('div', { class: 'dispatch-fields' }, el('fieldset', {}, el('legend', {}, '项目与目标'), workspace, project, projectNotice,
+        const mode = field('mode', '修改方式', el('select', { onchange: () => {
+            resetIsolation();
+            if (catalog && controls.model.value) updateSessions();
+            updateChoice();
+        } }, option('direct', '直接修改'), option('isolated', '在隔离目录试做', !supportsIsolation)));
+        controls.mode.value = isolation ? 'isolated' : 'direct';
+        const guidance = el('p', { id: 'isolation-guide', class: 'dispatch-hint' },
+            '从当前 Git 提交开始。未提交修改、本地依赖和忽略文件不会自动带入。验收后需另行采纳。');
+        mode.append(guidance);
+        const prepare = el('div', { id: 'isolation-controls', hidden: true },
+            el('button', { type: 'button', class: 'button', id: 'prepare-isolation', onclick: prepareIsolation }, '创建隔离目录'),
+            el('div', { class: 'dispatch-hint', id: 'isolation-status', role: 'status' }));
+        const advancedField = field('checks', '高级 JSON 或人工核对要求（每行一项）', el('textarea', {rows:5, spellcheck:false,
+            placeholder:'核对错误提示\n{"executable":"…","args":[],"cwd":"…","timeoutSeconds":300,"inputs":["test.js"]}'}),
+            '每行一条完整命令 JSON 或一句人工核对要求。程序和工作目录均使用绝对路径。');
+        checkEditor = createCheckEditor({el, raw:controls.checks, advancedField, workspace:() => controls.workspace.value.trim()});
+        const templates = createDraftTemplates({el, request:desktopRequest, controls, checks:checkEditor,
+            current:() => editor === editorGeneration && !panel.hidden && stage === 'edit',
+            canUse:() => !busy && available && !isDemo(), apply:loadTemplate, active:activeTemplate});
+        const main = el('div', { class: 'dispatch-fields' }, el('fieldset', {}, el('legend', {}, '项目与目标'), workspace, project, projectNotice, templates, mode,
             field('title', '任务名称', el('input', { required: true, maxLength: 200, placeholder: '为这次交付起一个明确的名字' })),
             field('objective', '任务目标', el('textarea', { required: true, rows: 4, maxLength: 8000, placeholder: '说明要完成什么，以及完成后应有的行为。' }))),
             el('fieldset', {}, el('legend', {}, '执行选择'), recommendationPanel, el('div', { class: 'dispatch-inline' }, source, model), effort, session,
-                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), el('button', { class: 'text-button', id: 'refresh-models', type: 'button', onclick: loadCatalog }, '刷新来源与费率'), el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
+                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), prepare,
+                el('button', { class: 'text-button', id: 'refresh-models', type: 'button',
+                    onclick: event => loadCatalog(event.isTrusted === true && supportsRefresh && catalog?.dispatchEnabled === true && !isDemo()) }, '刷新来源与费率'),
+                el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
             el('fieldset', {}, el('legend', {}, '修改范围与验收'),
                 field('allowedChanges', '允许修改的文件或目录（每行一项）', el('textarea', { rows: 3, placeholder: 'src/example.ts\nsrc/components/**' }), '留空表示只读。填写精确文件或 directory/**，不自动扩大范围。'),
-                field('checks', '独立验收要求（每行一项；命令检查写单行 JSON）', el('textarea', { required: true, rows: 4, placeholder: '用户输入无效值时显示明确提示\n{"executable":"<node.exe 的绝对路径>","args":["--test"],"cwd":"<项目绝对路径>","timeoutSeconds":300,"inputs":["package.json"]}' }), '纯文本保存为语义检查，由你人工核对；含 "executable" 的单行 JSON 保存为命令检查：可执行文件与 cwd 必须是绝对路径、cwd 必须在项目内、inputs 至少列出一个命令实际读取的文件。审查时它会真实执行并记录退出码、输入哈希与清理结果。'),
+                checkEditor.host,
                 el('details', { class: 'dispatch-advanced' }, el('summary', {}, '项目元数据范围（可选）'), field('permittedMetadata', '允许修改的元数据（每行一项）', el('textarea', { rows: 2 }), '仅在任务确需修改时声明，不默认授予 .git 写权限。'))));
         const aside = el('aside', { class: 'dispatch-summary', 'aria-label': '费用与执行预算' }, el('h2', {}, '执行预算'),
             el('p', { id: 'compose-rate', class: 'dispatch-rate', 'aria-live': 'polite' }, '请选择完整模型'),
@@ -153,12 +283,39 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const submit = el('button', { type: 'submit', class: 'button dispatch-primary', id: 'preview-task', disabled: true }, '核对任务约定');
         const form = el('form', { class: 'dispatch-grid', onsubmit: async event => {
             event.preventDefault(); if (busy || !catalog || !selectedChoice() || isDemo()) return;
+            if (isolated() && !readyIsolation(selectedChoice())) { showNotice('请先创建并核对隔离目录，未派工。', true); return; }
+            try { checkEditor.validate(); } catch { return; }
+            const requestedTree = isolated() ? isolation : null;
+            const selection = selectedChoice().key, requestedProject = controls.workspace.value;
+            originalChecks = controls.checks.value;
             const generation = editorGeneration, projectId = selectedProjectId, revisingThis = revising;
+            const snapshot = () => JSON.stringify(Object.values(controls).map(node => node.value));
+            const requested = snapshot();
+            clearTimeout(recommendationTimer);
+            recommendationGeneration++;
+            form.inert = true;
             busy = true; sourceChanged(); submit.disabled = true; showNotice('正在核对任务约定…');
             try {
+                // An earlier explanation may predate the last edit, including
+                // the check editor's conversion to command JSON on submit.
+                const parameters = recommendationRequest();
+                const inputs = JSON.stringify(parameters);
+                if (recommendation && recommendationInputs !== inputs) {
+                    const current = await desktopRequest('recommend', parameters);
+                    if (generation !== editorGeneration || panel.hidden) return;
+                    if (isDemo() || snapshot() !== requested || selectedProjectId !== projectId)
+                        throw Error('核对期间草稿或数据来源已变化。请重新核对，尚未派工。');
+                    if (!current?.digest || current.catalog?.catalogId !== (catalog.capabilityId ?? catalog.catalogId) ||
+                            current.policy?.version !== catalog.policy.version || !current.catalog.fresh ||
+                            current.userSelection?.status === 'unavailable')
+                        throw Error('来源、模型或政策已变化，请刷新来源与费率后重新核对。尚未派工。');
+                    renderRecommendation(current, inputs);
+                }
                 const result = await desktopRequest('preview', { catalogId: catalog.catalogId, modelKey: selectedChoice().key, workspace: projectId ? null : controls.workspace.value.trim(), projectId, title: controls.title.value, objective: controls.objective.value,
                     allowedChanges: lineValues(controls.allowedChanges.value), permittedMetadata: lineValues(controls.permittedMetadata.value), checks: lineValues(controls.checks.value),
                     maxAttempts: Number(controls.maxAttempts.value), timeoutSeconds: Number(controls.timeoutSeconds.value), sessionId: selectedChoice().execution.executorId === 'dsh' ? controls.session.value || null : null,
+                    ...(activeTemplate ? { templateId:activeTemplate.templateId } : {}),
+                    ...(isolated() ? { isolationId: isolation.taskId } : {}),
                     ...(revisingThis ? { draftId: revisingThis.draftId, digest: revisingThis.digest } : {}) });
                 // A response for a closed or replaced editor never rewrites what
                 // the user is looking at now.
@@ -168,27 +325,41 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 // the contract, so the page must say that instead of showing the
                 // old agreement renumbered.
                 const reissued = !!revisingThis && (result.taskId !== revisingThis.taskId || result.revision !== revisingThis.revision + 1);
+                if (snapshot() !== requested || projectId !== selectedProjectId) {
+                    revising = null;
+                    throw Error('核对期间草稿有变化。已保留当前填写的内容，请重新核对。尚未派工。');
+                }
+                if (isDemo() || selection !== selectedChoice()?.key || requestedProject !== controls.workspace.value ||
+                    requestedTree !== isolation || isolated() !== !!requestedTree || (!requestedTree && result.isolation))
+                    throw Error('项目、模式或执行选择已变化，请重新核对。未派工。');
+                if (isolated() && (result.taskId !== isolation?.taskId || result.workspace.realPath !== isolation.workspace ||
+                    result.isolation?.source !== isolation.source || result.isolation?.base !== isolation.base))
+                    throw Error('隔离目录与核对结果不符。未派工，请在「隔离修改」核对。');
                 draft = result; revising = null; renderReview();
                 showNotice(reissued ? `原约定已过期，已建立新的任务身份（${revisingThis.taskId} → ${result.taskId}）。请重新核对这份第 ${result.revision} 版约定。` : '');
             } catch (error) {
                 if (['DRAFT_CHANGED', 'DRAFT_CONSUMED'].includes(error.code)) revising = null;
                 if (error.code === 'DRAFT_EXPIRED' && revisingThis) {
                     revising = null;
-                    if (generation === editorGeneration && !panel.hidden) showNotice(`${revisingThis.taskId} 的约定有效期已过，再次核对待确认时会建立新的任务身份。`, true);
+                    if (generation === editorGeneration && !panel.hidden) showNotice(requestedTree
+                        ? '原约定已过期。请刷新来源与费率，在原隔离目录重新核对任务约定。'
+                        : `${revisingThis.taskId} 的约定有效期已过，刷新后再次核对时会建立新的任务身份。`, true);
                     return;
                 }
-                if (generation === editorGeneration && !panel.hidden) showNotice(error.message, true);
-            } finally { busy = false; sourceChanged(); if (stage === 'edit') updateChoice(); }
+                if (generation === editorGeneration && !panel.hidden) {
+                    showNotice(error.message, true); notice.scrollIntoView?.({block:'center'});
+                }
+            } finally { form.inert = false; busy = false; sourceChanged(); if (stage === 'edit') updateChoice(); }
         } }, main, aside, el('div', { class: 'dispatch-actions' }, el('span', { class: 'dispatch-hint' }, '任务完成后不会自动标记为已验收。'), submit));
         content.replaceChildren(form); resetSelects(); if (catalog) populateCatalog();
     }
     function resetSelects() { for (const [name, label] of [['source','请选择执行来源'],['model','请先选择来源'],['effort','请先选择模型'],['session','请选择已有会话']]) { controls[name].replaceChildren(option('',label)); controls[name].disabled = true; } }
-    async function loadCatalog() {
+    async function loadCatalog(manualRefresh = false) {
         if (busy) return;
         const generation=++catalogGeneration; busy = true; catalogLoading=true; sourceChanged(); document.getElementById('preview-task').disabled = true;
         const refresh = document.getElementById('refresh-models'); refresh.disabled = true; showNotice('正在读取可用来源与费率…');
         try {
-            const result = await desktopRequest('catalog'); if(generation!==catalogGeneration||panel.hidden)return;
+            const result = await desktopRequest(manualRefresh ? 'catalog_refresh' : 'catalog'); if(generation!==catalogGeneration||panel.hidden)return;
             const previous={source:controls.source.value,model:controls.model.value,effort:controls.effort.value,session:controls.session.value,workspace:controls.workspace.value};
             catalog=result;populateCatalog();
             const exists=(control,value)=>value&&[...control.options].some(item=>item.value===value&&!item.disabled);
@@ -228,15 +399,14 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         controls.project.replaceChildren(option('', projects.length ? '选择已登记项目' : '尚无可选项目'), ...projects.map(project => option(project.projectId, `${project.displayName} · ${project.state === 'unverified' ? '待核验' : '已核验'}`)));
         controls.project.disabled = !projects.length;
         const lost = !!selectedProjectId && !projects.some(project => project.projectId === selectedProjectId);
-        if (lost) selectedProjectId = null;
-        controls.project.value = selectedProjectId ?? '';
+        controls.project.value = lost ? '' : selectedProjectId ?? '';
         updateProjectNotice(lost ? '先前选择的项目登记已不可用，请重新选择。' : '');
     }
     function selectProject(projectId) {
         const project = (catalog?.projects ?? []).find(item => item.projectId === projectId) ?? null;
         selectedProjectId = project ? project.projectId : null;
         if (project && controls.workspace.value !== project.realPath) {
-            controls.workspace.value = project.realPath; controls.session.value = '';
+            resetIsolation(); controls.workspace.value = project.realPath; controls.session.value = '';
             if (catalog && controls.model.value) updateSessions();
         }
         updateProjectNotice(); updateChoice();
@@ -270,6 +440,21 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     function updateSessions() {
         const models = catalog.models.filter(m=>sourceKey(m.execution)===controls.source.value&&m.execution.modelId===controls.model.value);
         const executor = models[0]?.execution.executorId;
+        if (isolated()) {
+            controls.session.disabled = true;
+            document.getElementById('compose-session-field').hidden = true;
+            document.getElementById('session-notice')?.remove();
+            const id = isolation?.sessionId;
+            const matches = catalog.sessions.filter(item => id && item.sessionId === id && item.hostId === models[0]?.execution.connectionId);
+            const one = matches.length === 1 && matches[0];
+            const normalize = value => String(value ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+            const verified = one && one.running !== true && normalize(one.workspace) === normalize(isolation.workspace)
+                && one.attached && one.busy === false && (!one.availability || one.availability === 'idle');
+            controls.session.replaceChildren(option('', '使用隔离目录专属会话'), ...(verified ? [option(id,id)] : []));
+            controls.session.value = verified ? id : '';
+            updateChoice();
+            return;
+        }
         const sessions = catalog.sessions.filter(s=>s.hostId===models[0]?.execution.connectionId);
         const project=controls.workspace.value.trim().replace(/[\\/]+$/,'').replaceAll('\\','/').toLowerCase();
         controls.session.replaceChildren(option('','请选择已有会话'),...sessions.map(s=>{const same=project&&s.workspace.replace(/[\\/]+$/,'').replaceAll('\\','/').toLowerCase()===project;const duplicate=sessions.filter(item=>item.sessionId===s.sessionId).length!==1;const state=s.availability??(!s.attached?'disconnected':s.busy?'busy':'idle');const label=duplicate?'身份不唯一':state==='disconnected'?'未连接':state==='busy'?'忙碌':state==='unknown'?'状态未知':same?'当前项目，空闲':project?'目录不同，预览时核验':'请先填写项目';return option(s.sessionId,`${s.sessionId} · ${label}`,duplicate||state!=='idle');}));
@@ -289,9 +474,11 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             if (!choice || choice.execution.modelId !== original.modelId || (choice.execution.reasoningEffort ?? null) !== (original.reasoningEffort ?? null) || sourceKey(choice.execution) !== sourceKey(original)) revising = null;
         }
         document.getElementById('compose-rate').textContent = rate; document.getElementById('choice-rate').textContent = rate;
-        const hasProject = !!(selectedProjectId || controls.workspace.value.trim());
-        const canPreview = choice && !choice.blockedReason && hasProject && (choice.execution.executorId !== 'dsh' || controls.session.value);
+        const hasProject = selectedProjectId ? controls.project.value === selectedProjectId : !!controls.workspace.value.trim();
+        updateIsolation(choice, hasProject);
+        const canPreview = (!isolated() || readyIsolation(choice)) && choice && !choice.blockedReason && hasProject && (choice.execution.executorId !== 'dsh' || controls.session.value);
         const submit = document.getElementById('preview-task');
+        controls.mode.disabled = busy;
         if (submit) { submit.disabled = busy || isDemo() || !canPreview; submit.textContent = revising ? `核对第 ${revising.revision + 1} 版` : '核对任务约定'; }
         if (choice?.blockedReason) showNotice(choice.blockedReason,true);
         scheduleRecommendation();
@@ -321,6 +508,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             sessionId: choice && choice.execution.executorId === 'dsh' && controls.session.value ? controls.session.value : null };
     }
     function constraintsFromForm() { const choice = selectedChoice(); return selectionTouched && choice ? { selection: choice.execution } : {}; }
+    function recommendationRequest() { return { intent: intentFromForm(), constraints: constraintsFromForm() }; }
     async function readStatisticsSample() {
         try { const response = await fetch('/workbench/v1/statistics?limit=20', { signal: AbortSignal.timeout(15000) }); if (!response.ok) return null; const doc = await response.json(); return doc && doc.schemaVersion ? doc : null; } catch { return null; }
     }
@@ -329,7 +517,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         if (execution.reasoningEffort) query.set('reasoningEffort', execution.reasoningEffort);
         try { const response = await fetch('/workbench/v1/resources/plan-reference?' + query, { signal: AbortSignal.timeout(15000) }); if (!response.ok) return null; const doc = await response.json(); return doc && doc.schemaVersion ? doc : null; } catch { return null; }
     }
-    function renderRecommendation(result) {
+    function renderRecommendation(result, inputs) {
         recommendationPanel.hidden = false;
         const recommended = result.recommended;
         const head = result.decision === 'direct' ? '建议直接处理' : result.decision === 'wait' ? '暂不派工' : '建议交给执行器';
@@ -355,6 +543,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             el('p', { class: 'dispatch-hint', id: 'recommendation-limitations' }, `局限：${result.limitations.join('、')}`),
             result.drift && result.drift.codes.length ? el('p', { class: 'dispatch-hint is-error', id: 'recommendation-drift' }, `与上次评估不同：${result.drift.message}`) : null,
             el('p', { class: 'technical', id: 'recommendation-digest' }, `评估 ${result.digest.slice(0, 16)} · 快照 ${result.catalog.catalogId || '未知'}${result.catalog.fresh ? '' : '（已过期）'}`));
+        recommendation = result;
+        recommendationInputs = inputs;
     }
     function applySelection(execution) {
         selectionTouched = true;
@@ -371,9 +561,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
      * and leaves the existing composer untouched.
      */
     async function refreshRecommendation(previous) {
-        if (recommendationSupported === false || !available || isDemo() || stage !== 'edit') return;
+        if (busy || recommendationSupported === false || !available || isDemo() || stage !== 'edit') return;
         const generation = ++recommendationGeneration;
-        const parameters = { intent: intentFromForm(), constraints: constraintsFromForm() };
+        const parameters = recommendationRequest();
+        const inputs = JSON.stringify(parameters);
         if (previous) parameters.previous = previous;
         const statistics = await readStatisticsSample();
         if (generation !== recommendationGeneration || panel.hidden) return;
@@ -381,8 +572,9 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         let result;
         try { result = await desktopRequest('recommend', parameters); }
         catch (error) {
+            if (generation !== recommendationGeneration || panel.hidden) return;
             if (isUnsupportedRecommendation(error)) { recommendationSupported = false; recommendationPanel.hidden = true; return; }
-            if (generation === recommendationGeneration && !panel.hidden) showNotice(`推荐未能生成：${error.message}`, true);
+            showNotice(`推荐未能生成：${error.message}`, true);
             return;
         }
         if (generation !== recommendationGeneration || panel.hidden) return;
@@ -398,10 +590,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             } catch { /* the first answer stands; resources stay named as missing */ }
         }
         if (generation !== recommendationGeneration || panel.hidden) return;
-        recommendation = result; renderRecommendation(result);
+        renderRecommendation(result, inputs);
     }
     function scheduleRecommendation() {
-        if (recommendationSupported === false || !available || isDemo() || stage !== 'edit') return;
+        if (busy || recommendationSupported === false || !available || isDemo() || stage !== 'edit') return;
         clearTimeout(recommendationTimer);
         recommendationTimer = setTimeout(() => { void refreshRecommendation(null); }, 400);
     }
@@ -412,66 +604,96 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const grid = el('div',{class:'dispatch-grid'},el('div',{class:'dispatch-review'},el('h2',{},c.title),el('p',{class:'dispatch-objective'},c.objective),
             el('p',{class:'dispatch-hint',id:'revision-note'},`第 ${draft.revision} 版任务约定 · 确认时会重新核验项目身份、费率与政策；失败会明确提示，不会静默替换。`),
             ...(Array.isArray(draft.warnings)&&draft.warnings.length?[el('section',{class:'dispatch-review-section',id:'review-warnings'},el('h3',{},'正文与允许范围不一致'),el('ul',{},draft.warnings.map(warning=>el('li',{},warning.message))),el('p',{class:'dispatch-hint'},'这些提示不会扩大范围：写在正文里的路径不构成写权限，需要改动请在允许修改范围里显式填写。'))]:[]),
-            el('dl',{class:'dispatch-facts'},el('dt',{},'项目'),el('dd',{},draft.workspace.realPath),el('dt',{},'执行来源'),el('dd',{},`${e.executorId} / ${e.connectionId} / ${e.providerId}`),el('dt',{},'精确模型'),el('dd',{},e.modelId),el('dt',{},'推理档位'),el('dd',{},e.reasoningEffort??'未提供'),...(draft.sessionId?[el('dt',{},'原会话'),el('dd',{},draft.sessionId)]:[])),
+            el('dl',{class:'dispatch-facts'},...(draft.isolation ? [el('dt',{},'原项目'),el('dd',{},draft.isolation.source),el('dt',{},'基线'),el('dd',{},draft.isolation.base)] : []),el('dt',{},draft.isolation ? '隔离目录' : '项目'),el('dd',{},draft.workspace.realPath),el('dt',{},'执行来源'),el('dd',{},`${e.executorId} / ${e.connectionId} / ${e.providerId}`),el('dt',{},'精确模型'),el('dd',{},e.modelId),el('dt',{},'推理档位'),el('dd',{},e.reasoningEffort??'未提供'),...(draft.sessionId?[el('dt',{},'原会话'),el('dd',{},draft.sessionId)]:[])),
             list('允许修改范围',c.scope.allowedChanges,'只读，不授予文件写权限。'),list('允许的元数据',c.scope.permittedMetadata,'无额外元数据写权限。'),list('独立验收要求',c.requiredChecks.map(check=>check.kind==='command'?`【命令·审查时真实执行】${check.definition}`:`【语义·人工核对】${check.definition}`),''),
             el('details', {class:'dispatch-advanced'},el('summary',{},'任务标识'),el('p',{class:'technical'},draft.taskId),el('p',{class:'technical'},draft.operationId),el('p',{class:'technical'},draft.digest))),el('div',{class:'dispatch-resource-slot',id:'plan-resource-slot'}),
             el('aside',{class:'dispatch-summary'},el('h2',{},'确认前核对'),el('p',{class:'dispatch-rate'},rateText(draft.quote)),el('p',{},`最多 ${c.maxAttempts} 轮 · 时限 ${c.timeoutSeconds} 秒`),el('p',{class:'dispatch-hint'},'时限不是费用上限。费率为读取时的信息，未知费率可能产生费用。'),el('p',{class:'dispatch-hint'},'将在本机确认窗口显示完整约定。勾选同意并确认后才开始派工。'),el('p',{class:'dispatch-hint'},`本约定有效至 ${new Date(draft.expiresAt).toLocaleTimeString()}`)),
-            el('div',{class:'dispatch-actions'},el('button',{class:'button',type:'button',onclick:()=>{
+            el('div',{class:'dispatch-actions'},el('button',{class:'button',id:'revise-task',type:'button',onclick:()=>{
+                if (busy || stage !== 'review' || !draft) return;
                 const previous=draft;draft=null;planReference?.reset();renderEditor();
-                selectedProjectId=previous.projectId??null;if(catalog)populateProjects();
+                if(catalog)populateProjects();
                 for(const name of ['title','objective','maxAttempts','timeoutSeconds'])controls[name].value=String(previous.contract[name]);
-                controls.workspace.value=previous.workspace.realPath;controls.allowedChanges.value=previous.contract.scope.allowedChanges.join('\n');controls.permittedMetadata.value=previous.contract.scope.permittedMetadata.join('\n');controls.checks.value=previous.contract.requiredChecks.map(c=>c.definition).join('\n');
+                controls.workspace.value=previous.isolation?.source ?? previous.workspace.realPath;controls.allowedChanges.value=previous.contract.scope.allowedChanges.join('\n');controls.permittedMetadata.value=previous.contract.scope.permittedMetadata.join('\n');controls.checks.value=previous.isolation ? originalChecks : previous.contract.requiredChecks.map(c=>c.definition).join('\n');
+                checkEditor.set(controls.checks.value);
                 controls.source.value=sourceKey(previous.contract.execution);updateModels();controls.model.value=previous.contract.execution.modelId;updateEfforts();controls.effort.value=previous.contract.execution.reasoningEffort??'__none__';controls.session.value=previous.sessionId??'';updateChoice();
                 // The task identity and its revision chain survive going back:
                 // the next review is the same task, quoted again for its new scope.
-                revising={draftId:previous.draftId,digest:previous.digest,revision:previous.revision,execution:previous.contract.execution};
                 const stillValid=Date.parse(previous.expiresAt)>Date.now();
+                if (!stillValid) {
+                    revising = null;
+                    showNotice(previous.isolation
+                        ? '原约定已过期。请刷新来源与费率，重新核对原隔离任务。无需再次创建目录。'
+                        : '原约定已过期：再次核对会建立新的任务身份。请先刷新来源与费率。');
+                    return;
+                }
+                revising={taskId:previous.taskId,draftId:previous.draftId,digest:previous.digest,revision:previous.revision,execution:previous.contract.execution};
                 const submit=document.getElementById('preview-task');if(submit)submit.textContent=`核对第 ${previous.revision+1} 版`;
-                showNotice(stillValid?`已保留原任务身份；再次核对会生成第 ${previous.revision+1} 版，确认前会重新核验费率与政策。`:`该约定有效至 ${new Date(previous.expiresAt).toLocaleTimeString()}，已过期：再次核对会建立新的任务身份，而不是第 ${previous.revision+1} 版。`);
+                showNotice(`已保留原任务身份；再次核对会生成第 ${previous.revision+1} 版，确认前会重新核验费率与政策。`);
             }},'返回修改'),el('button',{class:'button dispatch-primary',id:'confirm-task',type:'button',disabled:!catalog.dispatchEnabled||consumedDraftId===draft.draftId,onclick:confirm},'打开派工确认')));
         content.replaceChildren(grid); content.querySelector('h2').setAttribute('tabindex','-1');content.querySelector('h2').focus();
         const slot=document.getElementById('plan-resource-slot');
         if(slot){
-            if(!planReference)planReference=mountPlanReference(slot,{onOpenResources:onResources?()=>{close();onResources();}:null});
+            if(!planReference)planReference=mountPlanReference(slot,{onOpenResources:onResources?()=>{if(!busy){close();onResources();}}:null});
             else slot.append(planReference.element);
             planReference.setExecution({executorId:e.executorId,connectionId:e.connectionId,providerId:e.providerId,modelId:e.modelId,reasoningEffort:e.reasoningEffort??null},draft.draftId+':'+draft.digest);
         }
         if(!catalog.dispatchEnabled)showNotice('当前安装仅支持查看和准备任务，尚未启用派工。');
     }
     async function confirm() {
-        if(busy||!draft||isDemo())return;
-        const {draftId,digest}=draft;
-        if(consumedDraftId===draftId){showNotice(`本方案已提交派工，不能再次确认。结果不明时请按操作编号 ${draft.operationId} 查询原回执，不会重复派工。`,true);return;}
-        if(recommendation){
-            // The explanation the user read must still match the snapshot; a
-            // changed catalog or policy waits for a new review instead of
-            // dispatching on an outdated reason.
-            try{
-                const check=await desktopRequest('recommend',{intent:intentFromForm(),constraints:constraintsFromForm(),previous:{digest:recommendation.digest,catalogId:recommendation.catalog.catalogId,policyVersion:recommendation.policy.version,selection:recommendation.recommended?.selection??null}});
-                if(check.drift&&check.drift.blockedForDispatch){showNotice(`能力快照或政策已变化（${check.drift.codes.join('、')}）；请返回修改后重新核对，不会按旧解释派工。`,true);return;}
-            }catch(error){
-                if(isUnsupportedRecommendation(error)){recommendationSupported=false;recommendationPanel.hidden=true;}
-                else showNotice('未能重新核对推荐；仍按已核对的约定继续，未按推荐派工。');
-            }
+        if (busy || !draft || stage !== 'review' || panel.hidden || !catalog?.dispatchEnabled || isDemo()) return;
+        const reviewed = draft;
+        const {draftId, digest, taskId, operationId} = reviewed;
+        if (consumedDraftId === draftId) {
+            showNotice(`本方案已提交派工，不能再次确认。结果不明时请按操作编号 ${operationId} 查询原回执，不会重复派工。`, true);
+            return;
         }
-        busy=true;sourceChanged();const button=document.getElementById('confirm-task');button.disabled=true;showNotice('请在本机确认窗口核对，尚未派工。');
+        // Lock the reviewed agreement before the first asynchronous read. The
+        // model check and the native confirmation must refer to that same draft.
+        busy = true;
+        sourceChanged();
         try {
-            try {localStorage.setItem(receiptKey,draftId);}catch{}
-            const receipt=await desktopRequest('dispatch',{draftId,digest});
-            // One agreement, one dispatch: the confirmation stays spent even if
-            // the returned receipt is later found to be uncertain.
-            consumedDraftId=draftId;renderReceipt(receipt);showNotice('');
-        } catch(error){
-            const outcome=confirmFailure(error,{taskId:draft.taskId,operationId:draft.operationId});
-            if(!outcome.consumed){try{localStorage.removeItem(receiptKey);}catch{}}
-            // A hand-off that may have happened spends the confirmation even
-            // when no readable receipt came back: the page keeps the request
-            // identity and offers queries instead of a second confirm.
-            if(outcome.consumed)consumedDraftId=draftId;
-            if(outcome.receipt)renderReceipt({requestId:draftId,taskId:draft.taskId,operationId:draft.operationId,state:'outcome_unknown',message:outcome.text});
-            else showNotice(outcome.text,outcome.tone==='error');
+            if (recommendation) {
+                showNotice('正在重新核对能力快照与政策，尚未派工。');
+                try {
+                    const check = await desktopRequest('recommend', {
+                        ...recommendationRequest(),
+                        previous: { digest:recommendation.digest, catalogId:recommendation.catalog.catalogId,
+                            policyVersion:recommendation.policy.version, selection:recommendation.recommended?.selection ?? null }
+                    });
+                    if (check.drift?.blockedForDispatch) {
+                        showNotice(`能力快照或政策已变化（${check.drift.codes.join('、')}）；请返回修改后重新核对，不会按旧解释派工。`, true);
+                        return;
+                    }
+                } catch (error) {
+                    if (isUnsupportedRecommendation(error)) {
+                        recommendationSupported = false;
+                        recommendationPanel.hidden = true;
+                    } else {
+                        showNotice('未能重新核对推荐，尚未派工。请检查连接后重试。', true);
+                        return;
+                    }
+                }
+            }
+            if (draft !== reviewed || stage !== 'review' || panel.hidden || !catalog?.dispatchEnabled || isDemo()) {
+                showNotice('当前任务或数据来源已变化，请返回核对。尚未派工。', true);
+                return;
+            }
+            showNotice('请在本机确认窗口核对，尚未派工。');
+            try { localStorage.setItem(receiptKey, draftId); } catch {}
+            const receipt = await desktopRequest('dispatch', {draftId, digest});
+            consumedDraftId = draftId;
+            renderReceipt(receipt);
+            showNotice('');
+        } catch (error) {
+            const outcome = confirmFailure(error, {taskId, operationId});
+            if (!outcome.consumed) { try { localStorage.removeItem(receiptKey); } catch {} }
+            if (outcome.consumed) consumedDraftId = draftId;
+            if (outcome.receipt) renderReceipt({requestId:draftId, taskId, operationId, state:'outcome_unknown', message:outcome.text});
+            else showNotice(outcome.text, outcome.tone === 'error');
+        } finally {
+            busy = false;
+            sourceChanged();
         }
-        finally{busy=false;sourceChanged();if(stage==='review')button.disabled=!catalog.dispatchEnabled||isDemo()||consumedDraftId===draft.draftId;}
     }
     function renderReceipt(receipt) {
         setStage('receipt');clearTimeout(timer);
@@ -494,7 +716,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 el('p',{},'原任务可能仍占用执行容量。请使用原操作编号查看恢复证据；能否恢复或关闭由后端根据证据判断。不要更换任务或会话重复派工。'),
                 el('div',{class:'dispatch-actions'},...(typeof receipt.operationId==='string'&&receipt.operationId?[el('button',{type:'button',class:'button',onclick:event=>void showRecovery(receipt.operationId,event.currentTarget)},'查看恢复证据')]:[])))]:[]),
             el('p',{class:'dispatch-hint'},'连接中断不会自动重派。报告收到不代表原生停止或独立验收通过。'),
-            ...(['submitted','failed'].includes(receipt.state)?[el('button',{class:'text-button',type:'button',onclick:async()=>{try{localStorage.removeItem(receiptKey);}catch{}document.getElementById('page-title').textContent='新建任务';document.querySelector('.page-intro').textContent='先明确约定，再启动执行。';open.textContent='新建任务';receiptSignature='';polls=0;renderEditor();showNotice('新派工仍须满足原任务的共享容量与停止规则。');await loadCatalog();}},'准备另一项任务')]:[])));
+            ...(['submitted','failed'].includes(receipt.state)?[el('button',{class:'text-button',type:'button',onclick:async()=>{try{localStorage.removeItem(receiptKey);}catch{}document.getElementById('page-title').textContent='新建任务';document.querySelector('.page-intro').textContent='先明确约定，再启动执行。';open.textContent='新建任务';receiptSignature='';polls=0;activeTemplate=null;selectionTouched=false;isolation=null;selectedProjectId=null;revising=null;originalChecks='';renderEditor();showNotice('新派工仍须满足原任务的共享容量与停止规则。');await loadCatalog();}},'准备另一项任务')]:[])));
         if(receiptStillPending(receipt.state)){if(polls++<45)timer=setTimeout(()=>queryReceipt(receipt.requestId),2000);else showNotice('已停止自动刷新，结果仍未知。没有回执不等于没有副作用：请按操作编号核对恢复证据，不要重复派工。',true);}
     }
     async function showRecovery(identity,button) {
@@ -522,6 +744,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     try {
         const response=await fetch('/workbench/desktop/capabilities',{method:'GET',signal:AbortSignal.timeout(5000)});
         const result=await response.json();available=response.ok&&result.ok===true&&result.value?.available===true;
+        supportsIsolation = available && result.value.worktrees === true;
+        supportsRefresh = available && result.value.catalogRefresh === true;
         if(available){const badge=document.querySelector('.readonly-top');if(badge)badge.lastChild.textContent='任务记录只读';}
     }catch{available=false;}
     sourceChanged();

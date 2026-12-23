@@ -2,12 +2,13 @@
  * Composition for the productivity surfaces.
  *
  * Both entry points (the read-only HTTP gateway and the desktop host) build the
- * same three local stores from `WORKBUDDY_CONFIG_DIR`. Keeping the paths in one
+ * same three local stores from the workbench directory. Keeping the paths in one
  * place means the read views and the desktop commands can never disagree about
  * which file holds the saved templates or the notification ledger.
  */
 
 import path from "node:path";
+import type { Config } from "./config.js";
 
 import type { DeliveryExportStore, ExportStatistics } from "./delivery-export.js";
 import { NotificationCenter, type DesktopNotification, type NotificationStore } from "./notification-center.js";
@@ -22,8 +23,17 @@ export const PRODUCTIVITY_FILES = {
   notificationLedger: "notification-ledger.json",
 } as const;
 
+// Native history and the workbench can use separate profiles. Keep existing
+// dual-executor installations on their original template and notification path.
+export function productivityDirectory(config: Pick<Config, "workbuddyConfigDir">, env: NodeJS.ProcessEnv = process.env) {
+  const dir = env.WORKBUDDY_WORKBENCH_DATA_DIR;
+  if (dir === undefined) return config.workbuddyConfigDir;
+  if (!path.isAbsolute(dir)) throw new Error("WORKBUDDY_WORKBENCH_DATA_DIR must be an absolute directory");
+  return path.resolve(dir);
+}
+
 export interface ProductivityRuntimeOptions {
-  /** `config.workbuddyConfigDir`; the three files above live directly in it. */
+  /** The three files above live directly in this directory. */
   configDir: string;
   /** One read handle that serves templates, notifications and export reads. */
   store: NotificationStore & DeliveryExportStore;

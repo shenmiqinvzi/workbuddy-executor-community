@@ -29,7 +29,7 @@ node scripts/open-workbench.mjs --status
 
 在任务查询结果中查看 `task.acceptanceSource`。统计页将已记录验收与网关独立验收通过分列。独立 DSH 任务库不会被合并到网关独立验收数。
 
-目标：使用自己的 WorkBuddy、配置与业务目录完成安装，无需修改源码。当前提供可迁移安装程序；第二台物理机器的真实验收仍待完成，不能把本机隔离测试当作跨机器通过。
+目标：使用自己的 WorkBuddy、配置与业务目录完成安装，无需修改源码。请将安装演练和实际安装结果分别记录。
 
 ## 1. 准备
 
@@ -103,7 +103,7 @@ node scripts/candidate-installation.mjs preview --package "D:/pkg/codex-workbudd
 node scripts/candidate-installation.mjs drill --package "D:/pkg/codex-workbuddy-gateway-v0.8.0.zip" --drill-root "D:/drills/candidate-20261105"
 ```
 
-`drill` 只写入你给出的演练目录（安装目录、假 `CODEX_HOME`、合成桌面配置都建在该目录下），先输出计划；加 `--apply` 才执行 install、重复 install 与 uninstall。这是隔离演练，不是真实安装，也不代表跨机器验收。
+`drill` 只写入你给出的演练目录（安装目录、假 `CODEX_HOME`、合成桌面配置都建在该目录下），先输出计划；加 `--apply` 才执行 install、重复 install 与 uninstall。演练不会更改现有安装。
 
 ### 2.2 依赖自检与版本核对
 
@@ -197,7 +197,7 @@ node scripts/doctor.mjs --live
 
 本次本机真实样本与回归测试的脱敏边界记录见 [原生停止验证摘要](native-stop-verification.json)。
 
-历史参数事件兼容修复的部署与原任务第3轮真实验收记录见 [本机历史解析修复复验](native-history-deployment-verification.json)；它记录实际运行哈希、预期超时124、清理和停止证据，并保留前两轮失败，不能代替异机验收。
+历史参数事件兼容修复的部署与原任务第3轮真实验收记录见 [本机历史解析修复复验](native-history-deployment-verification.json)；它记录实际运行哈希、预期超时124、清理和停止证据，并保留前两轮失败。
 
 ## 5. 升级、回退和卸载
 
@@ -226,7 +226,7 @@ node scripts/doctor.mjs
 node scripts/candidate-installation.mjs upgrade-drill --package "D:/pkg/codex-workbuddy-gateway-v0.8.0.zip" --drill-root "D:/drills/upgrade-20261105" --apply
 ```
 
-`upgrade-drill` 在演练目录里合成上一版与这一版的发行包，依次执行 install → 重复 install（应保持不变）→ 再用 install 覆盖（应被拒绝并提示用 upgrade）→ upgrade --apply → 改动托管文件（应报本地改动并拒绝）→ 还原 → 回退规划与执行 → 卸载，并复验缺构建、常驻服务、活动任务、停止不明、截断包与摘要不符等负向路径。它是合成夹具上的演练，不是真实升级，也不代表跨机器验收。
+`upgrade-drill` 在演练目录里合成上一版与这一版的发行包，依次执行 install → 重复 install（应保持不变）→ 再用 install 覆盖（应被拒绝并提示用 upgrade）→ upgrade --apply → 改动托管文件（应报本地改动并拒绝）→ 还原 → 回退规划与执行 → 卸载，并复验缺构建、常驻服务、活动任务、停止不明、截断包与摘要不符等负向路径。这些结果仅覆盖合成环境。
 
 回退需要明确指出目标版本，先只读生成差异计划：
 
@@ -247,4 +247,4 @@ node scripts/setup.mjs uninstall --apply
 
 若进程崩溃留下 data/setup-in-progress.json，先检查本轮结果与备份，确认没有另一个安装进程后再处理该记录。锁不会按时间自行失效，也不能以反复安装覆盖不明结果。
 
-完成安装后按 [独立部署验收](DEPLOYMENT_ACCEPTANCE.md)检查。报告默认保留本机，公开前按贡献指南脱敏。
+完成安装后按 [部署核对清单](DEPLOYMENT_ACCEPTANCE.md)检查。报告默认保留本机，公开前按贡献指南脱敏。

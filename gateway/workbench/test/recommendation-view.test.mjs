@@ -64,7 +64,7 @@ async function openEditor({answer=()=>explanation(),statistics=null,reference=nu
         if(action==='preview')return new Response(JSON.stringify({ok:true,value:draft(calls.filter(call=>call.action==='preview').length)}));
         if(action==='dispatch'){dispatched++;return new Response(JSON.stringify({ok:true,value:{requestId:'draft-1',taskId:'desktop-task-1',operationId:'desktop-send-1',state:'launch_requested'}}));}
         if(action==='recommend'){
-            const reply=answer(parameters,calls.filter(call=>call.action==='recommend').length);
+            const reply=await answer(parameters,calls.filter(call=>call.action==='recommend').length);
             if(reply==='unsupported')return new Response(JSON.stringify({ok:false,error:{code:'DESKTOP_COMMAND_FAILED',message:'Unsupported desktop command.'}}));
             return new Response(JSON.stringify({ok:true,value:reply}));
         }
@@ -163,6 +163,125 @@ test('an unchanged snapshot lets the confirmed dispatch proceed',async()=>{
     q('confirm-task').click();
     await until(()=>host.dispatched()===1);
     assert.equal(host.calls.filter(call=>call.action==='dispatch').length,1);
+});
+
+async function editAfterRecommendation(answer) {
+    const host = await openEditor({answer, catalogOverride:()=>({...catalog(), capabilityId:'choices-1'})});
+    fillIntent();
+    q('compose-source').value=sourceKey(wb.execution);q('compose-source').dispatch('change');
+    q('compose-model').value='synthetic-model';q('compose-model').dispatch('change');
+    q('compose-effort').value='__none__';q('compose-effort').dispatch('change');
+    q('recommendation-refresh').click();
+    await until(()=>q('recommendation-decision'));
+    q('compose-objective').value='Check the newly specified scope';
+    q('compose-allowedChanges').value='test/**';
+    q('compose-checks').value='Check the new output';
+    q('compose-timeoutSeconds').value='180';
+    return host;
+}
+
+test('preview binds a recommendation to the final edits even before the debounce fires', async ()=>{
+    const host = await editAfterRecommendation(parameters=>{
+        const digest = parameters.intent.timeoutSeconds === 180 ? 'b'.repeat(64) : 'a'.repeat(64);
+        return explanation({digest, catalog:{catalogId:'choices-1',fresh:true},
+            drift:parameters.previous ? {blockedForDispatch:parameters.previous.digest!==digest,codes:['snapshot_changed']} : null});
+    });
+    await submit();await until(()=>q('confirm-task'));
+    assert.equal(host.dispatched(),0);
+    const baseline=host.calls.filter(call=>call.action==='recommend').at(-1).parameters;
+    assert.equal(baseline.previous,undefined);
+    assert.deepEqual(baseline.intent.allowedChanges,['test/**']);
+    assert.deepEqual(baseline.intent.checks,['Check the new output']);
+    assert.equal(baseline.intent.objective,'Check the newly specified scope');
+    assert.equal(baseline.intent.timeoutSeconds,180);
+    q('confirm-task').click();
+    await until(()=>host.dispatched()===1);
+    const check=host.calls.filter(call=>call.action==='recommend').at(-1).parameters;
+    assert.equal(check.previous.digest,'b'.repeat(64));
+    assert.deepEqual(check.intent,baseline.intent);
+    assert.deepEqual(check.constraints,baseline.constraints);
+});
+
+test('editing the intent cannot accept a new capability snapshot, policy or unavailable model', async ()=>{
+    for (const change of [{catalog:{catalogId:'choices-2',fresh:true}}, {policy:{version:'policy-2'}},
+            {catalog:{catalogId:'choices-1',fresh:false}}, {userSelection:{status:'unavailable'}}]) {
+        const host = await editAfterRecommendation(parameters=>explanation({
+            catalog:{catalogId:'choices-1',fresh:true}, ...(parameters.intent.timeoutSeconds===180 ? change : {})
+        }));
+        await submit();
+        assert.match(body.textContent,/刷新来源与费率后重新核对/);
+        assert.equal(host.calls.filter(call=>call.action==='preview').length,0);
+        assert.equal(host.dispatched(),0);
+        assert.equal(q('compose-objective').value,'Check the newly specified scope');
+    }
+});
+
+test('an edit during the refreshed evaluation cannot reach preview or replace the new input', async ()=>{
+    const pending = Promise.withResolvers();
+    const host = await editAfterRecommendation(parameters=>parameters.intent.timeoutSeconds===180 ? pending.promise : explanation());
+    const waiting = submit();
+    await until(()=>host.calls.some(call=>call.action==='recommend'&&call.parameters.intent.timeoutSeconds===180));
+    assert.equal(q('preview-task').disabled,true);
+    q('compose-objective').value='Later edit';
+    pending.resolve(explanation({catalog:{catalogId:'choices-1',fresh:true}}));
+    await waiting;
+    assert.match(body.textContent,/核对期间草稿或数据来源已变化/);
+    assert.equal(q('compose-objective').value,'Later edit');
+    assert.equal(q('preview-task').disabled,false);
+    assert.equal(host.calls.filter(call=>call.action==='preview').length,0);
+    assert.equal(host.dispatched(),0);
+});
+
+async function reviewedWithPendingCheck() {
+    const pending = Promise.withResolvers();
+    const host = await openEditor({answer:parameters=>parameters.previous ? pending.promise : explanation()});
+    fillIntent();
+    q('compose-source').value=sourceKey(wb.execution);q('compose-source').dispatch('change');
+    q('compose-model').value='synthetic-model';q('compose-model').dispatch('change');
+    q('compose-effort').value='__none__';q('compose-effort').dispatch('change');
+    q('recommendation-refresh').click();
+    await until(()=>q('recommendation-decision'));
+    await submit();await until(()=>q('confirm-task')&&!q('confirm-task').disabled);
+    q('confirm-task').click();
+    await until(()=>host.calls.some(call=>call.action==='recommend' && call.parameters.previous));
+    return {host,pending};
+}
+
+test('a pending recommendation check locks the agreement before a double click or a return to editing', async ()=>{
+    const {host,pending}=await reviewedWithPendingCheck();
+    assert.equal(q('confirm-task').disabled,true);
+    assert.equal(q('revise-task').disabled,true);
+    assert.equal(q('new-task').disabled,true);
+    assert.equal(document.querySelector('.dispatch-back').disabled,true);
+    // Directly deliver queued events even though a browser now disables the controls.
+    q('confirm-task').dispatch('click');
+    q('revise-task').dispatch('click');
+    q('new-task').dispatch('click');
+    document.querySelector('.dispatch-back').dispatch('click');
+    assert.equal(q('task-compose').hidden,false);
+    assert.equal(host.calls.filter(call=>call.action==='recommend'&&call.parameters.previous).length,1);
+    assert.equal(host.dispatched(),0);
+    pending.resolve(explanation({drift:{blockedForDispatch:false,codes:[]}}));
+    await until(()=>host.dispatched()===1);
+    assert.deepEqual(host.calls.filter(call=>call.action==='dispatch').map(x=>x.parameters),[{draftId:'draft-1',digest:'digest-1'}]);
+});
+
+test('a pending check cannot open confirmation after changing to demo data', async ()=>{
+    const {host,pending}=await reviewedWithPendingCheck();
+    q('data-source').value='demo';
+    pending.resolve(explanation({drift:{blockedForDispatch:false,codes:[]}}));
+    await until(()=>!q('revise-task').disabled);
+    assert.equal(host.dispatched(),0);
+    assert.equal(q('confirm-task').disabled,true);
+});
+
+test('a failed recheck preserves the draft and does not send a dispatch request', async ()=>{
+    const {host,pending}=await reviewedWithPendingCheck();
+    pending.reject(Error('network unavailable'));
+    await until(()=>!q('confirm-task').disabled);
+    assert.match(body.textContent,/未能重新核对推荐，尚未派工/);
+    assert.equal(q('revise-task').disabled,false);
+    assert.equal(host.dispatched(),0);
 });
 
 const withResources = has => candidate(wb, {resources:{status:has?'fresh':'unavailable',reference:null,quotaFreshness:has?'fresh':null,quotaRemaining:has?12000:null,creditBalance:has?'x4.00':null,routingVerified:false,limitations:has?['routing_unverified']:['resource_reference_missing']}});

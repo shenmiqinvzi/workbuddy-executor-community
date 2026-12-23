@@ -1,0 +1,244 @@
+import { formatTime } from './model.mjs';
+
+const route = '/workbench/v1/panel/worktrees';
+export function worktreeDetailPath(id) {
+    // Browsers resolve dot-only path segments before sending the request.
+    return id === '.' || id === '..' ? route + '?taskId=' + id : route + '/' + encodeURIComponent(id);
+}
+const kinds = { added: '新增', modified: '修改', deleted: '删除' };
+const blockers = {
+    SOURCE_HEAD_CHANGED: '原项目分支或提交已改变，请核对基线。',
+    ISOLATED_INDEX_CHANGED: '隔离目录暂存区已改变，请核对原暂存状态。',
+    PATCH_CONFLICT: '补丁无法完整应用，请核对原项目的本地修改。',
+    WORKTREE_REVIEW_REQUIRED: '尚无本轮通过的独立验收，请查看原任务。',
+    WORKTREE_REVIEW_STALE: '文件或审查证据已变化，请重新核对审查记录。',
+    WORKTREE_NOT_DELIVERABLE: '文件超出已验收的交付范围。',
+    WORKTREE_ACTIVE: '请先在原任务核对停止证据并完成验收或关闭。',
+};
+const issues = {
+    limit: '差异超过 256 KiB。',
+    binary: '包含二进制文件。',
+    encoding: '包含无法以 UTF-8 显示的内容。',
+    incomplete: '可能包含忽略文件、二进制内容或超过 256 KiB 的差异。',
+};
+
+export function treeLabel(row) {
+    const decision = row.receipt?.decision ?? row.decision;
+    if (row.stage === 'closed' || row.stage === 'cleanup') {
+        const label = decision === 'adopt' ? '已采纳' : decision === 'discard' ? '已放弃' : '决定待核对';
+        return label + (row.stage === 'cleanup' ? '，待清理' : '，已清理');
+    }
+    if (row.stage !== 'open') return (row.stage === 'creating' ? '创建' : '处理') + '结果待核对';
+    if (row.taskState === null) return '尚未派工';
+    if (row.taskState === 'accepted') return row.canAdopt === false ? '采纳受阻' : '已验收，待采纳';
+    return ({ queued: '排队中', working: '执行中', completed: '等待验收', needs_review: '等待验收',
+        cancelled: '已取消，待处理', failed: '执行失败', blocked: '任务受阻' })[row.taskState] ?? '查看原任务';
+}
+
+export function filePatches(row) {
+    if (!row.diff) return new Map();
+    const sections = row.diff.split(/^diff --git /m);
+    const files = row.diffFiles ?? row.changes.map(item => item.file);
+    if (sections.shift() || files.length !== sections.length || new Set(files).size !== files.length) return new Map();
+    const patches = new Map(files.map((file, index) => [file, 'diff --git ' + sections[index]]));
+    return files.length === row.changes.length && row.changes.every(item => patches.has(item.file)) ? patches : new Map();
+}
+
+function readError(error) {
+    const reason = ({
+        WORKTREE_STORAGE_UNAVAILABLE: '当前任务库无法读取隔离记录，请核对网关版本和数据目录。',
+        READ_CONFLICT: '读取期间记录已变化，请刷新。',
+        WORKTREE_IDENTITY: '目录身份已改变，请核对两个目录，保留现场。',
+        WORKTREE_LIMIT: '文件数量或大小超过检查上限，请核对隔离目录。',
+        WORKTREE_PATH: '检测到链接或不安全路径，请核对隔离目录。',
+    })[error?.code];
+    return reason || '读取失败，请检查网关连接和目录权限后重试。';
+}
+
+// The inbox is independent of the task cursor and task revision. Only the
+// selected detail holds a patch, and it is released on close or source change.
+export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, request }) {
+    const button = (text, onclick, attrs = {}) => h('button', { type: 'button', class: 'button', onclick, ...attrs }, text);
+    const dialog = h('dialog', { class: 'tree-dialog', 'aria-labelledby': 'tree-title' });
+    const inbox = button('', () => open(), { id: 'worktree-inbox', hidden: true });
+    document.querySelector('.list-pane').prepend(inbox);
+    document.body.append(dialog);
+    let rows = [], listError = '', listRequest, detailRequest, selected, history = false, loaded = false, taskLink;
+    const pending = () => rows.filter(row => row.stage !== 'closed');
+    const uncertain = new Set();
+    let writing = null;
+    function update() {
+        const items = pending();
+        const badge = document.getElementById('attention-count');
+        if (source().kind === 'live') {
+            const count = new Set([...attentionIds(), ...items.map(row => row.taskId)]).size;
+            badge.textContent = listError ? count + ' ?' : String(count);
+        }
+        inbox.replaceChildren(h('strong', {}, '隔离修改'), h('span', {}, listError ? '读取失败 · 重试' : loaded ? items.length + ' 项待处理' : '读取中…'));
+        if (taskLink?.isConnected) {
+            const row = rows.find(item => item.taskId === taskLink.dataset.id);
+            taskLink.hidden = !row;
+            if (row) taskLink.textContent = '隔离修改 · ' + (listError ? '快照已过期' : treeLabel(row)) + (row.stage === 'closed' ? ' · 查看回执' : '');
+        }
+    }
+    function attachTask(parent, taskId) {
+        taskLink = button('', () => open(taskId), { class: 'text-button tree-task', 'data-id': taskId, hidden: true });
+        parent.append(taskLink);
+        update();
+    }
+    async function refresh() {
+        const api = source();
+        if (api.kind !== 'live') return;
+        listRequest?.abort();
+        const request = listRequest = new AbortController();
+        const before = JSON.stringify([rows, listError, loaded]);
+        try {
+            const body = await api.read(route, request.signal);
+            if (request.signal.aborted || api !== source()) return;
+            const items = body.value?.items;
+            if (!body.ok || !Array.isArray(items) || items.some(row => !row?.taskId || !row.source || !row.workspace || !row.stage)) throw body.error;
+            rows = items;
+            loaded = true;
+            listError = '';
+        } catch (error) {
+            if (request.signal.aborted || api !== source()) return;
+            listError = readError(error);
+        }
+        update();
+        if (dialog.open && !selected && before !== JSON.stringify([rows, listError, loaded])) list();
+    }
+    function frame(...children) {
+        const bar = h('header', { class: 'tree-bar' },
+            selected && button('返回列表', () => { selected = null; detailRequest?.abort(); list(); void refresh(); }),
+            h('h2', { id: 'tree-title' }, '隔离修改'),
+            button(selected ? '刷新预览' : '刷新', () => selected ? detail(selected, { manual: true }) : refresh(), { id: 'tree-refresh' }),
+            button('关闭', () => dialog.close(), { id: 'tree-close' }));
+        dialog.replaceChildren(bar, h('div', { class: 'tree-content' }, children));
+    }
+    function list() {
+        const items = rows.filter(row => history === (row.stage === 'closed'));
+        frame(h('div', { class: 'tree-tabs' },
+            button('待处理', () => { history = false; list(); }, { 'aria-pressed': String(!history) }),
+            button('已处理', () => { history = true; list(); }, { id: 'tree-history', 'aria-pressed': String(history) })),
+            listError && h('p', { class: 'notice error', role: 'alert' }, listError, loaded && ' 以下保留上次快照。'),
+            items.map(row => button([
+                h('strong', {}, row.source), h('span', { class: 'tree-label' }, treeLabel(row)), h('small', {}, row.taskId),
+            ], () => detail(row.taskId), { class: 'tree-row', 'data-tree-id': row.taskId })),
+            !listError && !items.length && h('p', { role: 'status' }, !loaded ? '正在读取…' : history ? '尚无处理回执。' : '没有待处理的隔离修改。'));
+    }
+    function changes(row) {
+        const patches = filePatches(row);
+        const conflicts = row.conflictFiles ?? row.conflicts.filter(item => !Object.hasOwn(blockers, item) && item !== 'INCOMPLETE_TEXT_DIFF');
+        const incomplete = row.diffIssue || (!row.conflictFiles && row.conflicts.includes('INCOMPLETE_TEXT_DIFF')) || (row.changes.length > 0 && !row.diff);
+        return [
+            incomplete && h('p', { class: 'notice error' }, '差异无法完整显示。', issues[row.diffIssue] ?? issues.incomplete, ' 暂不能采纳。'),
+            conflicts.map(file => h('p', { class: 'notice error' }, '冲突文件 · ', file)),
+            row.conflicts.filter(item => Object.hasOwn(blockers, item) && !conflicts.includes(item))
+                .map(item => h('p', { class: 'notice error' }, blockers[item])),
+            row.adoptionBlocker && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(row.adoptionBlocker)
+                && h('p', { class: 'notice' }, blockers[row.adoptionBlocker] ?? '审查或范围检查已失效，请核对原任务。', ' ', row.adoptionBlocker),
+            h('h3', {}, row.changes.length ? '文件变化 · ' + row.changes.length : incomplete ? '清单不完整' : '没有文件变化'),
+            h('div', { class: 'tree-files' }, row.changes.map(({ file, kind }) => {
+                const label = [h('span', { class: 'tree-kind', 'data-kind': kind }, kinds[kind] ?? '变化'), file];
+                return patches.has(file) ? h('details', {}, h('summary', {}, label), h('pre', { tabindex: '0' }, patches.get(file))) : h('p', {}, label);
+            }), row.diff && !patches.size ? h('pre', { tabindex: '0' }, row.diff) : null),
+        ];
+    }
+    function actions(row) {
+        if (source().kind !== 'live' || !canWrite() || !['open', 'cleanup'].includes(row.stage)) return null;
+        if (writing) return h('p', { role: 'status' }, '请在桌面窗口核对并确认，随后将查询处理回执。');
+        if (uncertain.has(row.taskId)) return h('p', { role: 'alert', class: 'notice' }, '操作结果尚未确认。请先刷新预览、核对目录和回执，不要重复写回。');
+        const decide = (action, label) => button(label, () => submit(row, action), { id: 'tree-' + action });
+        if (row.stage === 'cleanup') return row.receipt?.cleanupPending ? decide('cleanup', '重试清理') : null;
+        if (!row.canDiscard && !row.canAdopt) return null;
+        return h('div', { class: 'tree-actions' },
+            row.canAdopt && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
+            row.canDiscard && decide('discard', '放弃隔离修改'),
+            h('span', {}, '关闭可保留现场。放弃会移除隔离目录及其中的临时和忽略文件。'));
+    }
+    async function submit(row, action) {
+        const api = source(), { taskId } = row;
+        if (writing || uncertain.has(taskId) || api.kind !== 'live' || !canWrite() || selected !== taskId) return;
+        const previewId = action === 'cleanup' ? row.receipt.previewId : row.previewId;
+        writing = taskId;
+        renderDetail(row);
+        let message = '';
+        try {
+            const result = await request('worktree', { taskId, action, previewId });
+            if (result?.taskId !== taskId || !['closed', 'cleanup'].includes(result.stage)) throw Error();
+        } catch (error) {
+            if (error.code === 'CONFIRMATION_CANCELLED') message = '已取消本次确认，未提交操作。';
+            else if (/^(WORKTREE_|CONFIRMATION_|GATEWAY_UPGRADE_REQUIRED|DISPATCH_NOT_ENABLED)/.test(error.code)) {
+                message = error.code === 'WORKTREE_STALE' ? '文件或审查状态已变化，旧确认已失效。请重新核对。'
+                    : '操作未完成，请核对最新回执。' + (error.message || error.code);
+            } else {
+                uncertain.add(taskId);
+                message = '未收到确认结果，已重新查询回执。';
+            }
+        } finally {
+            writing = null;
+            if (source() === api && dialog.open && selected) await detail(selected, { message: selected === taskId ? message : '' });
+            else if (source() === api) await refresh();
+        }
+    }
+    function renderDetail(row, message = '') {
+        const { receipt, stage, taskId } = row;
+        const fields = [['原项目', row.source], ['隔离目录', row.workspace], ['任务编号', taskId]];
+        if (row.base) fields.push(['基线', row.base]);
+        if (receipt) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
+        frame(h('h3', { class: 'tree-label' }, treeLabel(row)),
+            message && h('p', { role: 'status', class: 'notice' }, message),
+            h('dl', {}, fields.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
+            row.taskState && button('查看原任务与停止、审查记录', () => { dialog.close(); onTask(taskId); }, { class: 'text-button' }),
+            receipt ? [
+                h('p', {}, receipt.decision === 'adopt' ? '已写回原项目，不会再次应用补丁。' : '已放弃，未写回原项目。'),
+                receipt.cleanupPending && h('p', { class: 'notice' }, '决定已生效。请核对隔离目录有无新增文件，关闭占用它的终端或会话后再清理。 ', receipt.cleanupCode),
+                h('h3', {}, '处理回执 · ' + receipt.files.length + ' 个文件'),
+                h('ul', {}, receipt.files.map(file => h('li', {}, file))),
+            ] : stage === 'open' ? [
+                h('p', {}, '隔离修改尚未写回原项目。'), changes(row),
+            ] : h('p', { class: 'notice' }, '结果尚未确认。请保留现场，核对两个目录、Git 状态和处理回执。不要重复写回或删除目录。'),
+            actions(row));
+    }
+    async function detail(id, { manual = false, message = '' } = {}) {
+        selected = id;
+        detailRequest?.abort();
+        const api = source(), request = detailRequest = new AbortController();
+        frame(h('p', { role: 'status' }, '正在核对隔离目录与处理回执…'));
+        try {
+            const body = await api.read(worktreeDetailPath(id), request.signal, 90000);
+            if (request.signal.aborted || api !== source() || !dialog.open) return;
+            if (!body.ok || body.value?.taskId !== id) throw body.error;
+            if (body.value.receipt || manual) uncertain.delete(id);
+            renderDetail(body.value, message);
+        } catch (error) {
+            if (request.signal.aborted || api !== source() || !dialog.open) return;
+            const row = rows.find(item => item.taskId === id);
+            frame(h('p', { class: 'notice error', role: 'alert' }, message, readError(error)), row && h('p', {}, row.source, ' · ', row.workspace));
+        }
+        void refresh();
+    }
+    function open(id) {
+        history = false;
+        selected = null;
+        dialog.showModal();
+        if (id) void detail(id);
+        else { list(); void refresh(); }
+    }
+    function clearDetail() {
+        selected = null;
+        detailRequest?.abort();
+        dialog.replaceChildren();
+    }
+    dialog.addEventListener('close', () => { if (!dialog.open) clearDetail(); });
+    return {
+        attachTask, refresh, isOpen: () => dialog.open,
+        showInbox(visible) { inbox.hidden = !visible; update(); },
+        reset() {
+            listRequest?.abort();
+            if (dialog.open) dialog.close();
+            clearDetail();
+            rows = []; loaded = false; listError = ''; taskLink = null;
+        },
+    };
+}

@@ -1,0 +1,51 @@
+#worktree-inbox[hidden], .tree-task[hidden] { display: none }
+#worktree-inbox {
+  width: 100%; justify-content: space-between; margin-bottom: 12px;
+  color: var(--accent); background: var(--raised);
+}
+.tree-dialog {
+  width: min(840px, 95vw); max-width: 95vw; max-height: 90vh;
+  padding: 0; border: 1px solid var(--border); border-radius: 14px;
+  color: var(--text); background: var(--surface); overflow: hidden;
+}
+.tree-dialog::backdrop { background: rgb(24 35 43 / 32%) }
+.tree-dialog[open] { display: flex; flex-direction: column }
+.tree-bar, .tree-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.tree-bar { padding: 16px 22px; border-bottom: 1px solid var(--border) }
+.tree-bar h2 { font-size: 17px; margin: 0 auto 0 0 }
+.tree-content { padding: 20px 22px; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain }
+.tree-content h3 { font-size: 16px; margin: 18px 0 12px }
+.tree-content h3:first-child { margin-top: 0 }
+.tree-content dl > div { display: grid; grid-template-columns: 78px 1fr; gap: 10px; padding: 5px 0 }
+.tree-content dt, .tree-row small { color: var(--muted); font-size: 13px }
+.tree-content dd { margin: 0; user-select: text }
+.tree-content .notice { margin: 12px 0; padding: 12px }
+.tree-tabs { margin-bottom: 12px }
+.tree-tabs [aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--raised) }
+.tree-row {
+  display: grid; width: 100%; grid-template-columns: 1fr auto; text-align: left;
+  padding: 16px 8px; gap: 6px 16px; border-bottom: 1px solid var(--rule);
+}
+.tree-row:hover, .tree-files summary:hover { background: var(--raised) }
+.tree-row small { grid-column: 1 / -1 }
+.tree-label { color: var(--accent) }
+.tree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px }
+.tree-actions span { color: var(--muted); font-size: 13px }
+#tree-adopt { color: var(--surface); background: var(--accent) }
+#tree-discard { color: var(--negative) }
+.tree-files details { border-top: 1px solid var(--border) }
+.tree-files summary { cursor: pointer; padding: 12px 4px }
+.tree-kind { font-size: 13px; margin: 0 12px 0 6px; color: var(--accent) }
+.tree-kind[data-kind=added] { color: var(--positive) }
+.tree-kind[data-kind=deleted] { color: var(--negative) }
+.tree-files pre {
+  overflow: auto; white-space: pre; margin: 0 0 10px; padding: 14px;
+  font: 13px/1.65 "IBM Plex Mono", monospace; color: var(--text); background: var(--raised);
+}
+.tree-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+@media (max-width: 600px) {
+  .tree-bar, .tree-content { padding: 12px }
+  .tree-bar h2 { order: -1; width: 100% }
+  .tree-row { grid-template-columns: 1fr }
+  .tree-content dl > div { grid-template-columns: 1fr; gap: 2px }
+}

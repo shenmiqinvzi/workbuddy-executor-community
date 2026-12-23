@@ -12,6 +12,14 @@
 
 在可信的 Git 项目中，可用统一网关的[隔离派工](references/dispatch.md#用-git-worktree-隔离一次修改)让 WorkBuddy 或 DSH 在独立目录修改代码。审查差异后再选择采纳或放弃。直接派工方式保持不变。
 
+桌面工作台的「新建任务」默认直接修改。选「在隔离目录试做」后，核对基线并确认创建，再单独确认派工。未提交的修改和本地依赖不会自动复制。[桌面派工说明](docs/T7B_DESKTOP_DISPATCH.md)列出了失败时的处理步骤。
+
+在「新建任务」可以逐项填写命令检查或人工核对要求。选好项目后展开「项目模板」，即可保存当前约定，或载入模板生成新草稿。每次都需重新选择执行器、模型和推理档位。
+
+从「待处理 → 隔离修改」查看原项目、隔离目录和文件差异。已处理项可在「已处理」或原任务中查回执。详见[升级状态与验证](docs/UPGRADE_PRIORITIES.md)。
+
+Windows 显示「已采纳，待清理」时，修改已经写回。等终端或会话释放隔离目录，再点「重试清理」。这一步不会再次应用修改。
+
 ## 当前状态（唯一现状入口）
 
 下面这些文档按日期记录当时的进展；**当前总表只有一处**——[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)（53 项，逐项写明判据、可观察子断言、证据维度与下一步）。历史文档保留原文与日期，不再充当当前结论。
@@ -38,7 +46,7 @@
 - 自动模式只有 `per_task_confirmed` 一层生效；`preauthorized_policy` 仍是提案，启用需用户明确调整规则（见 ADR-01）。
 - 费用未知一律保持 `unknown`，不补 0、不把估算当硬上限；每个新任务仍需用户实际选择执行器/来源/模型/档位。
 - 停止只认原生停止证据；报告收到、超时、页面空闲都不等于已停止。
-- Windows 单机已验证 WorkBuddy 取消后重新派工、双端代码修改和同任务返工。DSH 每轮仍需独立的请求级模型证据。缺少证据的轮次会保持阻塞，旧版 Harness 的历史结果仍保留在[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)。第二台 Windows 电脑验证由 [Issue #3](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3) 跟踪。
+- Windows 单机已验证 WorkBuddy 取消后重新派工、双端代码修改和同任务返工。DSH 每轮仍需独立的请求级模型证据。缺少证据的轮次会保持阻塞，旧版 Harness 的历史结果仍保留在[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)。
 - [GitHub Actions](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions) 按提交记录全量检查、网关测试、POSIX 桥接测试和配对包校验。
 - 配对包未做代码签名，Windows 会提示未签名；签名与第三方声明见 [WB41](docs/forward/WB41_LICENSES_AND_SIGNING.md)。
 
@@ -69,7 +77,7 @@
 
 使用技能从 [SKILL.md](SKILL.md) 开始；完整正常流程见 [派工示例](references/dispatch.md)，部署和故障恢复见 [连接说明](references/setup.md)。示例中的本机路径须按实际安装调整。
 
-新部署者从 [Windows 安装指南](gateway/docs/INSTALL_WINDOWS.md) 开始，使用配置探测、只读诊断和可重复安装流程。跨机器结果另按 [第二台 Windows 实机验收](gateway/docs/DEPLOYMENT_ACCEPTANCE.md)记录。参与开发请先读 [贡献指南](CONTRIBUTING.md)，历史快照恢复见 [gateway/RESTORE.md](gateway/RESTORE.md)。实际配置、登录和运行数据由使用者在本机维护。
+新部署者从 [Windows 安装指南](gateway/docs/INSTALL_WINDOWS.md) 开始，使用配置探测、只读诊断和可重复安装流程。部署后可参照 [Windows 部署核对清单](gateway/docs/DEPLOYMENT_ACCEPTANCE.md) 验证运行状态。参与开发请先读 [贡献指南](CONTRIBUTING.md)，历史快照恢复见 [gateway/RESTORE.md](gateway/RESTORE.md)。实际配置、登录和运行数据由使用者在本机维护。
 
 | 内容 | 入口 |
 |---|---|
@@ -91,11 +99,11 @@ T7B 在独立桌面外壳中增加任务约定、明确模型选择、原生确�
 
 本分支已完成 T1/T2：统一只读任务查询、本地 HTTP、持久事件与 revision；HTTP 阶段响应为 `workbuddy-executor/stage-2`（契约侧已支持 `vnext-1`/`vnext-2`）。接口详情及未知字段见[阶段说明](docs/WORKBENCH_STAGE_HTTP.md)。HTTP 没有派工、取消或验收写入口；export/workspaces 仍为 501。MCP 现有执行与同步入口保持兼容，纯查询不触发派工或同步。
 
-T4A 持久准入/共享容量与 T4B 原操作恢复/人工关闭已随前序依赖合入主干，见[集成交付记录](docs/T4_COMPLETION_2026-10-27.md)。WorkBuddy 原队列恢复和 DSH 正常交付已有本机真实验收，积分链路有真实只读证据。[T5 文件保护](docs/T5_WORKSPACE_PROTECTION.md)及[T6 独立审查](docs/T6_INDEPENDENT_REVIEW.md)均已交付源码和两端本机关键真实补验；T6 的不可变 review、独立检查及最终接受已随 [PR #17](https://github.com/shenmiqinvzi/workbuddy-executor-community/pull/17)合入主干，见[交付记录](docs/T6_COMPLETION_2026-10-29.md)和[脱敏补验摘要](docs/T6_LIVE_ACCEPTANCE_2026-10-28.md)。完整 token 统计、T7 交互和正式发布部署仍待独立交付。源码合并不自动部署，历史样本不替代当前提交验证。前端与异机分别由 Issue #6/#3 跟踪，当前证据见[开发进度](docs/PROGRESS.md)。
+T4A 持久准入/共享容量与 T4B 原操作恢复/人工关闭已随前序依赖合入主干，见[集成交付记录](docs/T4_COMPLETION_2026-10-27.md)。WorkBuddy 原队列恢复和 DSH 正常交付已有本机真实验收，积分链路有真实只读证据。[T5 文件保护](docs/T5_WORKSPACE_PROTECTION.md)及[T6 独立审查](docs/T6_INDEPENDENT_REVIEW.md)均已交付源码和两端本机关键真实补验；T6 的不可变 review、独立检查及最终接受已随 [PR #17](https://github.com/shenmiqinvzi/workbuddy-executor-community/pull/17)合入主干，见[交付记录](docs/T6_COMPLETION_2026-10-29.md)和[脱敏补验摘要](docs/T6_LIVE_ACCEPTANCE_2026-10-28.md)。完整 token 统计、T7 交互和正式发布部署仍待独立交付。源码合并不自动部署，历史样本不替代当前提交验证。当前证据见[开发进度](docs/PROGRESS.md)。
 
 ## 验证与已知限制
 
-主要验证环境为 Windows，本仓库尚未完成第二台机器的完整恢复安装验证。上游 README 的其他平台或接入路线不等于本分支已支持。旧 MCP 连接可能仍加载旧程序，更新源码后需按部署步骤核对运行哈希。
+主要验证环境为 Windows。上游 README 的其他平台或接入路线不等于本分支已支持。旧 MCP 连接可能仍加载旧程序，更新源码后需按部署步骤核对运行哈希。
 
 现有程序约束不构成操作系统文件系统沙箱；范围检查和验证引用都有覆盖边界。原生权限在 WorkBuddy 内处理，正式取消不能作为暂停后继续。
 
@@ -111,4 +119,4 @@ T4A 持久准入/共享容量与 T4B 原操作恢复/人工关闭已随前序依
 
 DSH 受控适配源码与 Windows 桥接的边界、启用和验证见 [T3b 说明](docs/T3B_DSH_ADAPTER.md)；真实模型执行与安装部署须单独验收。
 
-Windows 独立桌面工作台已提供源码与预览包构建入口：`npm run desktop:build` / `npm run desktop`，运行要求及技能自动打开方式见 [桌面工作台说明](gateway/docs/WORKBENCH.md)。正常用户目录中的预览安装已通过原生窗口、同窗口任务定位与关闭清理检查；异机安装仍待验证。
+Windows 独立桌面工作台已提供源码与预览包构建入口：`npm run desktop:build` / `npm run desktop`，运行要求及技能自动打开方式见 [桌面工作台说明](gateway/docs/WORKBENCH.md)。正常用户目录中的预览安装已通过原生窗口、同窗口任务定位与关闭清理检查。

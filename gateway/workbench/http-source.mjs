@@ -4,8 +4,8 @@ export class SourceError extends Error {
 }
 export class HttpSource {
     constructor(fetcher = globalThis.fetch.bind(globalThis)) { this.fetcher = fetcher; this.kind = 'live'; }
-    async read(path, signal) {
-        const response = await this.fetcher(path, { method: 'GET', credentials: 'same-origin', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000) });
+    async read(path, signal, timeoutMs = 10000) {
+        const response = await this.fetcher(path, { method: 'GET', credentials: 'same-origin', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
         let body;
         try {
             body = await response.json();

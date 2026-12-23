@@ -67,6 +67,8 @@ export interface ProjectTemplateSelectionSuggestion {
 
 /** The saved project preset: objective text, scope and checks. */
 export interface ProjectTemplatePreset {
+  /** Lexical base for rebasing project paths. Never selects a workspace. */
+  workspaceRoot?: string;
   titleTemplate: string;
   objectiveTemplate: string;
   scope: TaskContractScope;
@@ -114,6 +116,9 @@ export interface ProjectTemplateRejection {
     | "unknown_enum"
     | "policy_activation_unsupported"
     | "template_not_found"
+    | "template_store_unavailable"
+    | "template_store_changed"
+    | "template_store_busy"
     | "template_archived";
   field: string;
   message: string;
@@ -139,7 +144,7 @@ const TEMPLATE_FIELDS = new Set([
   "activation",
   "migration",
 ]);
-const PRESET_FIELDS = new Set(["titleTemplate", "objectiveTemplate", "scope", "requiredChecks", "timeoutSeconds", "maxAttempts"]);
+const PRESET_FIELDS = new Set(["workspaceRoot", "titleTemplate", "objectiveTemplate", "scope", "requiredChecks", "timeoutSeconds", "maxAttempts"]);
 const SELECTION_FIELDS = new Set(["executorId", "connectionId", "providerId", "modelId", "reasoningEffort"]);
 const POLICY_FIELDS = new Set(["maxAttempts", "timeoutSeconds", "note"]);
 
@@ -271,6 +276,17 @@ export function validateProjectTemplate(input: unknown, options: { now?: Date; t
 
   if (!isObject(input.project)) return { ok: false, rejection: reject("not_an_object", "project", "project must be an object.") };
   const preset = input.project;
+  let workspaceRoot: string | undefined;
+  if (preset.workspaceRoot !== undefined) {
+    const root = text(preset.workspaceRoot, "project.workspaceRoot", 4096);
+    if ("rejection" in root) return { ok: false, rejection: root.rejection };
+    const lexical = root.value.replaceAll("\\", "/");
+    if (!path.isAbsolute(root.value) || /[\x00-\x1f]/.test(lexical) || /^\/\/[?.]\//.test(lexical) ||
+        lexical.split("/").some(part => part === "." || part === ".." || /^wb-tree-[a-f0-9-]{36}$/i.test(part))) {
+      return { ok: false, rejection: reject("invalid_value", "project.workspaceRoot", "请使用原项目的绝对路径保存模板，不能使用临时隔离目录。") };
+    }
+    workspaceRoot = root.value;
+  }
   const title = text(preset.titleTemplate, "project.titleTemplate", TASK_CONTRACT_LIMITS.titleCharacters);
   if ("rejection" in title) return { ok: false, rejection: title.rejection };
   const objective = text(preset.objectiveTemplate, "project.objectiveTemplate", PROJECT_TEMPLATE_LIMITS.objectiveCharacters);
@@ -334,7 +350,7 @@ export function validateProjectTemplate(input: unknown, options: { now?: Date; t
     name: name.value,
     description: description.value,
     kind,
-    project: { titleTemplate: title.value, objectiveTemplate: objective.value, scope: shape.scope, requiredChecks: shape.checks, timeoutSeconds: shape.timeoutSeconds, maxAttempts: shape.maxAttempts },
+    project: { ...(workspaceRoot ? { workspaceRoot } : {}), titleTemplate: title.value, objectiveTemplate: objective.value, scope: shape.scope, requiredChecks: shape.checks, timeoutSeconds: shape.timeoutSeconds, maxAttempts: shape.maxAttempts },
     selectionSuggestion,
     policySuggestion,
     activation: "unsupported",
@@ -546,6 +562,38 @@ export function findCarriedIdentity(value: unknown): string | null {
 
 interface TemplateFile { schemaVersion: 1; templates: unknown[] }
 
+function templateBytes(file: string): Buffer | null {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.nlink !== 1) throw Error("Template store must be a regular, private file.");
+  // If the file disappears after lstat, the read failed. Do not mistake this
+  // race (or any other I/O error) for a confirmed empty store.
+  return fs.readFileSync(file);
+}
+
+function fileDigest(bytes: Buffer | null): string | null {
+  return bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
+}
+
+function changedStore() {
+  return reject("template_store_changed", "template", "模板文件已被其他窗口修改或此前未能读取。请重新打开工作台，核对最新版本后再保存。");
+}
+
+// Only the local store can restore version metadata. New client submissions
+// still receive their version and timestamps from save() and archive().
+function readTemplateVersion(entry: unknown, now: Date): TemplateValidation {
+  if (!isObject(entry)) return validateProjectTemplate(entry);
+  if (entry.schemaVersion === LEGACY_PROJECT_TEMPLATE_SCHEMA) return upgradeLegacyTemplate(entry, { now });
+  const version = integer(entry.templateVersion ?? 1, "templateVersion", 1, Number.MAX_SAFE_INTEGER - 1);
+  if ("rejection" in version) return { ok: false, rejection: version.rejection };
+  const createdAt = entry.createdAt ?? now.toISOString(), archivedAt = entry.archivedAt ?? null;
+  if (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt)))
+    return { ok: false, rejection: reject("invalid_value", "createdAt", "Invalid template creation date.") };
+  if (archivedAt !== null && (typeof archivedAt !== "string" || !Number.isFinite(Date.parse(archivedAt))))
+    return { ok: false, rejection: reject("invalid_value", "archivedAt", "Invalid template archive date.") };
+  return validateProjectTemplate(entry, { templateVersion: version.value, createdAt, archivedAt, now });
+}
+
 export type TemplateSaveResult =
   | { ok: true; template: ProjectTemplate; created: boolean }
   | { ok: false; rejection: ProjectTemplateRejection };
@@ -556,7 +604,12 @@ export type TemplateSaveResult =
  * template and never invents a preset. Writes are atomic (tmp + rename, 0600).
  */
 export class ProjectTemplateStore {
-  private cache: ProjectTemplate[] | null = null;
+  private cache: ProjectTemplate[] = [];
+  // undefined means no successful read, null means a verified absent file.
+  private observed: string | null | undefined;
+  private stale = false;
+  private readFailed = false;
+  private needsBackup = false;
   private readonly problems: string[] = [];
   private readonly limit: number;
   private readonly now: () => Date;
@@ -565,7 +618,12 @@ export class ProjectTemplateStore {
     this.now = options.now ?? (() => new Date());
   }
 
-  issues(): string[] { return [...this.problems]; }
+  issues(): string[] {
+    const issues = [...this.problems];
+    if (this.readFailed) issues.push("无法读取模板文件，已暂停保存。请检查权限和文件占用情况后重新打开工作台。");
+    else if (this.stale) issues.push(changedStore().message);
+    return issues;
+  }
 
   /** Latest version of every template, newest first. */
   list(options: { includeArchived?: boolean } = {}): ProjectTemplate[] {
@@ -585,39 +643,59 @@ export class ProjectTemplateStore {
   }
 
   get(templateId: string, version?: number): ProjectTemplate | null {
-    const matches = this.load().filter(template => template.templateId === templateId);
+    this.load();
+    return this.fromCache(templateId, version);
+  }
+
+  private fromCache(templateId: string, version?: number): ProjectTemplate | null {
+    const matches = this.cache.filter(template => template.templateId === templateId);
     if (!matches.length) return null;
     if (version !== undefined) return matches.find(template => template.templateVersion === version) ?? null;
     return matches.reduce((best, item) => (item.templateVersion > best.templateVersion ? item : best));
   }
 
-  save(input: unknown): TemplateSaveResult {
+  private prepare(input: unknown): TemplateValidation {
+    const problem = this.writeProblem();
+    if (problem) return { ok: false, rejection: problem };
     const parsedId = isObject(input) && typeof input.templateId === "string" ? input.templateId : null;
-    const previous = parsedId ? this.get(parsedId) : null;
+    const previous = parsedId ? this.fromCache(parsedId) : null;
     if (parsedId && previous === null) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists; omit templateId to create one.") };
-    const validated = validateProjectTemplate(input, {
+    return validateProjectTemplate(input, {
       now: this.now(),
       templateId: previous?.templateId,
       templateVersion: previous ? previous.templateVersion + 1 : 1,
       createdAt: previous?.createdAt,
       archivedAt: null,
     });
+  }
+
+  save(input: unknown): TemplateSaveResult {
+    const validated = this.prepare(input);
     if (!validated.ok) return { ok: false, rejection: validated.rejection };
-    const all = this.load();
-    const sameId = all.filter(template => template.templateId === validated.template.templateId);
+    return this.appendVersion(validated.template);
+  }
+
+  private appendVersion(template: ProjectTemplate): TemplateSaveResult {
+    const all = this.cache;
+    const sameId = all.filter(item => item.templateId === template.templateId);
     const kept = sameId.length >= PROJECT_TEMPLATE_LIMITS.versionsPerTemplate
       ? sameId.sort((a, b) => a.templateVersion - b.templateVersion).slice(sameId.length - PROJECT_TEMPLATE_LIMITS.versionsPerTemplate + 1)
       : sameId;
-    const others = all.filter(template => template.templateId !== validated.template.templateId);
-    const distinct = new Set(others.map(template => template.templateId));
-    let next = [...others, ...kept, validated.template];
-    if (!distinct.has(validated.template.templateId) && distinct.size >= this.limit) {
+    const others = all.filter(item => item.templateId !== template.templateId);
+    let next = [...others, ...kept, template];
+    if (!sameId.length && new Set(others.map(item => item.templateId)).size >= this.limit) {
       const oldest = this.list({ includeArchived: true }).at(-1);
-      if (oldest) next = next.filter(template => template.templateId !== oldest.templateId);
+      if (oldest) next = next.filter(item => item.templateId !== oldest.templateId);
+    }
+    try {
+      const problem = this.persist(next);
+      if (problem) return { ok: false, rejection: problem };
+    }
+    catch {
+      return { ok: false, rejection: reject("template_store_unavailable", "template", "模板未保存。请检查配置目录的写入权限、可用空间和文件占用情况后重试。") };
     }
     this.cache = next;
-    this.persist();
-    return { ok: true, template: validated.template, created: previous === null };
+    return { ok: true, template, created: sameId.length === 0 };
   }
 
   /**
@@ -628,16 +706,7 @@ export class ProjectTemplateStore {
    * records that someone approved something that then fails.
    */
   check(input: unknown): { ok: true } | { ok: false; rejection: ProjectTemplateRejection } {
-    const parsedId = isObject(input) && typeof input.templateId === "string" ? input.templateId : null;
-    const previous = parsedId ? this.get(parsedId) : null;
-    if (parsedId && previous === null) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists; omit templateId to create one.") };
-    const validated = validateProjectTemplate(input, {
-      now: this.now(),
-      templateId: previous?.templateId,
-      templateVersion: previous ? previous.templateVersion + 1 : 1,
-      createdAt: previous?.createdAt,
-      archivedAt: null,
-    });
+    const validated = this.prepare(input);
     return validated.ok ? { ok: true } : { ok: false, rejection: validated.rejection };
   }
 
@@ -647,39 +716,56 @@ export class ProjectTemplateStore {
    * archived template is a no-op that succeeds, so it passes here too.
    */
   checkArchive(templateId: string): { ok: true; template: ProjectTemplate } | { ok: false; rejection: ProjectTemplateRejection } {
-    const previous = this.get(templateId);
+    const problem = this.writeProblem();
+    if (problem) return { ok: false, rejection: problem };
+    const previous = this.fromCache(templateId);
     if (!previous) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists.") };
     return { ok: true, template: previous };
   }
 
   archive(templateId: string, now: Date = this.now()): TemplateSaveResult {
-    const previous = this.get(templateId);
-    if (!previous) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists.") };
+    const checked = this.checkArchive(templateId);
+    if (!checked.ok) return checked;
+    const previous = checked.template;
     if (previous.archivedAt) return { ok: true, template: previous, created: false };
     const archived: ProjectTemplate = { ...previous, templateVersion: previous.templateVersion + 1, archivedAt: now.toISOString(), createdAt: previous.createdAt };
-    this.cache = [...this.load().filter(template => template.templateId !== templateId), archived];
-    this.persist();
-    return { ok: true, template: archived, created: false };
+    return this.appendVersion(archived);
+  }
+
+  private writeProblem(): ProjectTemplateRejection | null {
+    this.load();
+    if (this.readFailed) return reject("template_store_unavailable", "template", "无法核对模板文件。请检查读取权限和文件占用情况后重新打开工作台。");
+    return this.stale ? changedStore() : null;
   }
 
   private load(): ProjectTemplate[] {
-    if (this.cache) return this.cache;
-    this.cache = [];
     const file = this.options.file;
     if (!file) return this.cache;
-    let raw: string;
-    try { raw = fs.readFileSync(file, "utf8"); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problems.push("模板文件无法读取，已按空目录继续；已有模板不会被自动重建。");
+    let raw: Buffer | null;
+    try { raw = templateBytes(file); }
+    catch {
+      this.readFailed = true;
+      if (this.observed === undefined) this.stale = true;
       return this.cache;
     }
+    this.readFailed = false;
+    const digest = fileDigest(raw);
+    if (this.observed === digest) return this.cache;
+    // Reads follow external updates. A window which showed an earlier version
+    // cannot silently approve an edit or archive of the replacement.
+    if (this.observed !== undefined) this.stale = true;
+    this.observed = digest;
+    this.cache = [];
+    this.problems.length = 0;
+    this.needsBackup = false;
+    if (!raw) return this.cache;
     try {
-      const parsed = JSON.parse(raw) as Partial<TemplateFile>;
+      const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)) as Partial<TemplateFile>;
       if (!parsed || parsed.schemaVersion !== PROJECT_TEMPLATE_FILE_SCHEMA || !Array.isArray(parsed.templates)) throw Error("shape");
       for (const entry of parsed.templates) {
-        const schema = isObject(entry) ? entry.schemaVersion : undefined;
-        const validated = schema === LEGACY_PROJECT_TEMPLATE_SCHEMA ? upgradeLegacyTemplate(entry, { now: this.now() }) : validateProjectTemplate(entry);
+        const validated = readTemplateVersion(entry, this.now());
         if (!validated.ok) {
+          this.needsBackup = true;
           this.problems.push(`已跳过一条无法解释的模板记录：${validated.rejection.field} ${validated.rejection.code}。原始文件未被改写。`);
           continue;
         }
@@ -688,20 +774,54 @@ export class ProjectTemplateStore {
       this.cache.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     }
     catch {
+      this.needsBackup = true;
       this.problems.push("模板文件格式无效，已按空目录继续；损坏文件保持原样以便人工检查。");
       this.cache = [];
     }
     return this.cache;
   }
 
-  private persist(): void {
+  private persist(templates: ProjectTemplate[]): ProjectTemplateRejection | null {
     const file = this.options.file;
-    if (!file) return;
-    const directory = path.dirname(file);
-    fs.mkdirSync(directory, { recursive: true });
-    const temporary = `${file}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
-    const body: TemplateFile = { schemaVersion: PROJECT_TEMPLATE_FILE_SCHEMA, templates: this.cache ?? [] };
-    fs.writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(temporary, file);
+    if (!file) return null;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const lock = file + ".lock", temporary = `${file}.tmp-${randomUUID()}`;
+    let fd: number;
+    try { fd = fs.openSync(lock, "wx", 0o600); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        return reject("template_store_busy", "template", "另一窗口正在保存模板，请稍后重试。如持续占用，请检查模板目录中的 .lock 文件。");
+      throw error;
+    }
+    let ownsTemporary = false;
+    try {
+      const raw = templateBytes(file);
+      if (this.stale || this.readFailed || this.observed !== fileDigest(raw)) return changedStore();
+      const body: TemplateFile = { schemaVersion: PROJECT_TEMPLATE_FILE_SCHEMA, templates };
+      const next = Buffer.from(`${JSON.stringify(body, null, 2)}\n`);
+      const temp = fs.openSync(temporary, "wx", 0o600);
+      ownsTemporary = true;
+      try { fs.writeFileSync(temp, next); fs.fsyncSync(temp); } finally { fs.closeSync(temp); }
+      if (this.needsBackup && raw) {
+        // Preserve the exact bytes, even malformed UTF-8 or partially valid
+        // records. Never replace a previous recovery copy.
+        const backup = `${file}.bak-${randomUUID()}`;
+        fs.writeFileSync(backup, raw, { mode: 0o600, flag: "wx", flush: true });
+        if (!fs.readFileSync(backup).equals(raw)) throw Error("Template backup verification failed.");
+      }
+      if (this.observed !== fileDigest(templateBytes(file))) return changedStore();
+      if (raw === null) fs.linkSync(temporary, file); // exclusive first publication
+      else { fs.renameSync(temporary, file); ownsTemporary = false; }
+      this.observed = fileDigest(next);
+      if (this.needsBackup) {
+        this.needsBackup = false;
+        this.problems.splice(0, this.problems.length, "原模板文件包含损坏记录，完整备份已保存在同目录，文件名含 .bak-。");
+      }
+      return null;
+    } finally {
+      if (ownsTemporary) try { fs.unlinkSync(temporary); } catch { /* never remove the published file */ }
+      try { fs.closeSync(fd); fs.unlinkSync(lock); }
+      catch { this.problems.push("模板写入锁未能释放，请检查配置目录中的 .lock 文件。"); }
+    }
   }
 }

@@ -74,23 +74,30 @@ internal static class DesktopProductivityConfirmation
         return Show(owner, "归档项目模板", body, "我已核对要归档的模板", "归档模板");
     }
 
-    public static DialogAnswer ShowTemplateSave(IWin32Window owner, JsonElement parameters)
+    internal static string TemplateSummary(JsonElement parameters)
     {
         var template = parameters.GetProperty("template");
-        string Text(string name) => template.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "未提供" : "未提供";
-        static int Count(JsonElement template, string name) => template.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
-        var checks = template.TryGetProperty("project", out var project) ? Count(project, "requiredChecks") : 0;
-        var scope = template.TryGetProperty("project", out var preset) ? Count(preset, "allowedChanges") : 0;
-        var policy = Text("kind") == "policy-suggestion";
-        var named = parameters.TryGetProperty("templateId", out var id) ? id.GetString() : null;
-        var summary = $"名称\r\n{Text("name")}\r\n\r\n"
-            + $"类型\r\n{(policy ? "政策建议（只保存建议，不激活）" : "手动模板")}\r\n\r\n"
-            + $"版本说明\r\n{Text("description")}\r\n\r\n"
-            + $"检查定义：{checks} 项\r\n允许修改范围：{scope} 项\r\n超时：{Text("timeoutSeconds")} 秒\r\n最多轮次：{Text("maxAttempts")}\r\n\r\n"
-            + $"模板编号：{named ?? "将新建编号"}\r\n\r\n"
-            + "模板只保存预设与检查定义，不携带任务编号、操作编号、旧证据或旧授权；"
-            + "实例化时会重新生成身份和预算，命令与路径仍按真实范围复核。"
-            + (policy ? "\r\n\r\n本版本的自动政策引擎未交付：该模板只能作为建议保存，实例化会被拒绝。" : string.Empty);
-        return Show(owner, "保存项目模板", summary, "我已核对模板内容与检查定义", "保存模板");
+        var project = template.GetProperty("project");
+        var scope = project.GetProperty("scope");
+        string Paths(string key) => scope.TryGetProperty(key, out var paths) && paths.GetArrayLength() > 0
+            ? string.Join("\r\n", paths.EnumerateArray().Select(path => "  " + path.GetString())) : "  无";
+        var checks = project.GetProperty("requiredChecks").EnumerateArray().Select(check =>
+            (check.GetProperty("kind").GetString() == "command" ? "[命令·审查时将真实执行] " : "[语义·由你人工核对] ")
+            + check.GetProperty("definition").GetString());
+        var policy = template.TryGetProperty("kind", out var kind) && kind.GetString() == "policy-suggestion";
+        var version = parameters.TryGetProperty("templateId", out var id) || template.TryGetProperty("templateId", out id)
+            ? $"为 {id.GetString()} 保存新版本，历史任务保持原约定。" : "新建模板并分配编号。";
+        var root = project.TryGetProperty("workspaceRoot", out var origin) ? origin.GetString() : "未指定";
+        var note = template.TryGetProperty("description", out var description) ? description.GetString() : null;
+        return $"{version}\r\n{template.GetProperty("name").GetString()}\r\n{note}\r\n\r\n"
+            + $"原项目\r\n{root}\r\n\r\n任务标题\r\n{project.GetProperty("titleTemplate")}\r\n\r\n任务目标\r\n{project.GetProperty("objectiveTemplate")}\r\n\r\n"
+            + $"时限 {project.GetProperty("timeoutSeconds")} 秒，最多 {project.GetProperty("maxAttempts")} 轮。\r\n\r\n"
+            + $"允许修改范围\r\n{Paths("allowedChanges")}\r\n\r\n允许的元数据\r\n{Paths("permittedMetadata")}\r\n\r\n"
+            + $"独立验收要求\r\n{string.Join("\r\n", checks)}\r\n\r\n"
+            + "仅保存本地模板。保存时不会执行命令或派工。新任务需要重新核对路径、选择模型并确认费用。"
+            + (policy ? "\r\n政策建议只用于保存参考，不能激活或直接载入。" : string.Empty);
     }
+
+    public static DialogAnswer ShowTemplateSave(IWin32Window owner, JsonElement parameters)
+        => ConfirmationDialogs.Show(owner, "保存项目模板", TemplateSummary(parameters), "我已核对模板内容与检查定义", "保存模板", completeText: true);
 }

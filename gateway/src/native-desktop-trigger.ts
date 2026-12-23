@@ -5,7 +5,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import type { Config } from "./config.js";
 import type { NativeDesktopTrigger } from "./persistent-service.js";
-import { hasProcess, sameExecutable, windowsProcessTable } from "./native-process.js";
+import { resolveWindowsDesktop } from "./native-windows-layout.js";
+import { hasProcess, sameExecutable, windowsPowerShellPath, windowsProcessTable } from "./native-process.js";
 import { latestNativeWake } from "./native-ownership.js";
 
 // The desktop route began on macOS; these branches add the Windows equivalent
@@ -316,6 +317,7 @@ export function matchesNativeRendererFileUrl(url: string | undefined, archivePat
 interface CdpResponse { id?: number; error?: {message?: string}; result?: { result?: {value?: unknown}; exceptionDetails?: {text?: string;exception?: {description?: string}} } }
 
 export interface NativeDesktopProcessControl {
+  windowsProcessTable?: typeof windowsProcessTable;
   run(file: string, args: string[], timeoutMs: number): string;
   launch(executable: string, cdpPort: number): void;
   pause(milliseconds: number): Promise<void>;
@@ -357,7 +359,7 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
   }
 
   private portState(): "absent" | "native" | "foreign" | "unavailable" {
-    if (WINDOWS) return this.portStateWindows();
+    if (WINDOWS) return this.portStateWindows(resolveWindowsDesktop(this.config.cliElectronPath).image);
     let output:string;
     try {
       output = this.processControl.run("/usr/sbin/lsof", ["-nP", `-iTCP:${this.cdpPort}`, "-sTCP:LISTEN", "-Fp"], 3000);
@@ -370,7 +372,7 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
   }
 
   /** Windows port ownership is proven by the process that listens on it. */
-  private portStateWindows(): "absent" | "native" | "foreign" | "unavailable" {
+  private portStateWindows(image: string): "absent" | "native" | "foreign" | "unavailable" {
     let output: string;
     try { output = this.processControl.run("netstat", ["-ano", "-p", "tcp"], 10_000); }
     catch { return "unavailable"; }
@@ -383,18 +385,18 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     if (pids.length !== 1) return "foreign";
     const pid = pids[0] as number;
     let table: Array<{ pid: number; exe?: string }> = [];
-    try { table = windowsProcessTable(); } catch { table = []; }
+    try { table = (this.processControl.windowsProcessTable ?? windowsProcessTable)(); } catch { table = []; }
     const row = table.find((entry) => entry.pid === pid);
     // WMI enumeration can be filtered in restricted desktop sessions: a missing row is not proof that the
     // listener belongs to somebody else, so ask the process itself when the table cannot see it.
     const executable = row?.exe ?? this.executablePathOf(pid);
-    return executable && sameExecutable(executable, this.config.cliElectronPath) ? "native" : "foreign";
+    return executable && sameExecutable(executable, image) ? "native" : "foreign";
   }
 
   /** Get-Process reports the image path without WMI, so it still answers in filtered sessions. */
   private executablePathOf(pid: number): string | null {
     try {
-      const output = String(this.processControl.run("powershell", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${Math.trunc(pid)} -ErrorAction Stop).Path`], 15_000)).trim();
+      const output = String(this.processControl.run(windowsPowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", `[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); (Get-Process -Id ${Math.trunc(pid)} -ErrorAction Stop).Path`], 15_000)).trim();
       return output && !/\bCannot find\b|\b找不到\b/i.test(output) ? output : null;
     } catch { return null; }
   }
@@ -404,16 +406,17 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
   }
 
   private nativePids(): number[] {
-    if (WINDOWS) return this.nativePidsWindows();
+    if (WINDOWS) return this.nativePidsWindows(resolveWindowsDesktop(this.config.cliElectronPath).image);
     const executable=path.resolve(this.config.cliElectronPath);
     const output = this.processControl.run("/bin/ps", ["-axo", "pid=,command="], 3000);
     return output.split("\n").flatMap(line => {const match=line.trim().match(/^(\d+)\s+(.+)$/);const command=match?.[2]??"";return match && (command===executable||command.startsWith(executable+" --"))&&!/--type=|--stdio|cli\/bin|sidecar-entry|daemon-app-server/.test(command) ? [Number(match[1])] : [];});
   }
 
   /** Root WorkBuddy processes: the executable matches and it is not a helper child. */
-  private nativePidsWindows(): number[] {
-    const executable = this.config.cliElectronPath;
-    return windowsProcessTable()
+  private nativePidsWindows(executable: string): number[] {
+    const rows = (this.processControl.windowsProcessTable ?? windowsProcessTable)();
+    if (!rows.length) throw new Error("无法确认 WorkBuddy 进程状态，已停止自动重启。请稍后重试。");
+    return rows
       .filter((row) => sameExecutable(row.exe, executable) && !/--type=|--stdio|sidecar-entry|daemon-app-server|cli[\\/]bin/i.test(row.commandLine ?? ""))
       .map((row) => row.pid);
   }
@@ -424,19 +427,32 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     catch(error){if(noProcessMatch(error))return false;throw error;}
   }
 
-  /**
-   * Close the native app the way the ordinary quit command does, then wait for
-   * it to disappear so the startup switch can be applied by a fresh launch.
-   */
-  private async quitNativeWindows(pid: number): Promise<boolean> {
-    try { this.processControl.run("taskkill", ["/PID", String(pid)], 10_000); } catch { /* already gone */ }
-    for (let retry = 0; retry < 40 && hasProcess(pid); retry++) await this.processControl.pause(250);
-    if (!hasProcess(pid)) return true;
-    // WM_CLOSE was ignored (for example the app is minimized to the tray). The
-    // history database is WAL-journaled, so one forced restart stays recoverable.
-    try { this.processControl.run("taskkill", ["/F", "/PID", String(pid)], 10_000); } catch { /* already gone */ }
-    for (let retry = 0; retry < 20 && hasProcess(pid); retry++) await this.processControl.pause(250);
-    return !hasProcess(pid);
+  /** Request one ordinary window close. A tray icon, dialog or veto requires manual exit. */
+  private quitNativeWindows(pid: number, image: string, observedAt: number): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    // Hold the process handle through the owner check and wait. Reject PID reuse
+    // since the first snapshot, helpers and desktops in other logon sessions.
+    const encodedImage = Buffer.from(path.resolve(image), "utf8").toString("base64");
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+      $target = Get-Process -Id ${pid}
+      $null = $target.Handle
+      $expected = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedImage}'))
+      if ($target.SessionId -ne (Get-Process -Id $PID).SessionId -or
+          -not [string]::Equals($target.Path, $expected, [StringComparison]::OrdinalIgnoreCase) -or
+          ([DateTimeOffset]$target.StartTime).ToUnixTimeMilliseconds() -ge ${observedAt}) { return }
+      $row = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'
+      if ([string]::IsNullOrWhiteSpace($row.CommandLine) -or
+          $row.CommandLine -match '--type[=\\s]|--stdio|sidecar-entry|daemon-app-server|cli[\\\\/]bin|--user-data-dir') { return }
+      $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid
+      if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { return }
+      if ($target.HasExited -or $target.MainWindowHandle -eq [IntPtr]::Zero) { return }
+      if ($target.CloseMainWindow() -and $target.WaitForExit(10000)) { 'closed' }
+    `;
+    try {
+      return this.processControl.run(windowsPowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], 20_000).trim() === "closed";
+    } catch { return false; }
   }
 
   private canEnablePortWithoutInterruptingWork(): boolean {
@@ -494,19 +510,11 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     } catch { return false; }
   }
 
-  /** Ownership proof that does not depend on the OS process table: the renderer must belong to the configured app. */
-  private async identifiesAsNative(): Promise<boolean> {
-    try {
-      const response = await fetch(`http://127.0.0.1:${this.cdpPort}/json/list`, { signal: AbortSignal.timeout(4000) });
-      const targets = await response.json() as Array<{ type?: string; url?: string }>;
-      return targets.some((item) => item.type === "page" && this.isAppUrl(item.url ?? "") && !(item.url ?? "").includes("splash"));
-    } catch { return false; }
-  }
-
   private async discoverWindows(): Promise<string> {
-    let portState = this.portStateWindows();
-    // A filtered process table cannot attribute the listener; the renderer identity proves the same fact.
-    if ((portState === "foreign" || portState === "unavailable") && await this.identifiesAsNative()) portState = "native";
+    const layout = resolveWindowsDesktop(this.config.cliElectronPath);
+    // The renderer URL is supplied by the endpoint. It cannot override a
+    // mismatched or unverified listener, even if it names the right bundle.
+    const portState = this.portStateWindows(layout.image);
     if (portState === "foreign" || portState === "unavailable") {
       if (process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS === "1") {
         let detail: unknown;
@@ -524,24 +532,35 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     }
     if (portState !== "native") {
       if (!this.autoLaunch) throw new Error("Native desktop is offline");
-      const running = this.nativePidsWindows();
+      const observedAt = Date.now();
+      const running = this.nativePidsWindows(layout.image);
       if (running.length) {
         if (running.length !== 1 || !this.canEnablePortWithoutInterruptingWork()) throw new Error("Waiting for native WorkBuddy tasks to finish before enabling its persistent local port");
         const rootPid = running[0]!;
-        if (this.nativePidsWindows().length !== 1 || this.nativePidsWindows()[0] !== rootPid || this.portStateWindows() !== "absent") throw new Error("Native WorkBuddy changed during setup; no restart was requested");
-        if (!await this.quitNativeWindows(rootPid)) throw new Error("Native WorkBuddy did not finish its graceful setup restart");
-        if (this.nativePidsWindows().length) throw new Error("Another WorkBuddy root appeared during setup; no replacement was launched");
+        const current = this.nativePidsWindows(layout.image);
+        if (current.length !== 1 || current[0] !== rootPid || this.portStateWindows(layout.image) !== "absent") throw new Error("Native WorkBuddy changed during setup; no restart was requested");
+        layout.assertCurrent();
+        if (!this.canEnablePortWithoutInterruptingWork()) throw new Error("WorkBuddy 任务状态已变化，已停止自动重启。请等待任务结束后重试。");
+        if (!this.quitNativeWindows(rootPid, layout.image, observedAt)) throw new Error("无法确认 WorkBuddy 已正常退出。请等待任务结束、保存工作并从系统托盘退出 WorkBuddy 后重试。");
+        if (this.nativePidsWindows(layout.image).length) throw new Error("Another WorkBuddy root appeared during setup; no replacement was launched");
+        if (!this.canEnablePortWithoutInterruptingWork()) throw new Error("退出期间 WorkBuddy 任务状态发生变化，已停止自动重启。请确认任务结束后重试。");
       }
-      if (this.portStateWindows() !== "absent") throw new Error("Registered local port changed during setup; no replacement was launched");
+      if (this.portStateWindows(layout.image) !== "absent") throw new Error("Registered local port changed during setup; no replacement was launched");
       if (!fs.statSync(this.config.cliElectronPath).isFile()) throw new Error("WorkBuddy desktop executable is missing");
+      layout.assertCurrent();
       this.processControl.launch(this.config.cliElectronPath, this.cdpPort);
-      for (let retry = 0; retry < 60 && !this.ownerIsNative(); retry++) await this.processControl.pause(250);
-      if (!this.ownerIsNative()) throw new Error("Native WorkBuddy local RPC port did not become available");
+      let current = this.portStateWindows(layout.image);
+      for (let retry = 0; retry < 60 && current === "absent"; retry++) {
+        await this.processControl.pause(250);
+        current = this.portStateWindows(layout.image);
+      }
+      if (current !== "native") throw new Error("Native WorkBuddy local RPC port did not become available");
     }
     const response = await fetch(`http://127.0.0.1:${this.cdpPort}/json/list`, { signal: AbortSignal.timeout(4000) });
     const targets = await response.json() as Array<{type?:string;url?:string;webSocketDebuggerUrl?:string}>;
     // Windows reports the renderer as file:///D:/<app>/resources/app.asar/renderer/index.html.
-    const appAsar = path.join(path.dirname(path.resolve(this.config.cliElectronPath)), "resources", "app.asar");
+    layout.assertCurrent();
+    const appAsar = path.join(path.dirname(path.resolve(layout.image)), "resources", "app.asar");
     const target = targets.find((item) => item.type === "page" && typeof item.url === "string" && item.webSocketDebuggerUrl && matchesNativeRendererFileUrl(item.url, appAsar) && !item.url.toLowerCase().includes("splash"));
     if (!target?.webSocketDebuggerUrl) throw new Error("WorkBuddy main renderer is not ready");
     const url = new URL(target.webSocketDebuggerUrl);

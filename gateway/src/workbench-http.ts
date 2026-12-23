@@ -461,6 +461,33 @@ export class WorkbenchHttpServer {
         this.refuse(response, 503, "SURFACE_DEGRADED", this.options.degraded.reason);
         return;
       }
+      const trees = /^\/workbench\/v1\/panel\/worktrees(?:\/([^/]+))?$/.exec(pathname);
+      if (trees) {
+        // A dot segment is removed by the URL parser, even as %2E. Only
+        // these two literal MCP identifiers need a non-path representation.
+        let taskId: string | undefined;
+        if (!trees[1] && (url.search === "?taskId=." || url.search === "?taskId=..")) {
+          taskId = url.searchParams.get("taskId")!;
+        } else if (url.search) {
+          this.refuse(response, 400, "INVALID_WORKTREE_QUERY", "Use the worktree path or a single literal dot-only task ID."); return;
+        }
+        if (trees[1]) {
+          try { taskId = decodeURIComponent(trees[1]); } catch { /* rejected below */ }
+          if (!taskId || taskId.length > 200 || /[\u0000-\u001f]/.test(taskId)) {
+            this.refuse(response, 400, "INVALID_TASK_ID", "Use a valid task identifier."); return;
+          }
+        }
+        try {
+          const value = taskId ? this.options.service.readPanelWorktree(taskId) : this.options.service.listPanelWorktrees();
+          this.send(response, 200, { ok: true, readOnly: true, value });
+        } catch (error) {
+          const candidate = (error as { code?: unknown })?.code;
+          const code = typeof candidate === "string" && /^(WORKTREE_[A-Z_]+|READ_CONFLICT)$/.test(candidate)
+            ? candidate : taskId ? "WORKTREE_PREVIEW_UNAVAILABLE" : "WORKTREE_STORAGE_UNAVAILABLE";
+          this.refuse(response, code === "WORKTREE_UNKNOWN" ? 404 : 503, code, "Unable to read the isolated changes. Check the task database and original directories, then refresh.");
+        }
+        return;
+      }
       if (pathname === "/workbench/v1/panel/tasks") {
         const parsed = parseListQuery(url.search);
         if (!parsed.ok) { this.refuse(response, 400, parsed.code, parsed.message); return; }

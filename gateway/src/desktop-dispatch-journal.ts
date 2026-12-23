@@ -18,17 +18,24 @@ export class DesktopDispatchJournal {
       if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) throw Error("Linked desktop state is not supported.");
     }
     const db = new DatabaseSync(this.file, { readOnly: !write });
-    if (write) {
+    try {
+      // A status poll can land during the worker's exclusive commit. Wait on
+      // this connection only. Never retry the dispatch or initialize on read.
+      db.exec(`PRAGMA busy_timeout=${sqliteBusyTimeoutMs()}`);
+      if (!write) return db;
       if (process.platform !== "win32") fs.chmodSync(this.file, 0o600);
-      db.exec(`PRAGMA busy_timeout=${sqliteBusyTimeoutMs()}; CREATE TABLE IF NOT EXISTS desktop_dispatch_requests (request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, operation_id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, code TEXT, message TEXT, updated_at TEXT NOT NULL, owner_pid INTEGER, owner_started_at TEXT, claimed_at TEXT, heartbeat_at TEXT)`);
+      db.exec(`CREATE TABLE IF NOT EXISTS desktop_dispatch_requests (request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE, operation_id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, code TEXT, message TEXT, updated_at TEXT NOT NULL, owner_pid INTEGER, owner_started_at TEXT, claimed_at TEXT, heartbeat_at TEXT)`);
       /** A lease is additive evidence: older rows keep their row identity and
        * simply read as "no lease record" until a worker claims them again. */
       const columns = new Set((db.prepare("PRAGMA table_info(desktop_dispatch_requests)").all() as Array<Record<string, unknown>>).map(row => String(row.name)));
       for (const column of ["owner_pid", "owner_started_at", "claimed_at", "heartbeat_at"]) {
         if (!columns.has(column)) db.exec(`ALTER TABLE desktop_dispatch_requests ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`);
       }
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
     }
-    return db;
   }
   enqueue(draft: DesktopDraft): DesktopReceipt {
     if (!validId(draft.draftId)) throw Error("Invalid desktop request identity.");

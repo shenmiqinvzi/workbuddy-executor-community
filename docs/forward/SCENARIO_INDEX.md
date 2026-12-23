@@ -26,7 +26,7 @@
 | V12 | 数值缺失、重复事件、人工请求/回复 | I 线调用事件去重键写进契约（`review-call:*`、`tool-call:*`） | source | 真实事件流 |  |
 | V13 | Windows 安装、构建及版本切换 | A04 有界安装 + 隔离根 drill/upgrade-drill 全 exit 0 | machine | 真实安装当前候选 |  |
 | V14 | Windows 路径、进程与服务差异 | A05 把 WMI 与 EPERM 偶发改成有界失败（失败不返回空表） | machine | 真实服务模式 |  |
-| V15 | 第二台 Windows 实机复现与证据分类 | 未做 | — | 需第二台机器（外部条件 A8） |  |
+| V15 | Windows 部署证据分类 | 保留证据分类要求 | — | 原 WB39 任务已取消 |
 
 ## C01–C18
 

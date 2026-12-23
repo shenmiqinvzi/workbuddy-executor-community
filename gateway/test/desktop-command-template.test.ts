@@ -5,6 +5,17 @@ import { validateProjectTemplate, type ProjectTemplate } from "../src/project-te
 
 const NOW = new Date("2026-11-07T09:00:00.000Z");
 
+test("manual refresh is a parameterless private action and does not change how later catalog reads run", async () => {
+  const calls: string[] = [];
+  const handle = desktopCommandHandler({ catalog: async (mode = "read") => { calls.push(mode); return {}; } });
+  await handle("catalog", {});
+  await handle("catalog_refresh", {});
+  await assert.rejects(handle("catalog_refresh", { model: "forged" }));
+  await assert.rejects(handle("catalog", { mode: "refresh" }));
+  await handle("catalog", {});
+  assert.deepEqual(calls, ["read", "refresh", "read"]);
+});
+
 function templateInput(): Record<string, unknown> {
   return {
     name: "front-end copy fix",
@@ -67,6 +78,25 @@ test("a malformed workspace or template identity is refused before any read", as
   const template = built();
   await assert.rejects(() => (handler(template))("productivity_template_instantiate", { templateId: "not-a-template", workspaceId: "ws-1" }));
   await assert.rejects(() => (handler(template))("productivity_template_instantiate", { templateId: template.templateId, workspaceId: "" }));
+});
+
+test("loading a template accepts only its identity and an absolute target before reading the model catalog", async () => {
+  let catalogs = 0, versions = 0;
+  const session = { catalog: async () => { catalogs++; return { policy: { maxAttempts: 2, maxTimeoutSeconds: 300 } }; } };
+  const productivity = { sources: { templates: { versions: () => { versions++; return []; } } } };
+  const route = desktopCommandHandler(session as never, null, null, null, null, productivity as never);
+  const load = { templateId: "tmpl-synthetic", workspace: process.cwd() };
+  for (const invalid of [
+    { ...load, workspaceId: "old" }, { ...load, workspace: "relative" }, { ...load, workspace: load.workspace + "\n" },
+    { ...load, templateId: "../../file" }, { ...load, modelKey: "remembered" }, { ...load, policyMaxAttempts: 5 },
+    { ...load, confirmationId: "never" }, { ...load, sessionId: "last" }, { ...load, taskId: "last" },
+  ]) await assert.rejects(() => route("productivity_template_load", invalid));
+  assert.equal(catalogs, 0);
+  assert.equal(versions, 0);
+  await assert.rejects(() => route("productivity_template_load", load), { code: "TEMPLATE_NOT_FOUND" });
+  assert.equal(versions, 1);
+  const unavailable = desktopCommandHandler(session as never);
+  await assert.rejects(() => unavailable("productivity_template_load", load), /Unsupported desktop command/);
 });
 
 test("preview and status return the session value untouched, warnings and retryable included", async () => {
