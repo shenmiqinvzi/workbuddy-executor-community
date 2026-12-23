@@ -55,7 +55,7 @@
 - [x] 明确选择隔离后才创建工作树。派工前展示原项目、基线和隔离位置。非 Git 项目、没有提交或已有待处理工作树时，说明原因并提供下一步，不能悄悄改为直接修改。
 - [x] 派工、返工、检查工作目录和输入路径均绑定同一隔离任务。缺少依赖或路径无法映射时提示处理，不自动运行安装脚本。
 - [x] 放弃草稿时能从 U1 找回未派工目录。直接派工回归通过。双端合成执行器均已通过桌面私有通道的完整流程。
-- [ ] 真实双端分别走通桌面创建、派工、审查、决定和重启回读，全程无需手填工作树路径或调用 MCP 工具。
+- [x] 真实双端分别走通桌面创建、派工、审查、决定和重启回读，全程无需手填工作树路径或调用 MCP 工具。
 
 ## U3　表单配置检查与复用项目模板
 
@@ -80,8 +80,9 @@ GitHub Actions 的 Windows 回归与配对检查按提交跟踪。下表中的�
 | U1.1 | [b64b4b0](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51296337264) | 1770 / 14 / 0 | 182 | 159 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51296337182) |
 | U1.2 | [9642adc](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917202) | 1777 / 14 / 0 | 183 | 190 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917349) |
 | U2 | [495420e](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341248) | 1785 / 14 / 0 | 183 | 221 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341239) |
+| U3 | [62cc592](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51305628541) | 1800 / 14 / 0 | 187 | 265 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51305628402) |
 
-U3 本机通过前端 187 项、桌面 265 项、验收矩阵 53 场景与 HTTP 冒烟 25 步。远端结果见[开发分支检查](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions?query=branch%3Afeat%2Fdesktop-worktree-upgrades)。
+U3 本机另通过验收矩阵 53 场景与 HTTP 冒烟 25 步。后续结果见[开发分支检查](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions?query=branch%3Afeat%2Fdesktop-worktree-upgrades)。
 
 ### U1.1 · 本机已验证
 
@@ -90,18 +91,33 @@ U3 本机通过前端 187 项、桌面 265 项、验收矩阵 53 场景与 HTTP 
 - [Chrome 交互探针](../gateway/workbench/test/isolation-probe.mjs)使用合成接口，在 1280、390、320 像素下核对按需读取、纯文本、回执更新、失败恢复和页面宽度。配对及解包验证覆盖网关、桌面和两份技能。
 - 本阶段没有真实派工或第二台电脑验证。历史实机记录只作背景。
 
-### U1.2 · 功能与合成验收，双端真实派工待补
+### U1.2 · 桌面决定与异常恢复
 
 - [桌面决策测试](../gateway/test/desktop-worktrees.test.ts)使用真实 Git、临时 SQLite 与合成执行器。采纳后在原目录复测，冲突时保留同名未跟踪文件及暂存状态。覆盖目录锁、失效审查、其他客户端抢先决定、过期和重复确认。
 - [宿主测试](../gateway/test/desktop-worktree-host.test.ts)通过实际 Node 子进程验证只读 HTTP 拒绝写入、私有命令确认、放弃和重新查询。原生策略测试覆盖长文本、默认不勾选、票据与审计脱敏。
 - Chrome 在 1280、390、320 像素下分别测试普通浏览器和模拟桌面，覆盖双击、取消、旧预览、断线后先回读、仅清理和重新进入详情。模拟桌面未调用真实模型。
-- 真实派工单列。检查发现 WorkBuddy 注册端口当前属于其他进程，未改动用户服务。DSH 在真实 WebView2 验收窗口读取了来源、模型、档位和未知费率。创建目录的原生确认到期后取消，未提交派工。独立验收库中任务和工作树均为零，临时项目同名文件和暂存区哈希未变。异机仍由 Issue #3 跟踪。
+- 本机真实派工见下节。前期 DSH 创建目录确认曾超时取消，核实任务与工作树均未创建。WorkBuddy 初次报告端口归属无法核实。核对后确定新版使用根目录启动器和版本目录中的实际映像，已补充激活记录、版本、签名、渲染页面和进程归属校验。未放宽其他端口的准入条件。
 
 ### U2 · 桌面入口与合成验收
 
 - [创建测试](../gateway/test/isolation-creation.test.ts)与[绑定测试](../gateway/test/desktop-isolation.test.ts)覆盖空仓库、非 Git、已有目录、基线变化、重复提交、模型变更、输入缺失、路径越界、链接和 DSH 专属会话。在临时工作树内运行 Node 检查，区分原目录与隔离目录的内容。
 - [桌面通道测试](../gateway/test/desktop-dispatch-e2e.test.ts)使用合成 WorkBuddy 和 DSH 验证直接及隔离派工、真实 Git、SQLite、独立进程、会话与任务绑定和重启回读。两端经独立审查和验收后，WorkBuddy 采纳并在原项目复跑 Node 检查，DSH 遇到同名冲突后拒绝采纳并放弃。核对原项目暂存区、未提交内容、重复确认、决定前后的重启回读。目录占用另由 U1 测试覆盖。
-- [浏览器探针](../gateway/workbench/test/isolation-dispatch-probe.mjs)覆盖直接默认、两端隔离、模式锁定、刷新、失败恢复、错误回执拦截及窄屏提示。真实双端完整闭环与第二台电脑验证保留待验。
+- [浏览器探针](../gateway/workbench/test/isolation-dispatch-probe.mjs)覆盖直接默认、两端隔离、模式锁定、刷新、失败恢复、错误回执拦截及窄屏提示。
+
+### U1.2 与 U2 · 本机真实派工
+
+在本机 Windows 的受控 WebView2 窗口中使用临时 Git 项目、独立任务库与工作台配置。每个任务单独选择来源、模型、推理档位和费用条件。创建、派工、独立审查、验收及最终决定均经原生窗口人工确认。使用桌面表单与私有命令，派工时由工作台生成隔离路径。原始回执、数据库、路径和运行记录留在本机。
+
+- DSH 选用 `wb-proxy / deepseek-v4.1-flash / max`，费率未知。首次预览登记项目后曾触发目录变化拦截，未发出任务。重新核对后实际执行一轮。独立检查通过，桌面指出 `answer.cjs` 与原项目同名未跟踪文件冲突，无采纳按钮。确认放弃后，原文件和 Git 索引的 SHA-256 保持不变。重启后读到已验收、已放弃、目录已清理。
+- WorkBuddy 本机原生选用 `deepseek-v4.1-flash`，未提供推理档位，观察费率 `x0.00`。只执行一轮。核实原生停止后独立检查，验收后预览仅新增 `answer.cjs`。确认采纳后在原项目复跑 3 项约定断言与 4 项补充断言，全部通过。新增文件与审查版本哈希一致。原检查脚本、同时含暂存及未暂存修改的文件、Git 索引和日常服务登记文件的哈希均未变。
+- 采纳时复现 Windows 会话占用空目录的 `EBUSY`。重启后仍显示「已采纳，待清理」，只提供清理操作。归档本次测试会话后等待后台自行退出，实测占用数降为零。人工确认「重试清理」后，决定时间、预览标识、写回文件的修改时间与哈希保持不变，原项目 7 项断言再次通过。第二次重启后显示「已采纳，已清理」。两份临时任务库均只有一轮尝试，两个原项目均只剩自身工作树。
+- 异机验证仍由 [Issue #3](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3) 单独跟踪。以上验收使用开发分支构建和临时配置，不代表升级了日常安装或完成了另一台 Windows 的验收。
+
+### 实机问题修复后的本机回归
+
+- 验证 Windows 版本目录与旧式安装，覆盖无效激活记录、签名不符、端口归属不明、渲染页面路径异常、进程变化和普通关闭失败。使用模拟进程验证自动重启拒绝分支。实际端口恢复单独核验签名和模型目录。
+- 覆盖新项目登记、最后一次编辑、候选顺序变化、真实条款变化、重复提交、确认到期和独立通知目录。指定范围的后端测试通过 279 项，另跳过 6 项平台专用测试。前端通过 194 项，桌面通过 303 项，验收矩阵通过 53 场景，HTTP 冒烟通过 25 步。
+- Chrome 合成交互覆盖 1280、390、320 像素共 24 组。网关 913 个文件、桌面包 922 个文件完成配对与解包校验。两个技能包解包后与来源逐项比对。包名沿用开发基线版本，未发布。
 
 ### U3 · 表单与模板验证
 

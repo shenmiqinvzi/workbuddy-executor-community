@@ -58,6 +58,7 @@ export interface RecommendationPolicy {
 }
 export interface RecommendationCatalog {
   catalogId?: string;
+  capabilityId?: string;
   observedAt?: string;
   expiresAt?: string;
   models: RecommendationModel[];
@@ -140,7 +141,7 @@ export interface Recommendation {
   drift: RecommendationDrift | null;
 }
 
-const LIMIT = { candidates: 20, excluded: 40, missing: 12, notes: 8, list: 200, item: 400 } as const;
+const LIMIT = { candidates: 20, excluded: 40, missing: 12, notes: 8, list: 200, path: 500, check: 2000 } as const;
 
 function fail(code: string, message: string): never { throw new RecommendationError(code, message); }
 
@@ -293,12 +294,14 @@ function parse(parameters: unknown): ParsedRequest {
     intent: {
       title: optionalText(intent.title, 200, "Title")?.trim() ?? "",
       objective: optionalText(intent.objective, 8000, "Objective")?.trim() ?? "",
-      allowedChanges: textList(intent.allowedChanges, LIMIT.list, LIMIT.item, "allowedChanges"),
-      permittedMetadata: textList(intent.permittedMetadata, 50, LIMIT.item, "permittedMetadata"),
-      checks: textList(intent.checks, LIMIT.list, LIMIT.item, "checks"),
+      // A visual command can include several absolute paths. Preserve the full
+      // terms accepted by the desktop preview, including the end of each row.
+      allowedChanges: textList(intent.allowedChanges, LIMIT.list, LIMIT.path, "allowedChanges"),
+      permittedMetadata: textList(intent.permittedMetadata, 100, LIMIT.path, "permittedMetadata"),
+      checks: textList(intent.checks, LIMIT.list, LIMIT.check, "checks"),
       maxAttempts: optionalNumber(intent.maxAttempts, 1, 100, "maxAttempts"),
       timeoutSeconds: optionalNumber(intent.timeoutSeconds, 1, 86_400, "timeoutSeconds"),
-      sessionId: optionalText(intent.sessionId, 200, "sessionId"),
+      sessionId: optionalText(intent.sessionId, 512, "sessionId"),
     },
     selection: constraintRaw.selection === undefined || constraintRaw.selection === null ? null : selectionOf(constraintRaw.selection, "constraints.selection"),
     freeOnly: constraintRaw.freeOnly === true,
@@ -351,7 +354,9 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
   const sources = Array.isArray(raw.sources) ? raw.sources as RecommendationSource[] : [];
   const sourceById = new Map(sources.map(source => [source.sourceId, source]));
   const dispatchEnabled = raw.dispatchEnabled === true;
-  const catalogId = typeof raw.catalogId === "string" ? raw.catalogId : null;
+  // Older catalogs expose only one identity. Newer ones identify the exact
+  // model and policy snapshot separately from recent-project bookkeeping.
+  const catalogId = typeof raw.capabilityId === "string" ? raw.capabilityId : typeof raw.catalogId === "string" ? raw.catalogId : null;
   const observedAt = typeof raw.observedAt === "string" ? raw.observedAt : null;
   const expiresAt = typeof raw.expiresAt === "string" ? raw.expiresAt : null;
   const fresh = expiresAt !== null && Number.isFinite(Date.parse(expiresAt)) ? Date.parse(expiresAt) > now : false;
@@ -496,10 +501,12 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
   // history, so two reads of identical terms hashed differently whenever a quota
   // clock ticked, and the confirmation reported drift for an agreement nobody
   // changed. Timestamps, candidate order and history still travel in the payload.
+  const stableSelections = (items: { selection: ExecutionSelection }[]) =>
+    items.map(item => item.selection).sort((a, b) => selectionKey(a) < selectionKey(b) ? -1 : selectionKey(a) > selectionKey(b) ? 1 : 0);
   const digest = digestOf({
     schemaVersion: RECOMMENDATION_SCHEMA, explanationVersion: RECOMMENDATION_EXPLANATION_VERSION,
     catalogId, fresh, policyVersion, decision, recommendedSelection: recommended?.selection ?? null,
-    offeredSelections: offered.map(item => item.selection), excludedSelections: excluded.map(item => item.selection),
+    offeredSelections: stableSelections(offered), excludedSelections: stableSelections(excluded),
     intent: request.intent, constraints,
   });
 

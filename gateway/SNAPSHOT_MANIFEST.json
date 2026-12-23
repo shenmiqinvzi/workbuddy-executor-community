@@ -190,8 +190,8 @@
     },
     {
       "path": "desktop/DesktopCommands.cs",
-      "sha256": "8b73a58642b4ffd2dcb1e097227f0e70526a32dc09605b7b2b6314e022d9e57c",
-      "bytes": 23230
+      "sha256": "31a01ee1ffe174ec37eab29cafc768e2c52b52cf4b97fbd06941c295ace6657c",
+      "bytes": 26895
     },
     {
       "path": "desktop/DesktopControlPolicy.cs",
@@ -215,8 +215,8 @@
     },
     {
       "path": "desktop/Program.cs",
-      "sha256": "443f45bf9a1502f3fa959a38f1b32cedf74bfb11da91af18b5b97d47b7517938",
-      "bytes": 40459
+      "sha256": "3bb8956fb9725f31caff8b01a4f55e15f9e03c66b606364b0a258a020b640a5b",
+      "bytes": 40157
     },
     {
       "path": "desktop/StartupProgress.cs",
@@ -250,8 +250,8 @@
     },
     {
       "path": "desktop/test/Program.cs",
-      "sha256": "ef0c5f98c61385bc179e9a1be235dd1b1b50aaf0799407f0250158d940a5f22f",
-      "bytes": 52022
+      "sha256": "6407ea43078178d57319f2801c4a9d57967548d37b288ca084e8cd9930cb3c99",
+      "bytes": 56391
     },
     {
       "path": "desktop/workbench.ico",
@@ -510,8 +510,8 @@
     },
     {
       "path": "scripts/package.mjs",
-      "sha256": "569386cb3b0b56854cba5cdbf7030a3f9fafba8e3c0a5043da14366d1e50e26b",
-      "bytes": 22866
+      "sha256": "6b07f429328090445aad3d38024b8d3f9db479e38fbec70952e069df4fb8ce93",
+      "bytes": 22987
     },
     {
       "path": "scripts/plan.mjs",
@@ -590,8 +590,8 @@
     },
     {
       "path": "scripts/workbench-desktop-host.mjs",
-      "sha256": "f1c1bed6aa3536918b37f0397fb8f891932fbe881a5def1bb4e3561ddced4d81",
-      "bytes": 8245
+      "sha256": "a534b0da9bff2130db6be9e03da5f83034636f7cfbb8bd2fdf372d0939657374",
+      "bytes": 8270
     },
     {
       "path": "scripts/workbench-dispatch-worker.mjs",
@@ -810,8 +810,8 @@
     },
     {
       "path": "src/desktop-dispatch.ts",
-      "sha256": "9582d6060988f365fff5ca0fa08002686712dc62484f41c62b6db9f72de306ab",
-      "bytes": 41957
+      "sha256": "a8823fac219583aa511aadc96bb43f43b0fdb563447c172d5524acf1c77edd24",
+      "bytes": 42674
     },
     {
       "path": "src/desktop-isolation-checks.ts",
@@ -835,8 +835,8 @@
     },
     {
       "path": "src/desktop-queue.ts",
-      "sha256": "c5b6a85ef50e94261540739f0105fcd4db08510317ab673282e62e49ae22fca8",
-      "bytes": 60848
+      "sha256": "73aff9beebb03af527cebab8bba20c85df3620a23b5127b1b48bd5cb061ffebc",
+      "bytes": 60996
     },
     {
       "path": "src/desktop-runtime.ts",
@@ -960,8 +960,8 @@
     },
     {
       "path": "src/native-desktop-trigger.ts",
-      "sha256": "7acb31b9a21c0d40f3c2a30cff7c232b93dba91f1edb7da98db08660dcc5fe6c",
-      "bytes": 46341
+      "sha256": "9f1a7c94751f281faa454060d7e470683432ce796c4355797f2cd22254df2b1d",
+      "bytes": 48052
     },
     {
       "path": "src/native-ownership.ts",
@@ -982,6 +982,11 @@
       "path": "src/native-turn-failure.ts",
       "sha256": "b410a7f6c7ae5205732713a8b6d7d201ab4833afb416e7a0415ac3dfae098180",
       "bytes": 4356
+    },
+    {
+      "path": "src/native-windows-layout.ts",
+      "sha256": "1fe40606629e0388c211a2a4d62d9317e34974390deaf0994c5598c5e252fd7b",
+      "bytes": 4913
     },
     {
       "path": "src/notification-center.ts",
@@ -1070,8 +1075,8 @@
     },
     {
       "path": "src/productivity-runtime.ts",
-      "sha256": "4a811e2a383d349a7b90ead8fd73cc0b3cab36b36dfc78fc001d79cc59d675e7",
-      "bytes": 3310
+      "sha256": "771712b8d762bce344a5bbe0abcf9648765a80e643fcf3502c8baee3de8f5c24",
+      "bytes": 3863
     },
     {
       "path": "src/productivity-service.ts",
@@ -1115,8 +1120,8 @@
     },
     {
       "path": "src/recommendation.ts",
-      "sha256": "11be94a36daf56bd92b8195f31e2fb9dbdd73affef849344eb23e81cc74db7cb",
-      "bytes": 37190
+      "sha256": "1c1e8969e14cccef8bbf4a8b3cf75665b1e5efb65456064f5b5c01f95ab157f6",
+      "bytes": 37791
     },
     {
       "path": "src/recovery-cli.ts",
@@ -1320,8 +1325,8 @@
     },
     {
       "path": "src/workbench-entry.ts",
-      "sha256": "77895fa64b219f97f23656a2f092dfc27f50f40ef02307c0352d90fc534dbb44",
-      "bytes": 12745
+      "sha256": "c0c47b762cdc2e387845b99e98918526e0ef2900db99b5890e306658b0562d16",
+      "bytes": 12772
     },
     {
       "path": "src/workbench-http.ts",
@@ -1585,8 +1590,8 @@
     },
     {
       "path": "test/desktop-dispatch-terms.test.ts",
-      "sha256": "e169345d425787e2afaefd0bbe1010d783bb639db9617ca0cfe8c6fdce181156",
-      "bytes": 14764
+      "sha256": "0739b3ff5c61a177692835b949234cb7a691829c2261330db0345d9fc42d84ca",
+      "bytes": 17674
     },
     {
       "path": "test/desktop-dispatch.test.ts",
@@ -1605,8 +1610,8 @@
     },
     {
       "path": "test/desktop-productivity.test.ts",
-      "sha256": "57f83ba1be580a274690b05232f22223dfa1b9d0b063035938ae79a02d3e0d27",
-      "bytes": 9512
+      "sha256": "a3a28703ddb9e0df72e19fbb8e1d1219f4c71211c9ff1fe5e830aadc9a5f21e9",
+      "bytes": 10612
     },
     {
       "path": "test/desktop-projects.test.ts",
@@ -1819,6 +1824,16 @@
       "bytes": 2208
     },
     {
+      "path": "test/native-windows-layout.test.ts",
+      "sha256": "3a957910fa90dfa081a164380d8bd3c0698e6621b80b23a2332e7ce4b65cbf19",
+      "bytes": 6161
+    },
+    {
+      "path": "test/native-windows-restart.test.ts",
+      "sha256": "d38e52857e817af7150462e58fd20a7b6ebb700fec8743aa392719856ac8de2e",
+      "bytes": 8501
+    },
+    {
       "path": "test/notification-center.test.ts",
       "sha256": "b638d98e6559e443c24ac51b73415a92682072a3c86b2321270dfd90a4cee3fb",
       "bytes": 13801
@@ -1885,8 +1900,8 @@
     },
     {
       "path": "test/package.test.ts",
-      "sha256": "6d690ffeda57ffa0ae4115c00105511c71721eccb5cf5d4c79c81527bdf2485f",
-      "bytes": 27136
+      "sha256": "b97bc3841326fbf4b6116e9200a0a4aa0966509e425f9514634d769271e4f7f1",
+      "bytes": 27363
     },
     {
       "path": "test/path-contains.test.ts",
@@ -1965,8 +1980,8 @@
     },
     {
       "path": "test/read-only-catalog.test.ts",
-      "sha256": "028e27fe1f1ebac0f3dfce6d99f09ab2d0be3a047abf4ba5827cb38b2a134b28",
-      "bytes": 5883
+      "sha256": "1081da8629e50bea6807a23fae1c9f1849af0392270a99f00c58a670205102de",
+      "bytes": 6353
     },
     {
       "path": "test/readiness-pipe-identity.test.ts",
@@ -1990,8 +2005,8 @@
     },
     {
       "path": "test/recommendation.test.ts",
-      "sha256": "c3be71d965ea0fb17e25ae34b6af834cbe17e8d615a6428540ddaae9cb99d2ec",
-      "bytes": 19330
+      "sha256": "8326506377079d6ed176972537418faeca4fa6e41c8996c66f3b9895f2c46a2b",
+      "bytes": 21257
     },
     {
       "path": "test/release-pairing.test.ts",
@@ -2435,8 +2450,8 @@
     },
     {
       "path": "workbench/dispatch.mjs",
-      "sha256": "68772cea428a92438911fe1f3e9094b5fc4b62a6c1a76d7679051da1f88ff06d",
-      "bytes": 69051
+      "sha256": "c1241fbe3b2a8ec2c0c85f1550776ea3cb107531336eae63d05da950e1dda1b3",
+      "bytes": 71972
     },
     {
       "path": "workbench/draft-templates.mjs",
@@ -2570,8 +2585,8 @@
     },
     {
       "path": "workbench/test/confirm-failure.test.mjs",
-      "sha256": "275cd2f74a279d77f8271739fde2b940174693ad6ea35bf3afc83f641ac539be",
-      "bytes": 3339
+      "sha256": "6c159618f61a9ff4051032ed909e94f762c588999abbc80f7195e6fd166cec46",
+      "bytes": 3715
     },
     {
       "path": "workbench/test/controls-render.test.mjs",
@@ -2625,8 +2640,8 @@
     },
     {
       "path": "workbench/test/isolation-dispatch-probe.mjs",
-      "sha256": "210d811ee93cf6319cde08ca910a23743335631e1b213f7a30b193c38e99e99c",
-      "bytes": 14779
+      "sha256": "16004a2f39a71559501b3382d7285fc8437327d2f5c86ef8444185b63ebb4a55",
+      "bytes": 16564
     },
     {
       "path": "workbench/test/isolation-probe.mjs",
@@ -2660,8 +2675,8 @@
     },
     {
       "path": "workbench/test/recommendation-view.test.mjs",
-      "sha256": "3ff9a7f6e35ab964885a9332d3ffeefc2ee1b7c4f4ddfd2824910716439b4cef",
-      "bytes": 23974
+      "sha256": "6a64557fc61e9ee140d41c6b3280e1bfcca1851efd4248570314809df76c026a",
+      "bytes": 30617
     },
     {
       "path": "workbench/test/recovery.test.mjs",
@@ -2720,8 +2735,8 @@
     },
     {
       "path": "workbench/test/worktrees.test.mjs",
-      "sha256": "a806bc12328e74b58c771cbbf6e1bc6a64e4bdbc7cfc410c837658a490b174ca",
-      "bytes": 1707
+      "sha256": "55de0b8a1b222101bab124f5191aea51ae3c1bd1f38935e62db097a588ee7ef6",
+      "bytes": 1908
     },
     {
       "path": "workbench/worktrees.css",

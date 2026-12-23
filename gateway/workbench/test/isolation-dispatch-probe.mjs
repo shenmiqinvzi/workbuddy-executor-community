@@ -31,8 +31,19 @@ function scenario(mode) {
     command({ action, parameters: input }) {
       switch (action) {
         case 'latest':
-        case 'recommend':
           return success(null);
+        case 'recommend': {
+          if (mode !== 'dsh') return success(null);
+          const reply = success({
+            decision: 'direct', decisionReason: { message: '可直接处理', code: 'direct', codes: [] },
+            attempt: null, nativeAttempt: 'none', candidates: [], excluded: [], missing: [], limitations: [],
+            history: { status: 'unavailable', code: 'statistics_not_read' },
+            catalog: { catalogId: data.catalogId, fresh: true }, policy: { version: 'policy' },
+            digest: input.intent.timeoutSeconds === 180 ? 'revised-digest' : 'synthetic-digest'
+          });
+          if (input.previous && data.checking) return data.checking.promise.then(() => reply);
+          return reply;
+        }
         case 'catalog':
           data.catalogId = 'catalog-' + inputs('catalog').length;
           return success({ catalogId: data.catalogId, models, sessions, dispatchEnabled: true, errors: [],
@@ -238,12 +249,33 @@ async function exercise({ click, send, evaluate, wait, errors }, url, data, out,
   assert.equal(await evaluate(control('workspace') + '.value'), source);
   assert.equal(await evaluate(control('mode') + '.value'), isolated ? 'isolated' : 'direct');
   await set('objective', '改为检查两种语言的欢迎语。');
+  if (mode === 'dsh') {
+    await click('#recommendation-refresh');
+    await wait('!!document.querySelector("#recommendation-decision")');
+    await set('timeoutSeconds', '180');
+  }
   await review();
+  if (mode === 'dsh') assert.equal(inputs('recommend').at(-1).intent.timeoutSeconds, 180);
   assert.equal(inputs('preview').at(-1).draftId, draftId);
   assert.equal(inputs('preview').at(-1).digest, digest);
   assert.equal(inputs('isolate').length, isolated ? (mode === 'workbuddy' ? 2 : 1) : 0);
-  await click('#confirm-task');
+  if (mode === 'dsh') {
+    data.checking = Promise.withResolvers();
+    try {
+      await click('#confirm-task');
+      await wait('/正在重新核对/.test(document.querySelector(".dispatch-notice").innerText)');
+      assert.ok(await evaluate(`['#confirm-task', '#revise-task', '.dispatch-back', '#new-task']
+        .every(selector => document.querySelector(selector)?.disabled)`));
+      await evaluate(`for (const id of ['confirm-task', 'revise-task']) document.getElementById(id).click()`);
+      assert.deepEqual(inputs('dispatch'), []);
+    } finally { data.checking.resolve(); }
+  } else await click('#confirm-task');
   await wait('/取消/.test(document.querySelector(".dispatch-notice").innerText)');
+  if (mode === 'dsh') {
+    const proof = inputs('recommend').filter(input => input.previous);
+    assert.equal(proof.length, 1);
+    assert.equal(proof[0].previous.digest, 'revised-digest');
+  }
   assert.equal(inputs('dispatch').length, 1);
   assert.equal(await evaluate('!!document.querySelector(".dispatch-receipt")'), false);
   await click('#confirm-task');

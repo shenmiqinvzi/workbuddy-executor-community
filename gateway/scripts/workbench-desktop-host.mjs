@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A desktop-owned, read-only composition root. No native worker, sync, quota
 // collector, dispatch or model preparation is started by opening the window.
-// L06 writes only inside WORKBUDDY_CONFIG_DIR (templates, notification ledger,
+// L06 uses the selected workbench directory (templates, notification ledger,
 // user-chosen export folder). Worktree decisions and declarations are explicit
 // private desktop commands and never registered on the HTTP listener.
 import fs from 'node:fs';
@@ -27,7 +27,7 @@ import { DesktopIsolationSession } from '../dist/desktop-isolation.js';
 import { DesktopWorktreeSession } from '../dist/desktop-worktrees.js';
 import { desktopProductivityCommands, installDesktopCommands } from './workbench-desktop-commands.mjs';
 import { statisticsSources } from '../dist/statistics-http.js';
-import { exportStatisticsFrom, openProductivityRuntime } from '../dist/productivity-runtime.js';
+import { exportStatisticsFrom, openProductivityRuntime, productivityDirectory } from '../dist/productivity-runtime.js';
 
 loadDotEnv();
 if (process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS === '1') console.error('[host] PATH=' + (process.env.PATH ?? '<unset>') + ' SystemRoot=' + (process.env.SystemRoot ?? '<unset>') + ' temp=' + (process.env.TEMP ?? '<unset>'));
@@ -64,7 +64,7 @@ const service = new TaskApplicationService(coordinator, config.maxTaskAttempts ?
 // the config directory, not in the task database. Nothing here mutates task
 // state; the only task write is still the stop declaration below.
 const productivity = openProductivityRuntime({
-    configDir: config.workbuddyConfigDir,
+    configDir: productivityDirectory(config),
     store,
     // Desktop-only delivery: one line per notification on the same private pipe
     // the window already owns. The ledger, not this frame, is the record.

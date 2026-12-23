@@ -76,6 +76,51 @@ internal sealed class DesktopCommandChannel : IDisposable
     public void Dispose() { lifetime.Cancel(); }
 }
 
+internal static class DesktopDraftConfirmation
+{
+    // Dispatch inherits the original catalog deadline, even after revision.
+    // A control preview repeats its own deadline on the immutable draft.
+    // The gateway issues no extra five minutes when the dialog opens.
+    public static ConfirmationOutcome Ask(IWin32Window owner, ConfirmationController controller, string action,
+        JsonElement review, Func<ConfirmationTicket, DateTimeOffset, DialogAnswer> show, TimeProvider? clock = null)
+    {
+        var dispatch = action switch { "dispatch" => true, "control" => false, _ => throw new ArgumentException("Unknown confirmation.") };
+        clock ??= TimeProvider.System;
+        var received = clock.GetTimestamp();
+        var now = clock.GetUtcNow();
+        if (!review.TryGetProperty("expiresAt", out var deadline) || deadline.ValueKind != JsonValueKind.String
+            || !deadline.TryGetDateTimeOffset(out var expiresAt) || deadline.GetString()?.EndsWith('Z') != true
+            || expiresAt - now > TimeSpan.FromMinutes(5)
+            || !dispatch && (!review.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.Object
+                || !draft.TryGetProperty("expiresAt", out var nested) || !JsonElement.DeepEquals(nested, deadline)))
+            throw new DesktopCommandError("DRAFT_CHANGED", "无法核实确认有效期，未提交操作。请返回重新核对。");
+
+        DesktopCommandError Expired() => new("DRAFT_EXPIRED", dispatch
+            ? "派工确认已过期，请返回修改，刷新模型后重新核对约定"
+            : "本次确认已过期，未执行操作。请刷新任务状态后重新核对。");
+        bool Due() => clock.GetUtcNow() >= expiresAt || clock.GetElapsedTime(received) >= expiresAt - now;
+        if (Due()) throw Expired();
+        var ticket = ConfirmationTicket.Read(action, review, action);
+        var answer = controller.Ask(owner, ticket, value =>
+        {
+            // A delayed button message can arrive before the timer tick.
+            // Mark it expired before the controller records its audit event.
+            var result = show(value, expiresAt);
+            return result.ClosedBy == "Expired" || Due()
+                ? result with { Confirmed = false, ConfirmEnabledFinal = false, ClosedBy = "Expired" }
+                : result;
+        });
+        if (answer.ClosedBy == "Expired" || Due()) throw Expired();
+        if (!answer.Confirmed || !answer.ConsentFinal || !answer.ConfirmEnabledFinal)
+            throw new DesktopCommandError("CONFIRMATION_CANCELLED", dispatch
+                ? "尚未派工，可返回继续核对约定。" : "尚未执行操作，可返回继续核对。");
+        return answer;
+    }
+
+    internal static string Heading(DateTimeOffset expiresAt) =>
+        $"请于 {expiresAt.ToLocalTime():HH:mm:ss} 前核对确认，过期自动关闭。\r\n\r\n";
+}
+
 internal static class DesktopDispatchConfirmation
 {
     internal static string WorkspaceSummary(JsonElement draft)
@@ -92,7 +137,7 @@ internal static class DesktopDispatchConfirmation
         return $"原项目\r\n{source}\r\n\r\n基线提交\r\n{commit}\r\n\r\n隔离工作目录\r\n{workspace}\r\n验收后仍需单独采纳，修改才会写回原项目。";
     }
 
-    public static DialogAnswer Show(IWin32Window owner, JsonElement draft, ConfirmationTicket ticket)
+    public static DialogAnswer Show(IWin32Window owner, JsonElement draft, ConfirmationTicket ticket, DateTimeOffset expiresAt)
     {
         JsonElement contract = draft.GetProperty("contract"), execution = contract.GetProperty("execution"), quote = draft.GetProperty("quote"), scope = contract.GetProperty("scope");
         string S(JsonElement value, string name) => value.GetProperty(name).ValueKind == JsonValueKind.Null ? "未提供" : value.GetProperty(name).ToString();
@@ -105,7 +150,7 @@ internal static class DesktopDispatchConfirmation
         var summary = $"{S(contract,"title")}\r\n\r\n{WorkspaceSummary(draft)}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒。时限不限制费用。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{Checks(contract.GetProperty("requiredChecks"))}\r\n\r\n任务编号  {S(draft,"taskId")}\r\n约定指纹  {S(draft,"digest")}";
         // The confirmation identity travels with the summary so the person can match the window
         // with the request that opened it, and so the audit line names the same identity.
-        summary += $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
+        summary = DesktopDraftConfirmation.Heading(expiresAt) + summary + $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
         using var dialog = new Form { Text = "确认派工", Width = 760, Height = 720, MinimumSize = new Size(600, 500), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false, BackColor = Color.FromArgb(243,246,248), Font = new Font("Microsoft YaHei UI", 10) };
         var text = new TextBox { Text = summary, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Color.White };
         var consent = new CheckBox { Text = unknown ? "我了解费率未知，可能产生费用" : "我已核对模型、费用信息与任务范围", AutoSize = true, Margin = new Padding(8) };
@@ -118,13 +163,13 @@ internal static class DesktopDispatchConfirmation
         dialog.Controls.Add(content); dialog.Controls.Add(footer); dialog.CancelButton = cancel;
         dialog.Shown += (_, _) => { text.SelectionStart = 0; text.SelectionLength = 0; consent.Focus(); };
         // No default AcceptButton: Enter does not accidentally authorize cost.
-        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
+        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel, expiresAt);
     }
 }
 
 internal static class DesktopControlConfirmation
 {
-    public static DialogAnswer Show(IWin32Window owner, JsonElement preview, ConfirmationTicket ticket)
+    public static DialogAnswer Show(IWin32Window owner, JsonElement preview, ConfirmationTicket ticket, DateTimeOffset expiresAt)
     {
         var draft=preview.GetProperty("draft"); var snapshot=preview.GetProperty("snapshot");
         var parameters=draft.GetProperty("parameters"); var kind=draft.GetProperty("kind").GetString();
@@ -143,7 +188,8 @@ internal static class DesktopControlConfirmation
         var summary=$"{S(snapshot,"title")}\r\n\r\n项目\r\n{S(snapshot,"workspace")}\r\n\r\n{details}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n当前轮次：{S(draft,"attemptId")}\r\n\r\n确认编号：{ticket.ConfirmationId}";
         var consentText = kind switch {"cancel"=>"我了解取消将结束此任务","rework"=>"我已核对来源、模型与费率信息","review"=>"我已独立检查所列文件并确认逐项判断",_=>"我已核对当前独立审查结果"};
         var confirmText = kind switch {"cancel"=>"请求停止","rework"=>"确认返工","review"=>"执行独立审查",_=>"确认验收"};
-        return ConfirmationDialogs.Show(owner, title, summary, consentText, confirmText);
+        return ConfirmationDialogs.Show(owner, title, DesktopDraftConfirmation.Heading(expiresAt) + summary,
+            consentText, confirmText, expiresAt: expiresAt);
     }
 }
 
@@ -264,16 +310,25 @@ internal static class ConfirmationDialogs
         using var timer = expiresAt.HasValue ? new System.Windows.Forms.Timer { Interval = 200 } : null;
         var started = Stopwatch.GetTimestamp();
         var remaining = expiresAt - DateTimeOffset.UtcNow;
-        bool Expired() => expiresAt.HasValue && (DateTimeOffset.UtcNow >= expiresAt || Stopwatch.GetElapsedTime(started) >= remaining);
+        var timedOut = false;
+        bool Expired() => timedOut || expiresAt.HasValue && (DateTimeOffset.UtcNow >= expiresAt || Stopwatch.GetElapsedTime(started) >= remaining);
         if (timer is not null)
         {
-            timer.Tick += (_, _) =>
+            void CheckExpiry(object? sender, EventArgs args)
             {
                 if (!Expired()) return;
+                timedOut = true;
                 timer.Stop();
+                consent.Enabled = false;
                 confirm.Enabled = false;
                 dialog.DialogResult = DialogResult.Cancel;
-            };
+            }
+            // Rendering a large agreement can consume the remaining time.
+            // Never open an expired prompt, even for a single timer tick.
+            CheckExpiry(null, EventArgs.Empty);
+            if (timedOut) return new DialogAnswer(false, consentInitial, consent.Checked, confirmInitial, false, "Expired");
+            consent.CheckedChanged += CheckExpiry;
+            timer.Tick += CheckExpiry;
             timer.Start();
         }
         var result = dialog.ShowDialog(owner);

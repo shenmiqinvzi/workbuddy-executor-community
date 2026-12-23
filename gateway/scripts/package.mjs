@@ -38,6 +38,7 @@ REQUIRED_FILES.push("scripts/candidate-installation.mjs", "scripts/delivery-base
 // The desktop host refuses to invent a ledger, so the one documented way to
 // create it on a first install has to travel with the release.
 REQUIRED_FILES.push("scripts/init-state.mjs");
+REQUIRED_FILES.push("src/native-windows-layout.ts", "dist/native-windows-layout.js", "dist/native-windows-layout.d.ts");
 REQUIRED_FILES.push(...["installation-readiness", "installation-dependencies", "installation-rollback"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]));
 REQUIRED_FILES.push(...["desktop-template", "desktop-isolation-checks", "desktop-isolation", "desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]));
 REQUIRED_FILES.push(...["workbench-assets", "workbench-panel"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`]));

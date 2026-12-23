@@ -365,6 +365,66 @@ try
     Check(localOutcome.Confirmed && after.Length == before + 2, "a window-minted confirmation leaves a shown line and its ending");
     Check(after.Last().Contains("\"authority\":\"window\"") && after.Last().Contains("\"event\":\"committed\""), "the local row says the window minted the identity and that it was committed");
 
+    foreach (var action in new[] { "dispatch", "control" })
+    {
+        var now = new DateTimeOffset(2026, 10, 1, 1, 0, 0, TimeSpan.Zero);
+        var expires = now.AddSeconds(17);
+        string At(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        var clock = new DraftClock(now);
+        var shown = 0;
+        ConfirmationOutcome AskDraft(string? deadline, string? nested = null, Action? during = null, string closedBy = "Confirmed")
+        {
+            var review = JsonSerializer.SerializeToElement(new
+            {
+                confirmationId = Guid.NewGuid().ToString("D"), digest = ticket.Digest, expiresAt = deadline,
+                draft = action == "control" ? new { expiresAt = nested ?? deadline } : null,
+            });
+            return DesktopDraftConfirmation.Ask(null!, controller, action, review, (identity, expiresAt) =>
+            {
+                shown++;
+                Check(expiresAt == expires && identity.Action == action
+                    && DesktopDraftConfirmation.Heading(expiresAt).Contains(expires.ToLocalTime().ToString("HH:mm:ss")),
+                    action + " shows the gateway deadline including time used before opening");
+                during?.Invoke();
+                return new DialogAnswer(closedBy != "UserClosing", false, true, false, true, closedBy);
+            }, clock);
+        }
+        void RefuseDraft(Action ask, string code)
+        {
+            try { ask(); }
+            catch (DesktopCommandError error) when (error.Code == code)
+            {
+                Check(code != "DRAFT_EXPIRED" || error.Message.Contains("过期"), action + " stops before commit with " + code);
+                return;
+            }
+            throw new Exception("Expected draft refusal " + code);
+        }
+        RefuseDraft(() => AskDraft(null), "DRAFT_CHANGED");
+        RefuseDraft(() => AskDraft("invalidZ"), "DRAFT_CHANGED");
+        RefuseDraft(() => AskDraft(At(expires).TrimEnd('Z')), "DRAFT_CHANGED");
+        RefuseDraft(() => AskDraft(At(now.AddMinutes(6))), "DRAFT_CHANGED");
+        RefuseDraft(() => AskDraft(At(now)), "DRAFT_EXPIRED");
+        if (action == "control") RefuseDraft(() => AskDraft(At(expires), At(now)), "DRAFT_CHANGED");
+        Check(shown == 0, action + " never shows an invalid or expired agreement");
+        Check(AskDraft(At(expires)).Confirmed, action + " allows a timely, checked confirmation");
+        RefuseDraft(() => AskDraft(At(expires), closedBy: "UserClosing"), "CONFIRMATION_CANCELLED");
+        RefuseDraft(() => AskDraft(At(expires), closedBy: "Expired"), "DRAFT_EXPIRED");
+        // The wall clock reaches the deadline, or the elapsed time does while
+        // the wall clock was moved back. Neither can authorize a queued click.
+        foreach (var wallTime in new[] { now, expires })
+        {
+            clock = new DraftClock(now);
+            RefuseDraft(() => AskDraft(At(expires), during: () =>
+            {
+                clock.Utc = wallTime;
+                if (wallTime == now) clock.Elapsed = expires - now;
+            }), "DRAFT_EXPIRED");
+            var entry = File.ReadLines(controller.AuditPath).Last();
+            Check(entry.Contains("\"event\":\"cancelled\"") && entry.Contains("\"closedBy\":\"Expired\""),
+                action + " late click is recorded as expired, never committed");
+        }
+    }
+
     // Exercise the real native text control on a private STA, without opening
     // a window, dispatching work, or writing the reviewed content to a log.
     var summary = "完整文件清单\r\n+<b>fixture-only</b>\n+" + new string('x', 256 * 1024) + "\n+最后一行";
@@ -383,8 +443,14 @@ try
             dialog.Controls.AddRange([box, confirm, cancel]);
             dialog.Shown += (_, _) => { box.Checked = true; confirm.Enabled = true; };
             var expired = ConfirmationDialogs.Answer(dialog, null!, box, confirm, cancel, DateTimeOffset.UtcNow.AddMilliseconds(450));
-            Check(expired.ClosedBy == "Expired" && !expired.Confirmed && !expired.ConfirmEnabledFinal,
+            Check(expired.ClosedBy == "Expired" && !expired.Confirmed && !expired.ConfirmEnabledFinal && !box.Enabled && !confirm.Enabled,
                 "a checked but unattended native confirmation closes without authorizing anything");
+            using var stale = new Form { ShowInTaskbar = false, Opacity = 0 };
+            var opened = false;
+            stale.Shown += (_, _) => opened = true;
+            var staleAnswer = ConfirmationDialogs.Answer(stale, null!, box, confirm, cancel, DateTimeOffset.UtcNow.AddSeconds(-1));
+            Check(!opened && staleAnswer.ClosedBy == "Expired" && !staleAnswer.Confirmed,
+                "rendering that outlasts the draft cannot show a clickable window");
         }
         catch (Exception error) { textFailure = error; }
     });
@@ -504,4 +570,13 @@ static async Task<int> Park(CancellationToken token) { await Task.Delay(Timeout.
 internal sealed class SyntheticHost : IDisposable
 {
     public void Dispose() { }
+}
+
+internal sealed class DraftClock(DateTimeOffset now) : TimeProvider
+{
+    public DateTimeOffset Utc { get; set; } = now;
+    public TimeSpan Elapsed { get; set; }
+    public override DateTimeOffset GetUtcNow() => Utc;
+    public override long GetTimestamp() => Elapsed.Ticks;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 }

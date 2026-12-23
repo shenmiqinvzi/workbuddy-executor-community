@@ -34,6 +34,15 @@ test('a refusal before the hand-off is definite: same identity, correct and chec
     }
 });
 
+test('expiry calls for a fresh review without promising the previous operation ID', () => {
+    for (const code of ['DRAFT_EXPIRED', 'CATALOG_EXPIRED']) {
+        const outcome = at({ code });
+        assert.equal(outcome.receipt, false);
+        assert.match(outcome.text, /刷新来源与费率/);
+        assert.doesNotMatch(outcome.text, /已保留原任务/);
+    }
+});
+
 test('a spent plan is reported as spent, never as a refusal to retry', () => {
     const outcome = at({ code: 'PLAN_ALREADY_CONSUMED', message: 'already consumed' });
     assert.equal(outcome.consumed, true);

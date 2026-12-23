@@ -356,9 +356,8 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("review", request.Parameters);
-                        var ticket = ConfirmationTicket.Read("dispatch", draft, "dispatch");
-                        var answer = confirmations.Ask(this, ticket, value => DesktopDispatchConfirmation.Show(this, draft, value));
-                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未派工，可返回继续核对约定。");
+                        var answer = DesktopDraftConfirmation.Ask(this, confirmations, request.Action, draft,
+                            (ticket, expiresAt) => DesktopDispatchConfirmation.Show(this, draft, ticket, expiresAt));
                         // The identity the window just showed travels back with the commit, so the
                         // gateway binds this dispatch to this confirmation instead of to the digest.
                         using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
@@ -373,9 +372,8 @@ internal sealed class WorkbenchWindow : Form
                     try
                     {
                         var draft = await commands.CallAsync("control_review", request.Parameters);
-                        var ticket = ConfirmationTicket.Read("control", draft, "control");
-                        var answer = confirmations.Ask(this, ticket, value => DesktopControlConfirmation.Show(this, draft, value));
-                        if (!answer.Confirmed) throw new DesktopCommandError("CONFIRMATION_CANCELLED", "尚未执行操作，可返回继续核对。");
+                        var answer = DesktopDraftConfirmation.Ask(this, confirmations, request.Action, draft,
+                            (ticket, expiresAt) => DesktopControlConfirmation.Show(this, draft, ticket, expiresAt));
                         using var committed = JsonDocument.Parse(WithConfirmationId(request.Parameters, answer.Ticket.ConfirmationId));
                         result = await commands.CallAsync("control_commit", committed.RootElement);
                     }

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { desktopTimeout } from '../dispatch.mjs';
 import { treeLabel, filePatches } from '../worktrees.mjs';
 
-test('worktree request includes the human review budget without extending ordinary reads', () => {
-    assert.ok(desktopTimeout('worktree') > 300000 + 2 * 90000);
-    assert.equal(desktopTimeout('status'), 95000);
+test('allow both pipe calls and the five minute native confirmation without extending ordinary reads', () => {
+    for (const action of ['dispatch', 'control', 'isolate', 'worktree'])
+        assert.ok(desktopTimeout(action) > 300000 + 2 * 90000, action);
+    for (const action of ['status', 'control_status', 'preview', 'control_preview', 'recommend'])
+        assert.equal(desktopTimeout(action), 95000, action);
 });
 
 test('receipt wins over accepted task and unknown outcomes never imply a retry', () => {

@@ -52,6 +52,7 @@ export interface DesktopSourceView {
 }
 export interface DesktopCatalog extends DesktopCatalogSource {
   catalogId: string;
+  capabilityId?: string;
   observedAt: string;
   expiresAt: string;
   models: DesktopModel[];
@@ -280,8 +281,16 @@ export class DesktopDispatchSession {
     // projects. Session availability, source diagnostics and error prose move on their
     // own and are re-checked by preview/commit, so they stay out of the identity;
     // when they were included, a busy DSH session voided an agreement just read.
-    const catalogId = `cat-${hash({ models: models.map(model => ({ execution: model.execution, credits: model.credits, pricingVerified: model.pricingVerified, blockedReason: model.blockedReason })), policy: source.policy, requiredFreeModel: source.requiredFreeModel ?? null, requireZeroRate: source.requireZeroRate ?? null, dispatchEnabled: source.dispatchEnabled, projects: projects.map(project => ({ projectId: project.projectId, realPath: project.realPath })), projectIssues }).slice(0, 40)}`;
-    const catalog: DesktopCatalog = { ...structuredClone(source), catalogId, observedAt, expiresAt: new Date(this.now() + 300_000).toISOString(), models,
+    const capabilities = {
+      models: models.map(({ execution, credits, pricingVerified, blockedReason }) => ({ execution, credits, pricingVerified, blockedReason })),
+      policy: source.policy, requiredFreeModel: source.requiredFreeModel ?? null,
+      requireZeroRate: source.requireZeroRate ?? null, dispatchEnabled: source.dispatchEnabled,
+    };
+    // Preview updates the recent-project list. That list belongs to the full
+    // catalog, but does not change the model choices used by a recommendation.
+    const capabilityId = `cat-${hash(capabilities).slice(0, 40)}`;
+    const catalogId = `cat-${hash({ ...capabilities, projects: projects.map(({ projectId, realPath }) => ({ projectId, realPath })), projectIssues }).slice(0, 40)}`;
+    const catalog: DesktopCatalog = { ...structuredClone(source), catalogId, capabilityId, observedAt, expiresAt: new Date(this.now() + 300_000).toISOString(), models,
       sources: sourceViews(source, models),
       projects,
       projectIssues };
@@ -443,6 +452,7 @@ export class DesktopDispatchSession {
   review(draftId: string, digest: string): DesktopDraft & { confirmationId: string } {
     const draft = this.checked(draftId, digest);
     checkDesktopDraft(this.dependencies.isolationDatabase, draft);
+    this.checkOriginalProject(draft);
     const confirmation = this.confirmations.issue({ action: "dispatch", subject: draftId, digest, taskId: draft.taskId, revision: String(draft.revision) });
     return { ...structuredClone(draft), confirmationId: confirmation.confirmationId };
   }
@@ -519,6 +529,11 @@ export class DesktopDispatchSession {
     this.failures.clear();
     return receipt;
   }
+  private checkOriginalProject(draft: DesktopDraft): void {
+    const original = resolveDesktopProject(draft.isolation?.source ?? draft.workspace.realPath);
+    if (!original.ok || desktopProjectId(original.identity) !== draft.projectId)
+      fail("PROJECT_IDENTITY_CHANGED", "原项目目录已变化，请重新选择文件夹后再确认。");
+  }
   private async preflight(draft: DesktopDraft): Promise<void> {
     const current = normalizedDesktopCatalog(await this.dependencies.catalog(draft.sessionId ? [draft.sessionId] : []));
     if (!current.dispatchEnabled) fail("DISPATCH_NOT_ENABLED", "当前安装仅支持查看。派工能力需先完成网关部署核验。");
@@ -528,6 +543,7 @@ export class DesktopDispatchSession {
     if (hash(desktopWorkspace(draft.workspace.realPath)) !== hash(draft.workspace)) fail("WORKSPACE_CONFLICT", "项目目录的身份已变化，请重新选择。");
     DesktopDispatchSession.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
     checkDesktopDraft(this.dependencies.isolationDatabase, draft);
+    this.checkOriginalProject(draft);
     if (Date.parse(draft.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", "确认时间已过，请重新生成任务约定。");
   }
   receipt(requestId: string): DesktopReceipt | null {

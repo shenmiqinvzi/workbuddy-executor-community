@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DesktopDispatchSession, type DesktopCatalogSource, type DesktopCatalogDiagnostic, type DesktopDraft, type DesktopProjectRegistry, type DesktopReceipt, type DesktopSession } from "../src/desktop-dispatch.js";
+import { recommendTask } from "../src/recommendation.js";
 import { defaultModelPolicy } from "../src/collaboration.js";
 import { DesktopProjectStore, resolveDesktopProject } from "../src/desktop-projects.js";
 
@@ -61,6 +62,49 @@ test("preview reads the catalog once, dispatches nothing and only remembers the 
   const byIdentity = await f.draft({ workspace: null, projectId: remembered[0]!.projectId });
   assert.equal(byIdentity.projectId, value.projectId);
   assert.equal(f.catalogCalls, 2);
+});
+
+test("first preview updates recent projects without invalidating the recommendation, while quote drift is still refused", async t => {
+  const f = fixture(t);
+  const first = await f.session.catalog();
+  const request = { intent: { objective: "Update only the allowed files", allowedChanges: ["src/**"],
+    checks: ["Independent check of the requested behavior"], maxAttempts: 1, timeoutSeconds: 600 },
+    constraints: { selection: first.models[0]!.execution } };
+  const initial = recommendTask(request, first, Date.now());
+  const previous = { digest: initial.digest, catalogId: initial.catalog.catalogId, policyVersion: initial.policy.version,
+    selection: initial.recommended?.selection ?? null };
+  const value = f.session.preview({ catalogId: first.catalogId, modelKey: first.models[0]!.key, workspace: f.project, ...f.terms() });
+  const next = await f.session.catalog();
+  assert.equal(first.projects.length, 0);
+  assert.equal(next.projects[0]!.projectId, value.projectId);
+  assert.notEqual(first.catalogId, next.catalogId);
+  const second = recommendTask({ ...request, previous }, next, Date.now());
+  assert.equal(second.drift?.blockedForDispatch, false);
+  assert.equal(f.session.review(value.draftId, value.digest).digest, value.digest);
+  const other = recommendTask({ ...request, previous, constraints: { selection: dshModel.execution } }, next, Date.now());
+  assert.equal(other.drift?.blockedForDispatch, true);
+  assert.ok(other.drift?.codes.includes("selection_changed"));
+  const edited = recommendTask({ ...request, previous, intent: { ...request.intent, allowedChanges: ["tests/**"] } }, next, Date.now());
+  assert.equal(edited.drift?.blockedForDispatch, true);
+  assert.ok(edited.drift?.codes.includes("snapshot_changed"));
+  f.source.models[0] = { ...first.models[0]!, credits: "x0.50" };
+  const changed = recommendTask({ ...request, previous }, await f.session.catalog(), Date.now());
+  assert.equal(changed.drift?.blockedForDispatch, true);
+  assert.ok(changed.drift?.codes.includes("catalog_changed"));
+  f.source.policy.version = "policy-changed";
+  const policy = recommendTask({ ...request, previous }, await f.session.catalog(), Date.now());
+  assert.ok(policy.drift?.codes.includes("policy_changed"));
+  assert.equal(f.enqueued, 0);
+});
+
+test("an original project replaced after preview cannot open confirmation or reach dispatch", async t => {
+  const f = fixture(t), value = await f.draft();
+  const ticket = f.session.review(value.draftId, value.digest);
+  fs.renameSync(f.project, path.join(f.dir,"old-project"));
+  fs.mkdirSync(f.project);
+  assert.throws(() => f.session.review(value.draftId, value.digest), hasCode("PROJECT_IDENTITY_CHANGED"));
+  await assert.rejects(f.session.commit(value.draftId, value.digest, ticket.confirmationId), hasCode("WORKSPACE_CONFLICT"));
+  assert.equal(f.enqueued, 0);
 });
 
 test("an unknown project row, a replaced directory and two selections are refused by name", async t => {

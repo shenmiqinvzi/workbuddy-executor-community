@@ -25,6 +25,9 @@ async function fixture() {
     "src/persistent-service.ts": "export {};\n",
     "src/service-cli.ts": "export {};\n",
     "src/native-desktop-trigger.ts": "export {};\n",
+    "src/native-windows-layout.ts": "export {};\n",
+    "dist/native-windows-layout.js": "export {};\n",
+    "dist/native-windows-layout.d.ts": "export {};\n",
     "dist/server.js": "export {};\n",
     "dist/desktop-worker-cli.js": "export {};\n",
     "dist/persistent-service.js": "export {};\n",
@@ -141,6 +144,7 @@ test("release archive uses a file allowlist and hashes every included file", asy
     assert.ok(selected.includes("scripts/resource-source-acceptance.mjs"), "the read-only real-source acceptance tool must ship with the gateway");
     assert.ok(selected.includes("bin/workbuddy-worker"));
     assert.ok(selected.includes("dist/desktop-worker-cli.js"));
+    assert.ok(selected.includes("dist/native-windows-layout.js"));
     for (const filename of ["bin/workbuddy-service", "dist/persistent-service.js", "dist/service-cli.js", "dist/native-desktop-trigger.js"]) assert.ok(selected.includes(filename));
     assert.ok(selected.includes("docs/QUEUE_WORKER.md"));
     for (const name of ["bin/agent-hub", "bin/agent-hub-mcp", "docs/AGENT_HUB.md", "src/platform/engine.ts", "dist/platform/cli.js", "dist/platform/ui.js"]) assert.ok(selected.includes(name), name);

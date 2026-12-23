@@ -289,3 +289,31 @@ test("a later read of the same catalog keeps the digest so confirmation sees no 
   const changed = run({ intent: bigIntent, previous }, catalog({ observedAt: AT(0), expiresAt: AT(300_000), models: [free, paid, mystery] }));
   assert.equal(changed.drift?.blockedForDispatch, true, "real term changes are still refused before dispatch");
 });
+
+test("quota freshness can reorder the list without changing an explicit selection", () => {
+  const other = model({execution: selection({modelId: "model-b"})});
+  const snapshot = catalog({ models: [free, other], sources: [source([free, other])] });
+  const request = { intent: bigIntent, constraints: { selection: free.execution } };
+  const resources = [reference(other.execution)];
+  const shown = run({ ...request, resources }, snapshot);
+  const previous = { digest: shown.digest, catalogId: shown.catalog.catalogId, policyVersion: shown.policy.version, selection: shown.recommended!.selection };
+  const confirmed = run({ ...request, previous }, snapshot);
+  assert.deepEqual(shown.candidates.map(item => item.selection.modelId), ["model-b", "model-a"]);
+  assert.deepEqual(confirmed.candidates.map(item => item.selection.modelId), ["model-a", "model-b"]);
+  assert.deepEqual(confirmed.recommended!.selection, free.execution);
+  assert.equal(confirmed.drift?.blockedForDispatch, false);
+
+  const ranked = run({ intent: bigIntent, resources }, snapshot);
+  const changed = run({ intent: bigIntent, previous: { ...previous, digest: ranked.digest, selection: ranked.recommended!.selection } }, snapshot);
+  assert.ok(changed.drift?.blockedForDispatch);
+  assert.ok(changed.drift.codes.includes("selection_changed"));
+});
+
+test("recommendation includes the entire desktop command check and its final argument", () => {
+  const row = JSON.stringify({ executable: "C:/tools/node.exe", cwd: "C:/workspace", timeoutSeconds: 30,
+    inputs: ["verify.cjs"], args: ["verify.cjs", "a".repeat(450), "first"] });
+  const original = run({ intent: { ...smallIntent, checks: [row] } });
+  const edited = run({ intent: { ...smallIntent, checks: [row.replace("first", "last")] } });
+  assert.notEqual(original.digest, edited.digest);
+  assert.throws(() => run({ intent: { ...smallIntent, checks: ["a".repeat(2001)] } }), /oversized/);
+});
