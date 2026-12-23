@@ -51,6 +51,23 @@ async function value(url: string) {
   return body.value;
 }
 
+for (const id of [".", ".."]) {
+  test("read-only panel resolves dot-only MCP task ID " + id, async t => {
+    const { trees, root, db } = fixture(t);
+    const { workspace } = trees.prepare(id, root);
+    await withPanel(db, async url => {
+      const detail = url + "?taskId=" + id;
+      const row = await value(detail);
+      assert.equal(row.taskId, id);
+      assert.equal(row.workspace, workspace);
+      assert.equal((await fetch(detail + "&taskId=other")).status, 400);
+      assert.equal((await fetch(url + "/other?taskId=" + id)).status, 400);
+      assert.equal((await fetch(detail, { method: "POST" })).status, 405);
+      assert.equal((await value(url)).items.length, 1);
+    });
+  });
+}
+
 test("worktree panel survives restart and follows a decision without a task revision change", async t => {
   const f = await reviewFixture(t, "workbuddy", { isolated: true });
   await f.finish(true, undefined, () => {

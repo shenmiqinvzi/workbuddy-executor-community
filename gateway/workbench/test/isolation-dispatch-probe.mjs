@@ -44,8 +44,9 @@ function scenario(mode) {
           if (input.previous && data.checking) return data.checking.promise.then(() => reply);
           return reply;
         }
+        case 'catalog_refresh':
         case 'catalog':
-          data.catalogId = 'catalog-' + inputs('catalog').length;
+          data.catalogId = 'catalog-' + (inputs('catalog').length + inputs('catalog_refresh').length);
           return success({ catalogId: data.catalogId, models, sessions, dispatchEnabled: true, errors: [],
             policy: { version: 'policy', maxAttempts: 3, maxTimeoutSeconds: 3600 } });
         case 'isolate':
@@ -178,6 +179,7 @@ async function exercise({ click, send, evaluate, wait, errors }, url, data, out,
     await click('#prepare-isolation');
     await wait('document.querySelector("#preview-task")?.disabled === false');
     for (const input of inputs('isolate')) assert.deepEqual(input, identity);
+    assert.deepEqual(inputs('catalog_refresh'), [], '进入工作台和准备隔离目录都不会主动连接');
     if (sessionId) assert.ok(inputs('catalog').length >= 2, '创建 DSH 会话后应复读目录');
     const editor = await evaluate('document.querySelector("#task-compose").innerText');
     assert.ok(editor.includes(workspace) && editor.includes(base), '隔离准备应展示目标和基线');
@@ -206,10 +208,11 @@ async function exercise({ click, send, evaluate, wait, errors }, url, data, out,
       const session = data.sessions.find(item => item.sessionId === sessionId);
       for (const update of [{ workspace: source }, { workspace, running: true }, { running: false, busy: true }, { busy: false }]) {
         Object.assign(session, update);
-        const previous = inputs('catalog').length;
+        const previous = inputs('catalog_refresh').length;
         await click('#refresh-models');
         await wait('document.querySelector("#refresh-models")?.disabled === false');
-        assert.equal(inputs('catalog').length, previous + 1);
+        assert.equal(inputs('catalog_refresh').length, previous + 1);
+        assert.deepEqual(inputs('catalog_refresh').at(-1), {});
         const invalid = session.workspace !== workspace || session.running === true || session.busy;
         assert.equal(await previewDisabled(), invalid, '专属会话跨目录或忙碌时应暂停核对');
         assert.equal(await evaluate(control('session') + '.value'), invalid ? '' : sessionId);

@@ -19,6 +19,12 @@ export interface WorkbuddyModelReading {
   models: Array<{ id: string; credits?: unknown }>;
 }
 
+// Only this specific diagnosis permits an explicit desktop refresh to attach
+// to an already running renderer. A failed ownership check is never retried.
+export class WorkbuddyBridgeUnavailable extends Error {
+  constructor() { super("The WorkBuddy renderer bridge is not ready; no model catalog was read and nothing was started."); }
+}
+
 export interface ReadOnlyCatalogOptions {
   /** Test seam: production resolves the persistent-service registration itself. */
   resolveEndpoint?: (config: Config) => { bound: Config; cdpPort: number };
@@ -39,7 +45,7 @@ export async function readOnlyWorkbuddyCatalog(config: Config, options: ReadOnly
   const observer = (options.createObserver ?? ((target: Config, port: number) => new NativeDesktopRpcTrigger(target, port, false)))(bound, cdpPort);
   try {
     const diagnosis = await observer.diagnoseReadOnly();
-    if (!diagnosis.bridgeReady) throw new Error("The WorkBuddy renderer bridge is not ready; no model catalog was read and nothing was started.");
+    if (!diagnosis.bridgeReady) throw new WorkbuddyBridgeUnavailable();
     return { models: (diagnosis.models ?? []).map((model) => ({ id: model.id, credits: model.credits })) };
   } finally {
     observer.close();

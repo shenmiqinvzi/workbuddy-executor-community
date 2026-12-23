@@ -5,6 +5,17 @@ import { validateProjectTemplate, type ProjectTemplate } from "../src/project-te
 
 const NOW = new Date("2026-11-07T09:00:00.000Z");
 
+test("manual refresh is a parameterless private action and does not change how later catalog reads run", async () => {
+  const calls: string[] = [];
+  const handle = desktopCommandHandler({ catalog: async (mode = "read") => { calls.push(mode); return {}; } });
+  await handle("catalog", {});
+  await handle("catalog_refresh", {});
+  await assert.rejects(handle("catalog_refresh", { model: "forged" }));
+  await assert.rejects(handle("catalog", { mode: "refresh" }));
+  await handle("catalog", {});
+  assert.deepEqual(calls, ["read", "refresh", "read"]);
+});
+
 function templateInput(): Record<string, unknown> {
   return {
     name: "front-end copy fix",

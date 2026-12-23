@@ -308,7 +308,11 @@ internal sealed class WorkbenchWindow : Form
         try
         {
             if (origin is null || !DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source)) throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能调用桌面操作。");
-            if (e.Request.Method == "GET") reply = new { ok = true, value = new { available = true, confirmation = "native", controls = Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1", worktrees = worktreesEnabled } };
+            if (e.Request.Method == "GET")
+            {
+                var enabled = Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1";
+                reply = new { ok = true, value = new { available = true, confirmation = "native", controls = enabled, catalogRefresh = enabled, worktrees = worktreesEnabled } };
+            }
             else
             {
                 if (!ready || commands is null) throw new DesktopCommandError("DESKTOP_NOT_READY", "本地连接尚未就绪，请稍后重试。");
@@ -325,7 +329,15 @@ internal sealed class WorkbenchWindow : Form
                 }
                 var request = DesktopControlPolicy.Decode(Encoding.UTF8.GetString(body.ToArray()));
                 JsonElement result;
-                if (request.Action == "choose_workspace")
+                if (request.Action == "catalog_refresh")
+                {
+                    if (Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") != "1")
+                        throw new DesktopCommandError("DISPATCH_NOT_ENABLED", "当前安装只允许读取已有模型目录。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能连接 WorkBuddy。");
+                    result = await commands.CallAsync(request.Action, request.Parameters);
+                }
+                else if (request.Action == "choose_workspace")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
                     using var picker = new FolderBrowserDialog { Description = "选择已有项目文件夹", UseDescriptionForTitle = true, ShowNewFolderButton = false };

@@ -1,6 +1,6 @@
 # WorkBuddy Executor 升级需求与优先级
 
-2026-12-23 · 基于 [v0.8.0](releases/v0.8.0.md) · Windows 桌面版 · 开发分支 · 按阶段记录验证结果
+2026-12-23 · 基于 [v0.8.0](releases/v0.8.0.md) · Windows 桌面版 · 按阶段记录验证结果
 
 **先让用户看清一件事。执行器交回来的代码，究竟有没有写进我的项目？** 下一轮从桌面工作台的隔离修改审查开始。沿用已完成的 [P0–P2 稳定性工作](../CHANGELOG.md)，用 U1–U3 标记新增需求。
 
@@ -69,11 +69,11 @@
 
 - 遵守[逐任务选择规则](../AGENTS.md)。新任务先展示执行器、来源、模型、推理档位和费用，由用户选择并确认。未知费用保持未知。
 - 保持单任务执行。并行派工、自动换模型、部分采纳和自动合并冲突暂缓。等整份补丁的流程稳定后，再评估拆分采纳的需求。
-- [第二台 Windows 电脑验收](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3)继续独立跟踪。本机测试、模拟数据和异机结果分开记录。
+- 验收范围为本机 Windows。分别记录自动化测试、模拟数据、真实派工和安装演练。
 
 ## 验证记录
 
-GitHub Actions 的 Windows 回归与配对检查按提交跟踪。下表中的后端通过数不含跳过项。未合并主分支，未发布新版。
+GitHub Actions 的 Windows 回归与配对检查按提交跟踪。下表中的后端通过数不含跳过项。源码合并和正式发布分别记录。
 
 | 阶段 | 回归 | 后端通过 / 跳过 / 失败 | 前端通过 | 桌面通过 | 配对 |
 | --- | --- | --- | --- | --- | --- |
@@ -81,6 +81,7 @@ GitHub Actions 的 Windows 回归与配对检查按提交跟踪。下表中的�
 | U1.2 | [9642adc](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917202) | 1777 / 14 / 0 | 183 | 190 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917349) |
 | U2 | [495420e](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341248) | 1785 / 14 / 0 | 183 | 221 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341239) |
 | U3 | [62cc592](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51305628541) | 1800 / 14 / 0 | 187 | 265 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51305628402) |
+| 实机修复 | [276b9ce](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51326574635) | 1827 / 14 / 0 | 194 | 303 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51326574668) |
 
 U3 本机另通过验收矩阵 53 场景与 HTTP 冒烟 25 步。后续结果见[开发分支检查](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions?query=branch%3Afeat%2Fdesktop-worktree-upgrades)。
 
@@ -89,7 +90,7 @@ U3 本机另通过验收矩阵 53 场景与 HTTP 冒烟 25 步。后续结果见
 - [工作树测试](../gateway/test/task-worktrees.test.ts)使用临时 Git 仓库、真实 SQLite 和合成执行器。重开只读服务看到两条已验收记录。另一连接执行与 MCP 同源的决定后，任务 revision 不变，重新读取可见清理回执。比较预览前后的原文件、Git 索引、对象列表、任务与决定，均保持不变。
 - 覆盖同名未跟踪文件、空差异、二进制、超限、非 UTF-8、无任务的目录、中断、缺表和跨域拒绝。列表只取摘要，详情按需检查。
 - [Chrome 交互探针](../gateway/workbench/test/isolation-probe.mjs)使用合成接口，在 1280、390、320 像素下核对按需读取、纯文本、回执更新、失败恢复和页面宽度。配对及解包验证覆盖网关、桌面和两份技能。
-- 本阶段没有真实派工或第二台电脑验证。历史实机记录只作背景。
+- 本阶段未执行真实派工。历史实机记录只作背景。
 
 ### U1.2 · 桌面决定与异常恢复
 
@@ -111,13 +112,20 @@ U3 本机另通过验收矩阵 53 场景与 HTTP 冒烟 25 步。后续结果见
 - DSH 选用 `wb-proxy / deepseek-v4.1-flash / max`，费率未知。首次预览登记项目后曾触发目录变化拦截，未发出任务。重新核对后实际执行一轮。独立检查通过，桌面指出 `answer.cjs` 与原项目同名未跟踪文件冲突，无采纳按钮。确认放弃后，原文件和 Git 索引的 SHA-256 保持不变。重启后读到已验收、已放弃、目录已清理。
 - WorkBuddy 本机原生选用 `deepseek-v4.1-flash`，未提供推理档位，观察费率 `x0.00`。只执行一轮。核实原生停止后独立检查，验收后预览仅新增 `answer.cjs`。确认采纳后在原项目复跑 3 项约定断言与 4 项补充断言，全部通过。新增文件与审查版本哈希一致。原检查脚本、同时含暂存及未暂存修改的文件、Git 索引和日常服务登记文件的哈希均未变。
 - 采纳时复现 Windows 会话占用空目录的 `EBUSY`。重启后仍显示「已采纳，待清理」，只提供清理操作。归档本次测试会话后等待后台自行退出，实测占用数降为零。人工确认「重试清理」后，决定时间、预览标识、写回文件的修改时间与哈希保持不变，原项目 7 项断言再次通过。第二次重启后显示「已采纳，已清理」。两份临时任务库均只有一轮尝试，两个原项目均只剩自身工作树。
-- 异机验证仍由 [Issue #3](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3) 单独跟踪。以上验收使用开发分支构建和临时配置，不代表升级了日常安装或完成了另一台 Windows 的验收。
+- 以上验收使用开发分支构建和临时配置，日常安装保持原版本。
 
 ### 实机问题修复后的本机回归
 
 - 验证 Windows 版本目录与旧式安装，覆盖无效激活记录、签名不符、端口归属不明、渲染页面路径异常、进程变化和普通关闭失败。使用模拟进程验证自动重启拒绝分支。实际端口恢复单独核验签名和模型目录。
 - 覆盖新项目登记、最后一次编辑、候选顺序变化、真实条款变化、重复提交、确认到期和独立通知目录。指定范围的后端测试通过 279 项，另跳过 6 项平台专用测试。前端通过 194 项，桌面通过 303 项，验收矩阵通过 53 场景，HTTP 冒烟通过 25 步。
 - Chrome 合成交互覆盖 1280、390、320 像素共 24 组。网关 913 个文件、桌面包 922 个文件完成配对与解包校验。两个技能包解包后与来源逐项比对。包名沿用开发基线版本，未发布。
+
+### 合并评审补充
+
+- 已取消额外设备验收任务，保留本机真实派工、隔离演练和 CI 的独立证据。
+- 评审发现 WorkBuddy 重启后模型目录可能无法恢复。受控桌面仅在用户主动刷新、允许派工且应用身份已核验时尝试重新连接，不会启动程序、选择模型或派工。冷启动缺少桥接的情况用合成环境复验，前述真实模型任务未重复执行。
+- 使用临时 Git 和 SQLite 复验历史 MCP 的点号任务编号，详情请求能定位原目录。重复参数、冲突参数及写请求均被拒绝。
+- 在本机 WebView2 专用窗口手动刷新已连接的 WorkBuddy 目录，仍需手选模型，未出现派工确认，临时任务库保持为空。模拟延迟回调越过确认期限后，按钮保持禁用，过期结果不能提交。前端 195 项通过，桌面 307 项连续三轮通过。网关和桌面包重新配对、解包核验通过。
 
 ### U3 · 表单与模板验证
 

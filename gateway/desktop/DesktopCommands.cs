@@ -312,6 +312,11 @@ internal static class ConfirmationDialogs
         var remaining = expiresAt - DateTimeOffset.UtcNow;
         var timedOut = false;
         bool Expired() => timedOut || expiresAt.HasValue && (DateTimeOffset.UtcNow >= expiresAt || Stopwatch.GetElapsedTime(started) >= remaining);
+        void DisableExpiredControls()
+        {
+            consent.Enabled = false;
+            confirm.Enabled = false;
+        }
         if (timer is not null)
         {
             void CheckExpiry(object? sender, EventArgs args)
@@ -319,8 +324,7 @@ internal static class ConfirmationDialogs
                 if (!Expired()) return;
                 timedOut = true;
                 timer.Stop();
-                consent.Enabled = false;
-                confirm.Enabled = false;
+                DisableExpiredControls();
                 dialog.DialogResult = DialogResult.Cancel;
             }
             // Rendering a large agreement can consume the remaining time.
@@ -332,7 +336,14 @@ internal static class ConfirmationDialogs
             timer.Start();
         }
         var result = dialog.ShowDialog(owner);
-        if (Expired()) return new DialogAnswer(false, consentInitial, consent.Checked, confirmInitial, false, "Expired");
+        if (Expired())
+        {
+            // A queued Shown or click handler can finish after CheckExpiry,
+            // or the deadline may pass before the next timer tick. Reassert
+            // the disabled state before recording the final control values.
+            DisableExpiredControls();
+            return new DialogAnswer(false, consentInitial, consent.Checked, confirmInitial, confirm.Enabled, "Expired");
+        }
         // The window is closed but not yet disposed, so the final control state is still readable.
         return new DialogAnswer(result == DialogResult.OK, consentInitial, consent.Checked, confirmInitial, confirm.Enabled, closedFromButton ? "Confirmed" : closedBy);
     }

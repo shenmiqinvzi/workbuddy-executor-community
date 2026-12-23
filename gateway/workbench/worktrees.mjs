@@ -1,6 +1,10 @@
 import { formatTime } from './model.mjs';
 
 const route = '/workbench/v1/panel/worktrees';
+export function worktreeDetailPath(id) {
+    // Browsers resolve dot-only path segments before sending the request.
+    return id === '.' || id === '..' ? route + '?taskId=' + id : route + '/' + encodeURIComponent(id);
+}
 const kinds = { added: '新增', modified: '修改', deleted: '删除' };
 const blockers = {
     SOURCE_HEAD_CHANGED: '原项目分支或提交已改变，请核对基线。',
@@ -202,7 +206,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         const api = source(), request = detailRequest = new AbortController();
         frame(h('p', { role: 'status' }, '正在核对隔离目录与处理回执…'));
         try {
-            const body = await api.read(route + '/' + encodeURIComponent(id), request.signal, 90000);
+            const body = await api.read(worktreeDetailPath(id), request.signal, 90000);
             if (request.signal.aborted || api !== source() || !dialog.open) return;
             if (!body.ok || body.value?.taskId !== id) throw body.error;
             if (body.value.receipt || manual) uncertain.delete(id);

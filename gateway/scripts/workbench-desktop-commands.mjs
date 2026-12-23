@@ -17,6 +17,7 @@ export function desktopProductivityCommands(runtime) {
 export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null) {
     return async (method, parameters) => {
         if (method === 'catalog') { desktopExact(parameters, []); return session.catalog(); }
+        if (method === 'catalog_refresh') { desktopExact(parameters, []); return session.catalog('refresh'); }
         if (method === 'recommend') {
             // An explanation of the catalog the page can already read: no model
             // call, no attempt, and no write to the task store.

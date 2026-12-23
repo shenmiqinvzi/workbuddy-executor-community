@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { desktopTimeout } from '../dispatch.mjs';
-import { treeLabel, filePatches } from '../worktrees.mjs';
+import { treeLabel, filePatches, worktreeDetailPath } from '../worktrees.mjs';
+
+test('MCP dot identifiers survive browser URL normalization and remain distinct from literal escapes', () => {
+    const route = '/workbench/v1/panel/worktrees';
+    for (const id of ['.', '..']) {
+        const url = new URL(worktreeDetailPath(id), 'http://127.0.0.1');
+        assert.equal(url.pathname, route);
+        assert.equal(url.searchParams.get('taskId'), id);
+    }
+    assert.equal(worktreeDetailPath('%2E'), route + '/%252E');
+    assert.equal(worktreeDetailPath('a/b'), route + '/a%2Fb');
+});
 
 test('allow both pipe calls and the five minute native confirmation without extending ordinary reads', () => {
     for (const action of ['dispatch', 'control', 'isolate', 'worktree'])

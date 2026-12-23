@@ -110,7 +110,7 @@ async function serve(data) {
     if (pathname === '/workbench/v1/panel/tasks') return json(await demo.list());
     if (pathname.startsWith('/workbench/v1/panel/tasks/')) return json(await demo.task(pathname.split('/').at(-1)));
     if (pathname === '/workbench/desktop/capabilities')
-      return json({ ok: true, value: { available: data.desktop, controls: false, worktrees: data.desktop } });
+      return json({ ok: true, value: { available: data.desktop, controls: false, worktrees: data.desktop, catalogRefresh: data.desktop } });
     if (pathname === '/workbench/v1/embed') return json({ ok: true, value: { panel: null } });
     if (pathname === endpoint) {
       if (data.unavailable) return json({ ok: false, error: { code: 'READ_FAILED', message: '隔离记录读取失败' } }, 503);

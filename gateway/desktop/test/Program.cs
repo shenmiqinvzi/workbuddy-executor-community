@@ -78,6 +78,9 @@ Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog\",\"parameters\":{
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"dispatch\",\"parameters\":{\"model\":\"different\"}}"), "dispatch body cannot replace reviewed terms");
 Reject(()=>DesktopControlPolicy.Decode(new string('x',65537)), "native request has a byte bound");
 Check(DesktopControlPolicy.Decode("{\"action\":\"catalog\",\"parameters\":{}}").Action=="catalog", "catalog action remains explicit");
+Check(DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{}}").Action=="catalog_refresh", "explicit refresh stays separate from a catalog read");
+Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{\"model\":\"unexpected\"}}"), "refresh cannot select a model");
+Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"catalog_refresh\",\"parameters\":{\"cdpPort\":9999}}"), "refresh cannot redirect the native connection");
 Check(DesktopControlPolicy.SupportsWorktrees(JsonSerializer.SerializeToElement(new { worktrees = true })), "new host advertises worktree confirmations");
 foreach (var frame in new[] { "{}", "{\"worktrees\":false}", "{\"worktrees\":\"true\"}" })
     Check(!DesktopControlPolicy.SupportsWorktrees(JsonDocument.Parse(frame).RootElement), "missing, disabled or invalid host capability stays read-only");
@@ -451,6 +454,24 @@ try
             var staleAnswer = ConfirmationDialogs.Answer(stale, null!, box, confirm, cancel, DateTimeOffset.UtcNow.AddSeconds(-1));
             Check(!opened && staleAnswer.ClosedBy == "Expired" && !staleAnswer.Confirmed,
                 "rendering that outlasts the draft cannot show a clickable window");
+            // Delay the Shown callback across the deadline. It trips the
+            // checkbox expiry handler synchronously, then reenables the button
+            // before the modal loop can run its next timer tick.
+            using var lateDialog = new Form { ShowInTaskbar = false, Opacity = 0 };
+            using var lateConsent = new CheckBox();
+            using var lateConfirm = new Button { Enabled = false };
+            using var lateCancel = new Button();
+            lateDialog.Controls.AddRange([lateConsent, lateConfirm, lateCancel]);
+            lateDialog.Shown += (_, _) =>
+            {
+                Thread.Sleep(300);
+                lateConsent.Checked = true;
+                lateConfirm.Enabled = true;
+                lateDialog.DialogResult = DialogResult.OK;
+            };
+            var lateResult = ConfirmationDialogs.Answer(lateDialog, null!, lateConsent, lateConfirm, lateCancel, DateTimeOffset.UtcNow.AddMilliseconds(200));
+            Check(lateResult.ClosedBy == "Expired" && !lateResult.Confirmed && !lateResult.ConfirmEnabledFinal
+                && !lateConsent.Enabled && !lateConfirm.Enabled, "late callback cannot re-enable a timed out confirmation");
         }
         catch (Exception error) { textFailure = error; }
     });

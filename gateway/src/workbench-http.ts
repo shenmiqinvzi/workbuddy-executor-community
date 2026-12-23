@@ -463,10 +463,14 @@ export class WorkbenchHttpServer {
       }
       const trees = /^\/workbench\/v1\/panel\/worktrees(?:\/([^/]+))?$/.exec(pathname);
       if (trees) {
-        if (url.search) {
-          this.refuse(response, 400, "INVALID_WORKTREE_QUERY", "Worktree reads take no query parameters."); return;
-        }
+        // A dot segment is removed by the URL parser, even as %2E. Only
+        // these two literal MCP identifiers need a non-path representation.
         let taskId: string | undefined;
+        if (!trees[1] && (url.search === "?taskId=." || url.search === "?taskId=..")) {
+          taskId = url.searchParams.get("taskId")!;
+        } else if (url.search) {
+          this.refuse(response, 400, "INVALID_WORKTREE_QUERY", "Use the worktree path or a single literal dot-only task ID."); return;
+        }
         if (trees[1]) {
           try { taskId = decodeURIComponent(trees[1]); } catch { /* rejected below */ }
           if (!taskId || taskId.length > 200 || /[\u0000-\u001f]/.test(taskId)) {

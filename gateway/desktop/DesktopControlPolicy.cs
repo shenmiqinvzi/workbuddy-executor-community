@@ -29,7 +29,7 @@ internal static class DesktopControlPolicy
         var action = root.GetProperty("action").GetString();
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
-            or "recommend" or "worktree" or "isolate" or "productivity_template_load"))
+            or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
@@ -67,7 +67,7 @@ internal static class DesktopControlPolicy
                 || !IsFingerprint(preview.GetString()))
                 throw new ArgumentException("A task, decision and original preview are required.");
         }
-        if (action is "catalog" or "choose_workspace" or "latest" && parameters.EnumerateObject().Any()) throw new ArgumentException("Action has no parameters.");
+        if (action is "catalog" or "catalog_refresh" or "choose_workspace" or "latest" && parameters.EnumerateObject().Any()) throw new ArgumentException("Action has no parameters.");
         if (action is "productivity_notifications" && parameters.EnumerateObject().Any()) throw new ArgumentException("Action has no parameters.");
         if (action == "productivity_catalog")
         {

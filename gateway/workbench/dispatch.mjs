@@ -75,7 +75,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     const open = el('button', { type: 'button', class: 'button dispatch-primary', id: 'new-task', disabled: true, title: '在独立桌面应用中准备任务' }, '新建任务');
     heading.prepend(open);
     let activeTemplate = null, checkEditor;
-    let supportsIsolation = false, isolation = null, originalChecks = '', isolationError = '';
+    let supportsIsolation = false, supportsRefresh = false, isolation = null, originalChecks = '', isolationError = '';
     let available = false, catalog, draft, busy = false, timer, stage = 'edit', polls = 0, receiptSignature = '', catalogGeneration = 0, catalogLoading = false, editorGeneration = 0;
     /** The chosen remembered identity, the agreement being revised and the one
      * agreement already dispatched. All three survive a catalog refresh so a
@@ -266,7 +266,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             field('title', '任务名称', el('input', { required: true, maxLength: 200, placeholder: '为这次交付起一个明确的名字' })),
             field('objective', '任务目标', el('textarea', { required: true, rows: 4, maxLength: 8000, placeholder: '说明要完成什么，以及完成后应有的行为。' }))),
             el('fieldset', {}, el('legend', {}, '执行选择'), recommendationPanel, el('div', { class: 'dispatch-inline' }, source, model), effort, session,
-                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), prepare, el('button', { class: 'text-button', id: 'refresh-models', type: 'button', onclick: loadCatalog }, '刷新来源与费率'), el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
+                el('p', {id:'choice-rate',class:'dispatch-rate',role:'status'},'请选择完整模型'), prepare,
+                el('button', { class: 'text-button', id: 'refresh-models', type: 'button',
+                    onclick: event => loadCatalog(event.isTrusted === true && supportsRefresh && catalog?.dispatchEnabled === true && !isDemo()) }, '刷新来源与费率'),
+                el('div', { id: 'catalog-notices', class: 'dispatch-hint' })),
             el('fieldset', {}, el('legend', {}, '修改范围与验收'),
                 field('allowedChanges', '允许修改的文件或目录（每行一项）', el('textarea', { rows: 3, placeholder: 'src/example.ts\nsrc/components/**' }), '留空表示只读。填写精确文件或 directory/**，不自动扩大范围。'),
                 checkEditor.host,
@@ -351,12 +354,12 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         content.replaceChildren(form); resetSelects(); if (catalog) populateCatalog();
     }
     function resetSelects() { for (const [name, label] of [['source','请选择执行来源'],['model','请先选择来源'],['effort','请先选择模型'],['session','请选择已有会话']]) { controls[name].replaceChildren(option('',label)); controls[name].disabled = true; } }
-    async function loadCatalog() {
+    async function loadCatalog(manualRefresh = false) {
         if (busy) return;
         const generation=++catalogGeneration; busy = true; catalogLoading=true; sourceChanged(); document.getElementById('preview-task').disabled = true;
         const refresh = document.getElementById('refresh-models'); refresh.disabled = true; showNotice('正在读取可用来源与费率…');
         try {
-            const result = await desktopRequest('catalog'); if(generation!==catalogGeneration||panel.hidden)return;
+            const result = await desktopRequest(manualRefresh ? 'catalog_refresh' : 'catalog'); if(generation!==catalogGeneration||panel.hidden)return;
             const previous={source:controls.source.value,model:controls.model.value,effort:controls.effort.value,session:controls.session.value,workspace:controls.workspace.value};
             catalog=result;populateCatalog();
             const exists=(control,value)=>value&&[...control.options].some(item=>item.value===value&&!item.disabled);
@@ -742,6 +745,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const response=await fetch('/workbench/desktop/capabilities',{method:'GET',signal:AbortSignal.timeout(5000)});
         const result=await response.json();available=response.ok&&result.ok===true&&result.value?.available===true;
         supportsIsolation = available && result.value.worktrees === true;
+        supportsRefresh = available && result.value.catalogRefresh === true;
         if(available){const badge=document.querySelector('.readonly-top');if(badge)badge.lastChild.textContent='任务记录只读';}
     }catch{available=false;}
     sourceChanged();

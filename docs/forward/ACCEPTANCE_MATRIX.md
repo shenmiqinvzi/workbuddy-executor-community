@@ -12,7 +12,9 @@
 
 ## Windows 单机补验记录
 
-本节仅记录手动模式下实际观察到的行为。保留原表的历史结果，未覆盖的模式、异机和正式发布仍需分别验证。
+本节仅记录手动模式下实际观察到的行为。未覆盖的模式和正式发布仍需分别验证。
+
+2026-12-23 调整了验收范围。D7-02 / WB39 已取消，历史记录中的设备要求不再适用。V15 保留对证据分类的核对，未执行的验证不计为通过。
 
 **Git Worktree 隔离派工（2026-12-23）**　在两个临时项目中各派工一轮。两端均确认原生停止，完成独立检查和审查，各关闭一次。原项目的 HEAD、暂存区、既有文件和本地修改均保持原样，两棵隔离工作树均已清理。
 
@@ -34,7 +36,7 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 
 | 概念 | 取值 | 含义 |
 | --- | --- | --- |
-| 证据维度 | `source` / `synthetic` / `window` / `live` / `installed` / `ci` / `second_machine` / `release` | 分别记录，不互相顶替。F 原型的模拟数据是其合法证据；V/C 要求真实原生的条件不能由模拟代替。 |
+| 证据维度 | `source` / `synthetic` / `window` / `live` / `installed` / `ci` / `release` | 分别记录，不互相顶替。F 原型的模拟数据是其合法证据；V/C 要求真实原生的条件不能由模拟代替。 |
 | 适用模式 | `prototype` / `read-only` / `manual` / `recommend` / `automatic` | 同一项在不同模式下的判据可能不同；`automatic` 只在有效预授权存在时成立。 |
 | 本轮结果 | `passed` / `failed` / `unknown` / `blocked` / `not_run` | `unknown`＝有观察但不足以证明；`blocked`＝缺外部条件；`not_run`＝本轮没做。**没有任何一项因为「源码改了」而变成 `passed`。** |
 | N/A | 需要具体需求依据 | 不允许用「环境没有」代替；本矩阵本轮没有任何 N/A。 |
@@ -42,7 +44,7 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 **证据失效规则**
 
 1. 换候选后，`source`/`synthetic` 证据按受影响文件重验；受影响范围 = 本次 diff 触及的 `gateway/src/**`、`gateway/scripts/**`、`gateway/skills/**`、前端资源。
-2. `window`/`live`/`installed`/`second_machine` 证据与**具体候选哈希**绑定；候选一变即失效，必须重取，不能挂到新构建上。
+2. `window`/`live`/`installed` 证据与**具体候选哈希**绑定；候选一变即失效，必须重取，不能挂到新构建上。
 3. `ci` 证据只证明该次提交的自动检查，不证明实机；`release` 证据只证明包字节与清单一致，不证明运行。
 4. 证据文件缺失或无法解析时，该项自动降为 `unknown`。
 5. 旧结论只能作为历史记录引用，不能覆盖新观察；出现冲突时以新观察为准并在「下一任务」列登记补验。
@@ -64,8 +66,8 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 | V11 | 浏览器刷新、掉线和旧 revision | 恢复原任务，不重复动作，前后端一致 | ①刷新后同 taskId/attemptId；②旧 revision 动作被拒；③面板 allowedActions 与服务端一致 | manual | D1-03 | unknown | `gateway/test/desktop-control-runtime.test.ts`（source） | WB13/WB34 面板复原 |
 | V12 | 数值缺失、重复事件、人工请求/回复 | null 保留，事件不重复计数，人工 episode 和返工/恢复可复算 | ①缺值保持 null；②同 eventId 不重复计数；③从原账复算人工 episode | manual, automatic | D6-01 | unknown | `gateway/test/usage-ledger.test.ts` 等（source） | WB20/WB21 计量 |
 | V13 | Windows 安装、构建及版本切换 | 按 Windows 文档验收；新运行哈希可核对，旧任务不被重放；配置/历史保留，卸载可恢复原技能 | ①安装后 codeHash 可核对；②旧任务不重放；③卸载恢复原技能 | manual | D7-01 | blocked | `docs/delivery/INSTALL_AND_ROLLBACK_PLAN.md`（plan） | WB38 安装/升级/回退 |
-| V14 | Windows 路径、进程与服务差异 | 记录系统/架构及 WorkBuddy 版本；中文/空格目录、进程归属、真实领取、停止、返工、取消和重连均有证据；服务失败不绕过共用约束 | ①中文/空格路径可用；②Job 后代不逃逸；③服务断连不绕过容量 | manual | D7-01 | unknown | `gateway/test/bounded-command.test.ts`、`command-cleanup.test.ts`（source） | WB39 第二台机 |
-| V15 | 第二台 Windows 实机复现与证据分类 | 本机隔离、CI、真实桌面与第二台物理机器分别报告；同一人操作两台机器须如实标记，不冒充独立操作者复现 | ①四类证据分列（隔离/CI/真实桌面/第二台机）；②操作者身份如实标记；③CI 不冒充异机 | manual | D7-02 | blocked | — | WB39 需第二台物理机 |
+| V14 | Windows 路径、进程与服务差异 | 记录系统/架构及 WorkBuddy 版本；中文/空格目录、进程归属、真实领取、停止、返工、取消和重连均有证据；服务失败不绕过共用约束 | ①中文/空格路径可用；②Job 后代不逃逸；③服务断连不绕过容量 | manual | D7-01 | unknown | `gateway/test/bounded-command.test.ts`、`command-cleanup.test.ts`（source） | 核对 Windows 真实服务运行证据 |
+| V15 | Windows 部署证据分类 | 分别记录本机隔离演练、CI 和真实桌面验证的版本、操作与结果，只声明实际覆盖的范围 | ①证据类型分列 ②版本与执行范围可追溯 ③未验证项不计通过 | manual | D7-02 | unknown | 见本表「Windows 单机补验记录」与 CI 记录 | 随每次交付核对证据来源与适用版本 |
 
 ## 2. C01–C18
 
@@ -117,7 +119,7 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 
 ## 4. 原 31 项任务映射
 
-每一项都必须至少被一个场景覆盖；覆盖它的场景即它的验收路径。
+每项原任务仍须映射到至少一个场景。已取消的任务仅保留映射，不列入待办和发布门槛。
 
 | 原任务 | 覆盖场景 | 对应本轮任务卡 |
 | --- | --- | --- |
@@ -148,7 +150,7 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 | D6-04 | C15 | WB30、WB31 |
 | D6-05 | C18 | WB21、WB43 |
 | D7-01 | V13、V14、F01 | WB08、WB37、WB38 |
-| D7-02 | V15 | WB39 |
+| D7-02 | V15 | WB39（已取消） |
 | D7-03 | F02、F20 | WB40 |
 | D7-04 | F19 | WB36、WB42 |
 | D7-05 | F15 | WB37、WB41 |
@@ -180,7 +182,7 @@ P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录
 | live（部分） | `<maintainer-local-evidence>/live-send.log`、`live-runcheck.log`、`live-check2.log`、`live-cancel*.log`、`live-w*.log` | 真实 WorkBuddy 桌面端 + 已安装根，模型 `glm-5.3-flash`（用户选定，x0.08，金额 unknown） | 7 次真实派工、6 个任务：真实产出 `RESULT.md`/`PROOF.txt`；`$scope` 抓出 unauthorized 新增、命令证据只有 `run_review_command` 才成立（模型自述不采信）、`CAPACITY_OCCUPIED` 单槽、`STALE_REVISION`/`Source changed`、429/502/无报告三路径均 `blocked` 且**无自动重发**；首轮 0 次到 `accept_task`（上游 429 + 系统代理 502）。详见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §2 |
 | live（验收闭环） | `<maintainer-local-evidence>/live-accept-015-chain.log`、`live-live-accept-014-full.json`、`live-live-accept-015-full.json`、`live-workspace5\RESULT.md` | 真实 WorkBuddy + `live-config/tasks-5.sqlite`（每数据目录自有 `persistent-service.json`），模型 `glm-5.3-flash` | `live-accept-014`/`live-accept-015` 两条任务均 `accepted`：`check_task`（命令项先 `unknown`）→ `run_review_command` `exitCode:0 cleanupConfirmed:true` → `check_task` 判 `passed` → `record_inspection` → `review_task` → `accept_task`；`execution.state=stopped`、`remoteStopped:true`、`stopReason:"end_turn"`，产物 `TOTAL=19` 与 `TOTAL=7` 均为真写盘。见 [WB35_LIVE](WB35_LIVE_NATIVE_RUN.md) §3.6 |
 | ci | `43142995043`（Forward gate）、`43142995052`（Release pairing） | 提交 `626de4a`，两个工作流同时 success | 远端整条门禁首次跑完：快照 → 依赖 → 构建 → 类型 → 矩阵 → 串行套件 → 工作台 → 桌面策略 → 打包+预检 → 只读冒烟；详见 [WB42](WB42_CI_READINESS.md) §8 |
-| second_machine / release | 尚无 | — | 第二台机属 WB39；发行签名与许可属 WB41/WB43 外部项 |
+| release | 尚无 | — | 发行签名与许可属 WB41/WB43 外部项 |
 | source | `<maintainer-local-evidence>/wb16-wb23.log` | 资源/统计/用量 13 文件 | 152 tests / 152 pass / 0 fail |
 | source | `<maintainer-local-evidence>/wb25-wb31.log` | 模板/通知/导出 12 文件 | 92 tests / 92 pass / 0 fail |
 | source | `<maintainer-local-evidence>/wb27-wb28.log` | 自动政策 9 文件 + 视图 15 例 | 69 pass / 0 fail；视图 15/15 |

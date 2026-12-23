@@ -93,7 +93,7 @@ export interface DesktopProjectRegistry {
   issues?(): string[];
 }
 export interface DesktopDispatchDependencies {
-  catalog(preferredSessionIds?: readonly string[]): Promise<DesktopCatalogSource>;
+  catalog(preferredSessionIds?: readonly string[], mode?: "read" | "refresh"): Promise<DesktopCatalogSource>;
   isolationDatabase?: string;
   enqueue(draft: DesktopDraft): Promise<DesktopReceipt>;
   receipt(requestId: string): DesktopReceipt | null;
@@ -266,9 +266,9 @@ export class DesktopDispatchSession {
     checkDesktopTarget(this.dependencies.isolationDatabase, value.workspace, value);
     this.isolations.set(taskId, structuredClone(value));
   }
-  async catalog(): Promise<DesktopCatalog> {
+  async catalog(mode: "read" | "refresh" = "read"): Promise<DesktopCatalog> {
     const preferred = [...this.isolations.values()].reverse().flatMap(item => item.sessionId ? [item.sessionId] : []);
-    const source = normalizedDesktopCatalog(await this.dependencies.catalog(preferred));
+    const source = normalizedDesktopCatalog(await this.dependencies.catalog(preferred, mode));
     if (source.models.length > 1000 || source.sessions.length > 200) fail("CATALOG_TOO_LARGE", "模型或会话目录过大，请检查来源配置。");
     const observedAt = new Date(this.now()).toISOString();
     const models: DesktopModel[] = source.models.map(model => ({ ...structuredClone(model), credits: model.pricingVerified ? model.credits : null, key: hash(model.execution), blockedReason: blocked(model, source) }));
