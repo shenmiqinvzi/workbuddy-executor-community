@@ -15,6 +15,7 @@ import { RecoveryStore } from "./operation-recovery.js";
 import { NativeStopDeclarations } from "./native-stop-declaration.js";
 import { DshBindingStore } from "./dsh-bindings.js";
 import { WorkspaceProtection } from "./workspace-protection.js";
+import { TaskWorktrees } from "./task-worktrees.js";
 
 export type TaskState = "queued" | "working" | "completed" | "blocked" | "failed" | "cancelled" | "needs_review" | "accepted";
 
@@ -186,6 +187,7 @@ export class TaskStore {
   readonly operations: OperationAdmission;
   readonly recoveries: RecoveryStore;
   readonly workspaceProtection: WorkspaceProtection;
+  readonly worktrees: TaskWorktrees;
   readonly reviews: TaskReviews;
   readonly stopDeclarations: NativeStopDeclarations;
 
@@ -317,7 +319,8 @@ export class TaskStore {
     this.recoveries = new RecoveryStore(this.db, this);
     this.stopDeclarations = new NativeStopDeclarations(this.db, this);
     this.operations = new OperationAdmission(this.db, this);
-    this.workspaceProtection = new WorkspaceProtection(this.db, file);
+    this.worktrees = new TaskWorktrees(this);
+    this.workspaceProtection = new WorkspaceProtection(this.db, file, (id, root) => this.worktrees.assertWorkspace(id, root));
     this.reviews = new TaskReviews(this.db, this);
   }
 
@@ -445,6 +448,7 @@ export class TaskStore {
       const existing = this.get(task.taskId);
       if (existing) return { task: existing, created: false };
       this.recoveries.assertOpen(task.taskId);
+      this.worktrees.assertWorkspace(task.taskId, task.workspace);
       const now = task.createdAt ?? new Date().toISOString();
       // Every legitimate creation path must produce the initial revision and
       // task_received inside the same transaction (T2-R5); idempotent replays
@@ -555,6 +559,7 @@ export class TaskStore {
     return this.transaction(() => {
       const now = task.createdAt ?? new Date().toISOString();
       this.recoveries.assertOpen(task.taskId);
+      if (!this.get(task.taskId)) this.worktrees.assertWorkspace(task.taskId, task.workspace);
       // Same T2-R5 invariant as createOrGet: the winning creator writes the
       // initial revision in the same transaction; conflicting/existing rows
       // are returned untouched.

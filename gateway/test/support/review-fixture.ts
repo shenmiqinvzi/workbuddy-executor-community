@@ -16,20 +16,29 @@ import type { Config } from "../../src/config.js";
 import { RunJournal } from "../../src/run-journal.js";
 
 /** Synthetic native adapters only. Actual temp files, Git, SQLite and report authentication. */
-export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: { semantic?: boolean; command?: boolean; commandExitCode?: number } = {}) {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "t6-review-"))), workspace = path.join(root, "project"), runs = path.join(root, "runs");
+export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: { semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean } = {}) {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "t6-review-"))), original = path.join(root, "project"), runs = path.join(root, "runs");
+  let workspace = original;
   fs.mkdirSync(workspace); fs.mkdirSync(path.join(workspace, "src"));
-  const source = path.join(workspace, "src", "input.js"); fs.writeFileSync(source, "export const value = 1;\n");
+  let source = path.join(workspace, "src", "input.js"); fs.writeFileSync(source, "export const value = 1;\n");
   fs.writeFileSync(path.join(workspace, "README.md"), "Protected fixture\n");
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Synthetic Review", "-c", "user.email=review@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: workspace, windowsHide: true, stdio: "pipe" });
+  if (options.isolated) {
+    fs.writeFileSync(path.join(workspace, "src", "change.js"), "original\n");
+    fs.writeFileSync(path.join(workspace, "src", "remove.js"), "obsolete\n");
+  }
   git("init", "-q"); git("add", "."); git("commit", "-qm", "Synthetic baseline");
   fs.writeFileSync(path.join(workspace, "src", "input.js"), "export const value = 2; // existing user change\n");
   const config: Config = { backend: "desktop-queue", dbFile: path.join(root, "state", "tasks.sqlite"), runsDir: runs, workbuddyConfigDir: root,
     apiBaseUrl: "https://synthetic.invalid", tokenFile: path.join(root, "unused.json"), oauthRedirectUri: "http://127.0.0.1", oauthPort: 8787,
     oauthScopes: "", requestTimeoutMs: 1000, cliElectronPath: process.execPath, cliScriptPath: "unused", cliPermissionMode: "deny", acpPermissionMode: "deny", gatewayUrl: "http://127.0.0.1:1" };
+  let store = new TaskStore(config.dbFile);
+  if (options.isolated) {
+    workspace = store.worktrees.prepare("task", original).workspace;
+    source = path.join(workspace, "src", "input.js");
+  }
   const native = new DatabaseSync(path.join(root, "workbuddy.db"));
   native.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY,cwd TEXT,is_playground INTEGER,deleted_at INTEGER)"); native.prepare("INSERT INTO sessions VALUES(?,?,0,NULL)").run("session", workspace); native.close();
-  let store = new TaskStore(config.dbFile);
   const wb = new TaskCoordinator(config, store, new SelectedModelClient(config), async (_config, input) => ({ workspace: input.workspace, sessionId: "session" }),
     async (_config, sessionId, model) => ({ sessionId, modelId: model, selectedModel: model, credits: null, observedAt: new Date().toISOString(), level: "selected" }));
   const queue = new DesktopQueue(config, () => ({ desktopPid: process.pid }));
@@ -56,13 +65,15 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
   const current = () => store.get("task")!;
   const op = () => ({ taskId: "task", operationId: crypto.randomUUID(), expectedRevision: current().revision!, expectedAttemptId: current().attemptId! });
-  async function finish(stopped = true, validationRecords?: Array<{ path: string; sha256: string }>) {
+  async function finish(stopped = true, validationRecords?: Array<{ path: string; sha256: string }>, edit?: () => void) {
     if (executor === "workbuddy") {
       const claim = await queue.claim("session", 0); if (claim.status !== "task") throw Error("Expected synthetic claim");
+      edit?.();
       queue.report({ ...claim, status: "completed", text: "TASK_STATUS: completed\nTEST_RESULT: worker self-report only", artifacts: [], ...(validationRecords ? { validationRecords } : {}) });
       if (stopped) queue.observeNative(claim.attemptId, { state: "idle", workspace });
     } else {
       const binding = store.dshBindings.forTask("task")!;
+      edit?.();
       const append = (type: DeepSeekEvent["type"], rawType: string, data?: unknown, text?: string) => events.push({ seq: events.length, requestId: binding.requestId, type, rawType, timestamp: new Date().toISOString(), turnId: `session:turn:${current().attempt}`, ...(data ? { data } : {}), ...(text ? { text } : {}) });
       append("started", "turn/start"); append("progress", "request/header", { header: { config: { provider: execution.providerId, model: execution.modelId } } });
       if (stopped) append("completed", "turn/end", undefined, "TASK_STATUS: completed\nTEST_RESULT: worker self-report only");
@@ -75,6 +86,6 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
     return service.review({ ...op(), machineCheckIds: batch.machineCheckIds, semanticChecks: evidence ? [{ checkId: "behavior", status, note: "Independent original requirement inspection", evidenceRefs: [evidence] }] : [], note: "Independent source and provenance inspection", ...(supersedesReviewId ? { supersedesReviewId } : {}) });
   }
   const journal = () => new RunJournal(runs, current().attemptId!);
-  return { root, workspace, runs, source, config, store, queue, wb, dsh, service, op, current, finish, checks, review, journal, prompts: () => prompts,
+  return { root, original, workspace, runs, source, config, store, queue, wb, dsh, service, op, current, finish, checks, review, journal, prompts: () => prompts,
     restart() { store.close(); store = new TaskStore(config.dbFile); return store; } };
 }

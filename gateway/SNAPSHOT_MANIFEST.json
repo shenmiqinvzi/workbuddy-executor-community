@@ -635,8 +635,8 @@
     },
     {
       "path": "skills/workbuddy-executor/SKILL.md",
-      "sha256": "a502f2926f902d34f9084469e3dac4fb04fad5820e2daa3cb39a66867e835d14",
-      "bytes": 4681
+      "sha256": "f9ce6933b665cdbf52a8e204d6fd452772e28554c756feae563f0d1958b841d4",
+      "bytes": 5009
     },
     {
       "path": "skills/workbuddy-executor/agents/openai.yaml",
@@ -650,8 +650,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "9cbcab1fcd3ff7474165d3282c87c32a81bbe23ebe0ab842ac498f1f683e9334",
-      "bytes": 29405
+      "sha256": "138c3f8f7446548b77c4c92b1cdf7bdb21f8ed4add30c377cfeee28d94e55d4b",
+      "bytes": 32762
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -1170,8 +1170,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "e260e0310143a14122dd788f1eb3bb4990cac324b357021079fc91f04704ba7e",
-      "bytes": 24874
+      "sha256": "a3e3e567ea2d460419fd961582802d3751af4b4c4f0a225db3e414d79abbc9bd",
+      "bytes": 26468
     },
     {
       "path": "src/service-cli.ts",
@@ -1240,8 +1240,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "e37bdfc92a05f25da3fa73ecac1d2258d9337d28ea4322659797427a6f22b0a7",
-      "bytes": 61583
+      "sha256": "afb4036ce83ae0787cf16b4d8cba2f45e7c8a8900e9b97d00b5d4723f578ea5c",
+      "bytes": 61942
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1272,6 +1272,11 @@
       "path": "src/task-view.ts",
       "sha256": "02eaf46aa180a35c91233b775ff29d39b63b7de9e8a42fcb2081732c88c27614",
       "bytes": 11827
+    },
+    {
+      "path": "src/task-worktrees.ts",
+      "sha256": "5a8504837ac4c4c5b463c5ea6f01b436c7b45435d8beed5f49b2c27233cef922",
+      "bytes": 10660
     },
     {
       "path": "src/token-store.ts",
@@ -1325,13 +1330,18 @@
     },
     {
       "path": "src/workspace-protection.ts",
-      "sha256": "7c93921461ecc9e52186fb83d04d5beaadebfb24b860450a96823a75d257dc71",
-      "bytes": 37473
+      "sha256": "3357e044c0b606d7e5ed0f1873180209c4f700232930fe01d00f0d0fab9e7d2c",
+      "bytes": 37604
     },
     {
       "path": "src/workspace-workers.ts",
       "sha256": "e6cbbe5b619cec141d1d7e43ff59af8d21f859cce7f8a5cbbc72e21c1f592c3d",
       "bytes": 20498
+    },
+    {
+      "path": "src/worktree-git.ts",
+      "sha256": "cb0b6bb296a59efc0440126cdf33dc5ea336632e2b0b7d598f0ca0d83c723eb1",
+      "bytes": 12960
     },
     {
       "path": "test/acceptance-matrix.test.ts",
@@ -2120,8 +2130,8 @@
     },
     {
       "path": "test/support/review-fixture.ts",
-      "sha256": "969e2ed71c25e3ae43461847a550d7e32eed9f2a3a15e4bd0d47218061eec182",
-      "bytes": 8594
+      "sha256": "fc4520ff6152d2548e6b623f717ec4501e8aac3952fa250b7567a89602a06363",
+      "bytes": 9039
     },
     {
       "path": "test/support/review-race-worker.ts",
@@ -2227,6 +2237,11 @@
       "path": "test/task-view.test.ts",
       "sha256": "6cbbf187ee053ef31f86c91fb46f297d7af722cbac28d2ce8b3c1c0195be44af",
       "bytes": 34876
+    },
+    {
+      "path": "test/task-worktrees.test.ts",
+      "sha256": "9f84ed36f8abc6ff0ea69845c43e1fb70eb1468a8477689947b535dccdca16e6",
+      "bytes": 13226
     },
     {
       "path": "test/template-check-before-confirm.test.ts",

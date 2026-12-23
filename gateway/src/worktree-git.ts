@@ -1,0 +1,207 @@
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { AdmissionError } from "./collaboration.js";
+import { resolveWorkspaceRead, workspaceRelative } from "./workspace-protection.js";
+
+export function refuse(code: string, message: string): never { throw new AdmissionError(code, message); }
+export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const key = (name: string) => name.replaceAll("\\", "/").toLowerCase();
+const split = (text: string) => text.split("\0").filter(Boolean);
+const limit = 256 * 1024;
+
+function run(root: string, args: string[], options: { input?: Buffer; index?: string; config?: string[] } = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  // Never inherit another repository/index or execute checkout hooks, diff
+  // drivers or external filters on behalf of the local gateway.
+  const result = spawnSync("git", ["--no-optional-locks", "--literal-pathspecs", "-C", root,
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+    "-c", "submodule.recurse=false", "-c", "core.quotePath=false", ...(options.config ?? []), ...args], {
+    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
+    input: options.input, windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  return result;
+}
+
+function git(root: string, args: string[], config: string[], index?: string, input?: Buffer): Buffer {
+  const result = run(root, args, { config, index, input });
+  if (result.error || result.status !== 0) refuse("WORKTREE_GIT", "Git " + args[0] + " failed. Check repository state, locks, permissions and Git availability.");
+  return result.stdout;
+}
+
+function filters(root: string) {
+  const result = run(root, ["config", "--name-only", "--get-regexp", "^filter\\..*\\.(smudge|clean|process|required)$"]);
+  if (result.error || ![0, 1].includes(result.status!)) refuse("WORKTREE_GIT", "Cannot inspect Git filters.");
+  return result.stdout.toString().split(/\r?\n/).filter(Boolean).flatMap(name => ["-c", name + (name.endsWith(".required") ? "=false" : "=")]);
+}
+
+function identity(file: string) {
+  const stat = fs.lstatSync(file, { bigint: true });
+  if (stat.isSymbolicLink() || !stat.isDirectory() || fs.realpathSync.native(file) !== file)
+    refuse("WORKTREE_IDENTITY", "The managed directory was replaced or linked.");
+  return String(stat.dev) + ":" + stat.ino;
+}
+
+export function repository(directory: string) {
+  if (!path.isAbsolute(directory)) refuse("WORKTREE_ROOT", "Provide the absolute top-level Git directory.");
+  const root = fs.realpathSync.native(directory);
+  const [base, top, common] = git(root, ["rev-parse", "HEAD", "--show-toplevel", "--git-common-dir"], []).toString().trimEnd().split(/\r?\n/);
+  if (!base || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) || !top || !common || fs.realpathSync.native(top) !== root)
+    refuse("WORKTREE_ROOT", "Select a Git repository root with a committed HEAD.");
+  const gitDir = fs.realpathSync.native(path.resolve(root, common));
+  const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"], []).toString().trim();
+  return { root, base, branch, gitDir, rootId: identity(root), gitId: identity(gitDir) };
+}
+type Repo = ReturnType<typeof repository>;
+
+function fileHash(file: string, eol?: "lf" | "crlf"): string | null {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.nlink !== 1) refuse("WORKTREE_PATH", "Only regular, unlinked files can be transferred.");
+  if (stat.size > 64 * 1024 * 1024) refuse("WORKTREE_LIMIT", "File exceeds 64 MiB.");
+  let bytes = fs.readFileSync(file);
+  if (eol && !bytes.includes(0)) {
+    // latin1 is a reversible byte mapping, even for non-UTF-8 input.
+    bytes = Buffer.from(bytes.toString("latin1").replace(/\r?\n/g, eol === "crlf" ? "\r\n" : "\n"), "latin1");
+  }
+  return (stat.mode & 0o111) + ":" + createHash("sha256").update(bytes).digest("hex");
+}
+
+// On Windows an untouched file can still have LF in its original checkout
+// while a fresh worktree uses CRLF. Bind the original format once, without
+// treating future line-ending changes or arbitrary dirty bytes as equivalent.
+function sourceFiles(root: string, workspace: string, config: string[], baseline: ReturnType<typeof inventory>) {
+  const entries = (dir: string) => new Map(split(git(dir, ["ls-files", "--eol", "-z"], config).toString()).map(line => {
+    const tab = line.indexOf("\t");
+    return [line.slice(tab + 1), /\bw\/(lf|crlf)\b/.exec(line.slice(0, tab))?.[1]];
+  }));
+  const source = entries(root), isolated = entries(workspace);
+  return baseline.files.map(([file, hash]) => {
+    const eol = source.get(file);
+    if ((eol === "lf" || eol === "crlf") && isolated.get(file) && isolated.get(file) !== eol)
+      return [file, fileHash(path.join(workspace, file), eol)!] as const;
+    return [file, hash] as const;
+  });
+}
+
+// Include ignored, untracked and empty directories in the discard confirmation.
+// The Git index alone cannot describe what would disappear on removal.
+function inventory(root: string) {
+  const files = new Map<string, string>(), directories: string[] = [], seen = new Set<string>();
+  let bytes = 0;
+  function visit(dir: string) {
+    for (const part of fs.readdirSync(dir).sort()) {
+      if (dir === root && part === ".git") continue;
+      const full = path.join(dir, part), relative = workspaceRelative(path.relative(root, full));
+      const stat = fs.lstatSync(full);
+      if (part.includes("\\") || key(part) === ".git" || seen.has(key(relative)) || stat.isSymbolicLink())
+        refuse("WORKTREE_PATH", "Remove linked, nested Git or ambiguous paths from the isolated tree before retrying.");
+      seen.add(key(relative));
+      if (seen.size > 40_000 || (bytes += stat.size) > 512 * 1024 * 1024) refuse("WORKTREE_LIMIT", "Isolated workspace exceeds the inventory budget.");
+      if (stat.isDirectory()) { directories.push(relative); visit(full); }
+      else files.set(relative, fileHash(full)!);
+    }
+  }
+  visit(root);
+  return { files: [...files], directories };
+}
+
+function dirty(root: string, config: string[]) {
+  return split(git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"], config)
+    .toString()).map(item => key(item.slice(3)));
+}
+const staged = (dir: string, config: string[]) => digest(git(dir, ["ls-files", "--stage", "-z"], config).toString());
+
+export function createTree(repo: Repo, directory: string) {
+  const config = filters(repo.root);
+  const tree = split(git(repo.root, ["ls-tree", "-rzl", repo.base], config).toString());
+  if (tree.some(line => !/^100(644|755) blob /.test(line))) refuse("WORKTREE_PATH", "Submodules and tracked links require manual isolation.");
+  let bytes = 0;
+  const names = new Set<string>();
+  for (const line of tree) {
+    const start = line.indexOf("\t"), file = workspaceRelative(line.slice(start + 1));
+    const size = Number(line.slice(0, start).split(/\s+/).at(-1));
+    if (names.has(key(file)) || file.includes("\uFFFD")) refuse("WORKTREE_PATH", "Ambiguous path in the committed tree.");
+    names.add(key(file));
+    if (!Number.isSafeInteger(size) || size > 64 * 1024 * 1024 || (bytes += size) > 512 * 1024 * 1024 || names.size > 40_000)
+      refuse("WORKTREE_LIMIT", "Committed files exceed the isolated workspace budget.");
+  }
+  const protectedPaths = dirty(repo.root, config);
+  git(repo.root, ["worktree", "add", "--detach", directory, repo.base], config);
+  const workspace = fs.realpathSync.native(directory);
+  const baseline = inventory(workspace);
+  const binding = { repo, workspace, workspaceId: identity(workspace), gitFile: fileHash(path.join(workspace, ".git")),
+    index: staged(workspace, config), protectedPaths, files: baseline.files, sourceFiles: sourceFiles(repo.root, workspace, config, baseline) };
+  verifyTree(binding);
+  return binding;
+}
+export type TreeBinding = ReturnType<typeof createTree>;
+
+export function verifyTree(binding: TreeBinding) {
+  const { repo, workspace } = binding;
+  if (identity(repo.root) !== repo.rootId || identity(repo.gitDir) !== repo.gitId || identity(workspace) !== binding.workspaceId ||
+      fileHash(path.join(workspace, ".git")) !== binding.gitFile) refuse("WORKTREE_IDENTITY", "The repository or worktree identity changed.");
+  const linked = repository(workspace);
+  const admin = fs.realpathSync.native(git(workspace, ["rev-parse", "--absolute-git-dir"], []).toString().trimEnd());
+  const back = fs.readFileSync(path.join(admin, "gitdir"), "utf8").trimEnd();
+  if (linked.gitDir !== repo.gitDir || linked.branch !== "HEAD" || linked.base !== repo.base ||
+      path.dirname(admin) !== path.join(repo.gitDir, "worktrees") ||
+      fs.realpathSync.native(path.resolve(admin, back)) !== path.join(workspace, ".git"))
+    refuse("WORKTREE_IDENTITY", "Keep the original detached HEAD and Git worktree registration.");
+}
+
+export function inspectTree(binding: TreeBinding) {
+  verifyTree(binding);
+  const { repo, workspace } = binding, config = filters(repo.root), source = repository(repo.root);
+  if (source.gitDir !== repo.gitDir) refuse("WORKTREE_IDENTITY", "Original repository was replaced.");
+  const snapshot = inventory(workspace);
+  const before = new Map(binding.files), after = new Map(snapshot.files), expectedSource = new Map(binding.sourceFiles);
+  const names = [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name)).sort();
+  const changes = names.map(file => ({ file, kind: !before.has(file) ? "added" : !after.has(file) ? "deleted" : "modified" }));
+  const conflicts = new Set<string>();
+  if (source.base !== repo.base || source.branch !== repo.branch) conflicts.add("SOURCE_HEAD_CHANGED");
+  if (staged(workspace, config) !== binding.index) conflicts.add("ISOLATED_INDEX_CHANGED");
+  const protectedPaths = new Set([...binding.protectedPaths, ...dirty(repo.root, config)]);
+  for (const name of names) {
+    try {
+      const target = resolveWorkspaceRead(repo.root, name);
+      if (protectedPaths.has(key(name)) || fileHash(target) !== (expectedSource.get(name) ?? null)) conflicts.add(name);
+    } catch { conflicts.add(name); }
+  }
+
+  // A private index exposes untracked additions without staging anything in
+  // either real checkout. Refuse hidden or unrepresentable changes.
+  let patch = Buffer.alloc(0) as Buffer, unavailable = false;
+  if (names.length) {
+    const index = path.join(os.tmpdir(), "wb-preview-" + randomUUID());
+    try {
+      git(workspace, ["read-tree", repo.base], config, index);
+      git(workspace, ["add", "--intent-to-add", "--", "."], config, index);
+      const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ita-invisible-in-index",
+        "--src-prefix=a/", "--dst-prefix=b/", "--full-index"];
+      const visible = split(git(workspace, [...args, "--name-only", "-z", repo.base, "--"], config, index).toString()).sort();
+      patch = git(workspace, [...args, "--binary", repo.base, "--"], config, index);
+      if (digest(visible) !== digest(names) || patch.length > limit || !patch.length ||
+          patch.includes("GIT binary patch\n") || !Buffer.from(patch.toString()).equals(patch)) unavailable = true;
+    } catch { unavailable = true; }
+    finally { fs.rmSync(index, { force: true }); }
+  }
+  if (unavailable) { conflicts.add("INCOMPLETE_TEXT_DIFF"); patch = Buffer.alloc(0); }
+  if (!conflicts.size && patch.length && run(repo.root, ["apply", "--check", "--whitespace=nowarn", "-"], { config, input: patch }).status !== 0)
+    conflicts.add("PATCH_CONFLICT");
+  const fingerprint = digest({ snapshot, source, patch: createHash("sha256").update(patch).digest("hex"), conflicts: [...conflicts] });
+  return { changes, conflicts: [...conflicts], diff: patch.toString(), fingerprint, filesDigest: digest(snapshot), config };
+}
+
+export function applyTree(binding: TreeBinding, preview: ReturnType<typeof inspectTree>) {
+  if (digest(repository(binding.repo.root)) !== digest(binding.repo) || digest(inventory(binding.workspace)) !== preview.filesDigest)
+    refuse("WORKTREE_STALE", "Repository or isolated files changed during the decision.");
+  git(binding.repo.root, ["apply", "--whitespace=nowarn", "-"], preview.config, undefined, Buffer.from(preview.diff));
+}
+export function removeTree(binding: TreeBinding, fingerprint: string) {
+  verifyTree(binding);
+  if (digest(inventory(binding.workspace)) !== fingerprint) refuse("WORKTREE_STALE", "The isolated files changed during cleanup.");
+  git(binding.repo.root, ["worktree", "remove", "--force", "--", binding.workspace], filters(binding.repo.root));
+}

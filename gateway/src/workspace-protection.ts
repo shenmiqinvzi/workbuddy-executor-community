@@ -215,7 +215,8 @@ function changes(baseline: WorkspaceBaseline, current: WorkspaceInventory): Scop
 
 /** Durable scope facts share the authority database; reads never touch workspace files. */
 export class WorkspaceProtection {
-  constructor(private readonly db: DatabaseSync, private readonly dbFile: string) {
+  constructor(private readonly db: DatabaseSync, private readonly dbFile: string,
+    private readonly assertWorkspace?: (taskId: string, workspace: string) => void) {
     db.exec(`CREATE TABLE IF NOT EXISTS workspace_scope_baselines (task_id TEXT PRIMARY KEY, digest TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace_scope_attempts (attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace_scope_checks (check_id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, attempt_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);
@@ -236,6 +237,7 @@ export class WorkspaceProtection {
     return { value, digest: row.digest };
   }
   create(taskId: string, workspace: string, bindingHash: string, scope: TaskContractScope, runsDir: string, mode: WorkspaceBaseline["mode"] = "contract") {
+    this.assertWorkspace?.(taskId, workspace);
     if (this.db.prepare("SELECT 1 FROM workspace_scope_baselines WHERE task_id=?").get(taskId)) { const saved = this.baseline(taskId); if (saved.value.bindingHash !== bindingHash || fs.realpathSync.native(workspace) !== saved.value.inventory.root || digest(scope) !== digest(saved.value.scope) || mode !== saved.value.mode) return fail("SCOPE_BASELINE_INTEGRITY", "Baseline terms or original workspace conflict."); return saved; }
     if (!workspace || !path.isAbsolute(workspace)) return fail("SCOPE_WORKSPACE_REQUIRED", "A real absolute workspace is required before preparation.");
     if (mode === "legacy_read_only" && scopePatterns(scope).length) return fail("SCOPE_PATH_UNAUTHORIZED", "Legacy submissions have no implicit write grant.");

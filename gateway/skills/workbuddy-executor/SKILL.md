@@ -16,6 +16,8 @@ description: 将适合的本地开发、修复、测试及资料整理交给桌�
 
 ## 2. 派工
 
+- 用户要求在 Git 工作树隔离修改时，先读[隔离步骤](references/dispatch.md#用-git-worktree-隔离一次修改)。使用同一 taskId 和返回的隔离目录，遵守原有模型确认、范围及验收流程。验收后展示差异，等待用户明确选择采纳或放弃。不得自动写回或清理。
+
 - 新任务使用稳定 taskId、operationId，初次提交的 expectedRevision 和 expectedAttemptId 为 null。显式指定项目、目标、精确可改范围、验收和期限。未声明写范围默认为只读，保护既有 dirty、暂存和未跟踪文件。
 - WorkBuddy 在 send_task 顶层传精确 model。DSH 先对工作区精确查会话，用本机已授权的 vnext-2 契约绑定 sessionId 和 execution，保持顶层模型、范围与检查参数为空。先持久准入再准备模型。参数、示例、兼容调用和窗口字段见 [派工与审查](references/dispatch.md)。
 - 结果不明时用原 operationId 查 get_operation。保留任务、会话、原操作和占用；禁止重发、换键或另开会话。独立 ensure_workspace 不授予原生准备权限。
