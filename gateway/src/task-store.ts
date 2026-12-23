@@ -986,16 +986,17 @@ function taskFactSignature(task: StoredTask): string {
  */
 function taskFactEvents(before: StoredTask, after: StoredTask, patch: TaskUpdate, updated: StoredTask): Array<{ type: string; actor: string }> {
   const events: Array<{ type: string; actor: string }> = [];
+  const actor = after.runtimeSource === "dsh" ? "dsh" : "workbuddy";
   // Native claim: the verified session/runtime binding changed. beginAttempt
   // resets these fields with suppressFactEvents, so reaching here means the
   // caller supplied a real native identity.
   if (patch.sessionId !== undefined && (before.sessionId ?? null) !== (after.sessionId ?? null) && after.sessionId) {
-    events.push({ type: "native_claimed", actor: "workbuddy" });
+    events.push({ type: "native_claimed", actor });
   } else if (patch.runtimeSource !== undefined && (before.runtimeSource ?? null) !== (after.runtimeSource ?? null) && after.runtimeSource) {
-    events.push({ type: "native_claimed", actor: "workbuddy" });
+    events.push({ type: "native_claimed", actor });
   }
   if (patch.report !== undefined && (before.report ?? null) !== (after.report ?? null)) {
-    events.push({ type: "report_received", actor: "workbuddy" });
+    events.push({ type: "report_received", actor });
   }
   if (patch.cancelNote !== undefined && (before.cancelNote ?? null) !== (after.cancelNote ?? null)) {
     events.push({ type: "cancel_requested", actor: "codex" });
@@ -1010,7 +1011,7 @@ function taskFactEvents(before: StoredTask, after: StoredTask, patch: TaskUpdate
   // cleared) is input_resolved.
   if (patch.blockingReason !== undefined && (before.blockingReason ?? null) !== (after.blockingReason ?? null)) {
     if (patch.blockingReason !== null && patch.blockingReason !== undefined && patch.state === "blocked" && patch.inputRequested === true) {
-      events.push({ type: "input_requested", actor: "workbuddy" });
+      events.push({ type: "input_requested", actor });
     } else if (patch.blockingReason === null && before.blockingReason && before.state === "blocked") {
       events.push({ type: "input_resolved", actor: "gateway" });
     }

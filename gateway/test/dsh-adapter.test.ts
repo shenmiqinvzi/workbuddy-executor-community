@@ -381,6 +381,20 @@ test("explicit native pre-admission rejection preserves the workflow without inv
   assert.equal(f.store.get("second-task"), undefined);
 });
 
+test("shared lifecycle events attribute DSH input and delivery to the original executor", async t => {
+  const f = fixture(t);
+  await f.send();
+  f.event("waiting_input", { rawType: "tool/permission" });
+  assert.equal((await f.coordinator.sync("dsh-task")).state, "blocked");
+  f.finish();
+  const task = await f.coordinator.sync("dsh-task");
+  assert.equal(task.state, "needs_review");
+  const events = f.store.listTaskEvents(task.taskId).events;
+  for (const type of ["input_requested", "report_received"]) {
+    assert.deepEqual(events.filter(event => event.type === type).map(event => [event.actor, event.attemptId]), [["dsh", task.attemptId]]);
+  }
+});
+
 test("WorkBuddy background polling cannot turn a live DSH request into a missing ACP worker", async t => {
   const f = fixture(t); await f.send();
   const config = { ...loadIsolatedConfig(f.dir), backend: "desktop-queue" as const, dbFile: f.store.file, runsDir: f.runs };

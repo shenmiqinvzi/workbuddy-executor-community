@@ -21,6 +21,8 @@
 
 P1 实机使用 WorkBuddy 5.12.5 和 Harness 0.2.1-rc.2。上述 P1 原生记录绑定网关 `codeHash` 为 `e8ecf6a094bd24495c06dc9e4ea7cb6bf80dc4b8b59ed201e21393490c45fc4c` 的构建。保留失败样本和复测记录，公开仓库不包含本机原始日志。
 
+实机验收之后，另以自动测试修正共享事件的执行器标签。此前 `report_received` 和 `input_requested` 可能误标为 WorkBuddy。历史日志保留原值，核对旧记录时请结合该轮的 `runtimeSource` 和原生事件。标签修复未追加真实模型调用。
+
 ## 0. 读法与枚举
 
 | 概念 | 取值 | 含义 |

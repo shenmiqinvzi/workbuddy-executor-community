@@ -1240,8 +1240,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "d43736f2ddcf33778015a15977ad4ff7c5a668118368b731bdad1a18c84e933d",
-      "bytes": 61565
+      "sha256": "e37bdfc92a05f25da3fa73ecac1d2258d9337d28ea4322659797427a6f22b0a7",
+      "bytes": 61583
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1600,8 +1600,8 @@
     },
     {
       "path": "test/dsh-adapter.test.ts",
-      "sha256": "a211b710b8a7cafb163e1bbd995095ac78e0a749eba1c539975b8e1c09c4bab7",
-      "bytes": 53258
+      "sha256": "2b1ca6cda86aebca44c65572a5c4c62bb0cb9525c1ea4464e138a04be611139f",
+      "bytes": 53919
     },
     {
       "path": "test/dsh-discovery.test.ts",
