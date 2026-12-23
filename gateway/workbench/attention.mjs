@@ -2,7 +2,7 @@
  * reason it is here, and a way to re-check the evidence without repeating the
  * work. Both are derived from saved facts only; a missing record is reported as
  * missing, never filled with a guess. */
-import { desktopRequest } from './dispatch.mjs';
+import { desktopRequest, recoveryGuide } from './dispatch.mjs';
 import { stateInfo, currentReview, formatTime } from './model.mjs';
 
 const el = (tag, props = {}, ...children) => { const node = document.createElement(tag); for (const [key, value] of Object.entries(props)) { if (key.startsWith('on')) node.addEventListener(key.slice(2), value); else if (key === 'class') node.className = value; else if (key === 'hidden') node.hidden = Boolean(value); else if (key === 'disabled') node.disabled = Boolean(value); else node.setAttribute(key, String(value)); } for (const child of children.flat()) if (child !== null && child !== undefined) node.append(child instanceof Node ? child : document.createTextNode(String(child))); return node; };
@@ -18,7 +18,7 @@ const near = {
     blocked: '先看阻塞原因；若涉及停止或身份，只做核对，不做自动重试。',
     failed: '失败不等于工作区没有变化；按允许修改范围核对后再决定。',
     unknown_state: '状态本身无法判定；以证据为准，不要用界面上的空白推断结果。',
-    run_orphaned: '派工进程已退出且没有回执；先核对它做了什么，再决定重派或收口。',
+    run_orphaned: '先查原操作与原生停止记录。证据不完整时禁止重派或收口。',
 };
 
 /** Report authentication as the panel actually records it: the field lives on
@@ -69,7 +69,8 @@ export function attentionReason(record) {
     if (!view) return null;
     const info = stateInfo(record);
     const display = view.displayState;
-    if (!ATTENTION_STATES.includes(info.key) && !ATTENTION_DISPLAY.includes(display)) return null;
+    const earlyReport = ['running','queued'].includes(display) && record.presentation?.report && view.remoteStopped !== true;
+    if (!ATTENTION_STATES.includes(info.key) && !ATTENTION_DISPLAY.includes(display) && !earlyReport && !view.runOrphaned) return null;
     const business = view.businessState;
     const review = currentReview(record);
     const stopMissing = view.remoteStopped === false || view.timing?.nativeStoppedAt == null;
@@ -78,7 +79,7 @@ export function attentionReason(record) {
     if (view.runOrphaned === true) {
         const lease = view.dispatchLease;
         const pid = Number.isInteger(view.dispatchLease?.ownerPid) ? view.dispatchLease.ownerPid : '未提供';
-        return { code: 'run_orphaned', title: '运行已无人管理（派工进程已退出）', why: `派工租约显示主人进程已退出（owner_pid ${pid}，心跳 ${timeOrMissing(lease?.heartbeatAt)}），且没有任何回执。这个状态可能出现在报告已到或尚未到时；先核对证据，再决定重派或收口。`, next: near.run_orphaned };
+        return { code: 'run_orphaned', title: '运行已无人管理（派工进程已退出）', why: `派工进程已退出（owner_pid ${pid}，最后心跳 ${timeOrMissing(lease?.heartbeatAt)}），未收到原操作回执。`, next: near.run_orphaned };
     }
     // A failed turn may have no report at all. A receipt alone cannot release the queue.
     const wait = record.presentation?.stopWait;
@@ -92,7 +93,8 @@ export function attentionReason(record) {
             why: '仍需确认原会话持续空闲、后台工具已停止、本轮命令已清理。队列仍由原任务占用。',
             next: '检查 WorkBuddy 原会话是否有待处理的输入或运行中的工具。停止确认后，如要放弃本轮，请取消原任务再派新任务。' };
     }
-    if (display === 'waiting_stop') return { code: 'stop_unconfirmed', title: '报告已到，原生停止未确认', why: `执行报告已记录（认证：${reportAuthentication(record)}），但停止证据缺失：停止记录时间 ${timeOrMissing(view.timing?.nativeStoppedAt)}。停止未确认时，返工、审查与验收都不能提交。`, next: near.stop_unconfirmed };
+    if (display === 'waiting_stop' || earlyReport) return { code: 'stop_unconfirmed', title: record.presentation?.report ? '报告已到，原生停止未确认' : '等待原生停止证明',
+        why: `${record.presentation?.report ? '执行报告已记录' : '未见执行报告'}（认证：${reportAuthentication(record)}），但停止证据缺失：停止记录时间 ${timeOrMissing(view.timing?.nativeStoppedAt)}。停止未确认时，返工、审查与验收都不能提交。`, next: near.stop_unconfirmed };
     if (display === 'waiting_input') return { code: 'input_waiting', title: '执行器在等待输入', why: '原会话停在等待输入，没有继续执行；这里没有替它作答的入口。', next: near.input_waiting };
     if (info.key === 'inconsistent') return { code: 'stop_unconfirmed', title: '待验收记录缺少停止证明', why: '记录写着待验收，但原生停止没有确认；这两个事实不能互相顶替。', next: near.stop_unconfirmed };
     if (business === 'blocked' || info.key === 'blocked') {
@@ -118,6 +120,48 @@ export function attentionItems(records = []) {
     return records.map(record => ({ record, reason: attentionReason(record) })).filter(item => item.reason);
 }
 
+// Only the current attempt and its current review may explain a recovery.
+// This card describes the existing observation paths. The desktop control
+// channel still decides on every write, even if all saved facts look ready.
+function recoveryForTask(record, reason, desktop) {
+    const { view, presentation } = record;
+    const sync = desktop && view.attempt?.id && view.revision && view.remoteStopped !== true
+        ? '如需同步，点击下方「更新执行状态」，只观察原任务和原轮次。'
+        : '在桌面应用中核对原任务与当前轮次的执行记录。';
+    if (reason.code === 'run_orphaned') return {
+        code:reason.code, title:reason.title, known:reason.why, missing:'原请求回执和执行器的最终结果。',
+        next:sync, blocked:'进程退出不能证明原请求未生效。禁止重派或直接释放占用。'
+    };
+    if (reason.code === UNREADABLE_JOURNAL) return null;
+    const missingStop = view.remoteStopped !== true || !Number.isFinite(Date.parse(view.timing?.nativeStoppedAt));
+    if (reason.code === 'stop_unconfirmed' || (missingStop && ['review_pending','blocked','failed'].includes(reason.code))) {
+        const timedOut = view.displayState === 'expired';
+        const wait = presentation?.stopWait;
+        return {
+            code:'stop_unconfirmed', title:timedOut ? '已超过期限，停止待核实' : reason.title,
+            known:wait || reason.code === 'blocked' || reason.code === 'failed' ? reason.why
+                : (presentation?.report ? '已收到本轮报告，来源认证' + reportAuthentication(record) + '。' : '尚未见本轮报告。'),
+            missing:wait === 'receipt' ? '原会话的取消回执和停止证明。'
+                : wait === 'idle_and_cleanup' ? '原会话持续空闲、工具停止和命令清理证据。'
+                : view.binding?.runtimeSource === 'dsh' ? '与本轮原生请求匹配的 DSH 终态。'
+                : '与原会话、本轮执行身份匹配的原生停止证明。',
+            next:sync,
+            blocked:'报告、超时或其他轮次的停止事件不能释放执行容量。停止未确认前不能返工、审查或验收。'
+        };
+    }
+    const review = currentReview(record);
+    const errors = review?.checks?.filter(row => row.status === 'checker_error' && row.actor !== 'worker'
+        && (!row.attemptId || row.attemptId === view.attempt?.id));
+    if (!missingStop && errors?.length && review.committedRevision === view.revision) return {
+        code:'checker_error', title:'独立检查器异常',
+        known:'本轮停止已确认。异常检查项为 ' + errors.map(row => row.checkId).join('、') + '。',
+        missing:'本轮检查能否正常完成，以及各必需项的独立结论。',
+        next:'查看「检查与审查」中的说明和证据。核对命令、输入与环境，修正后按原约定重新检查。',
+        blocked:'检查器异常不能归为业务回归，也不能跳过必需检查直接验收。'
+    };
+    return null;
+}
+
 const FACT_LABELS = {
     conclusion: '结论', identity: '核对的身份', available: '证据是否可读', reason: '不可读原因',
     operationId: '原操作', taskId: '任务', kind: '操作类型', state: '操作状态', integrity: '记录完整性',
@@ -126,7 +170,7 @@ const FACT_LABELS = {
 
 /** Re-check the saved evidence for this task through the desktop channel.
  * Read-only: it opens the ledger read-only and never resolves or retries. */
-export function renderAttention(record, { refresh } = {}) {
+export function renderAttention(record, { refresh, desktopAvailable = false } = {}) {
     const reason = attentionReason(record);
     if (!reason) return null;
     const root = el('section', {
@@ -134,7 +178,10 @@ export function renderAttention(record, { refresh } = {}) {
         ...(reason.retryable === false ? { 'data-retryable': 'false' } : {}),
         ...(reason.dismissible === false ? { 'data-dismissible': 'false' } : {}),
     });
-    root.append(el('h3', {}, reason.title), el('p', { class: 'attention-why' }, reason.why), el('p', { class: 'attention-next' }, '下一步：' + reason.next));
+    const diagnosis = recoveryForTask(record, reason, desktopAvailable);
+    if (diagnosis) root.append(recoveryGuide(diagnosis));
+    else root.append(el('h3', {}, reason.title), el('p', { class: 'attention-why' }, reason.why), el('p', { class: 'attention-next' }, '下一步：' + reason.next));
+    if (!desktopAvailable) return root;
     const facts = el('div', { class: 'attention-facts', hidden: true });
     const button = el('button', { class: 'button', type: 'button', onclick: async () => {
         button.disabled = true;
@@ -228,13 +275,16 @@ export function evidenceFacts(value, record = null) {
         ['派工', dispatch ? `${dispatch.state} / ${dispatch.settlement}` : '无派工记录'],
         lease ? ['派工租约', `${lease.state} · ${lease.settlement}/${lease.reason} · owner_pid ${lease.ownerPid ?? '未知'} · 心跳 ${lease.heartbeatAt ?? '无'}`] : null,
         value?.declaration ? ['人工声明', `${value.declaration.actor} · ${value.declaration.declaredAt} · ${value.declaration.declarationId}`] : ['人工声明', '没有'],
-        ['执行容量', value?.capacityHeld ? `仍由任务 ${value.capacityTaskId} 占用` : '未占用'],
+        ['执行容量', value?.capacityHeld ? `仍由任务 ${value.capacityTaskId} 占用` : '未见本任务的占用记录'],
     ].filter(Boolean);
 }
 
 function factRows(value, record) {
     if (!value || value.available === false) {
         return [el('p', { class: 'attention-error' }, `没有可读的证据：${(value && value.reason) || '未知原因'}。这不代表原效果没有发生。`)];
+    }
+    if (value.taskId !== record.taskId || !record.view?.attempt?.id || value.task?.attemptId !== record.view.attempt.id) {
+        return [el('p', { class:'attention-error' }, '回执与当前任务或轮次不匹配，请刷新原任务。不能依据其他轮次的结果确认停止。')];
     }
     return evidenceFacts(value, record).map(([label, text]) => el('div', { class: 'attention-fact' }, el('span', { class: 'attention-fact-label' }, label), el('span', { class: 'attention-fact-value' }, text)));
 }

@@ -223,12 +223,13 @@ export class TaskApplicationService {
   async observeOperationRecovery(targetOperationId: string) {
     const view = this.readOperationRecovery(targetOperationId);
     const store = this.coordinator.store;
-    if (store.get(view.operation.taskId)?.attemptId && !store.recoveries.closure(view.operation.taskId)) {
+    if (view.guidance.code === "stale_attempt") throw new AdmissionError("STALE_ATTEMPT", "The operation belongs to a different attempt or session. Inspect the current operation.");
+    if (view.attemptId && view.guidance.canObserve) {
       const dsh = this.dshFor(view.operation.taskId);
-      if (dsh) await dsh.sync(view.operation.taskId, 100, true);
+      if (dsh) await dsh.sync(view.operation.taskId, 100, true, view.attemptId);
       else {
         if (view.operation.executor === "dsh") throw new AdmissionError("EXECUTOR_UNAVAILABLE", "The original DSH source is unavailable; no fallback is allowed.");
-        await this.coordinator.observeRecovery(view.operation.taskId);
+        await this.coordinator.observeRecovery(view.operation.taskId, view.attemptId);
       }
     } else if (!store.recoveries.closure(view.operation.taskId) && view.operation.preparationEnteredAt && !view.operation.preparationCompletedAt &&
         !view.operation.dispatchEnteredAt && view.operation.preparationSessionId) {
@@ -238,7 +239,10 @@ export class TaskApplicationService {
       // session, and an unreadable history records only that it was unreadable.
       store.operations.observePreparation(view.operation.operationId, this.coordinator.preparationEvidence(view.operation.preparationSessionId));
     }
-    return this.readOperationRecovery(targetOperationId);
+    const updated = this.readOperationRecovery(targetOperationId);
+    if (updated.guidance.code === "stale_attempt") throw new AdmissionError("STALE_ATTEMPT", "The original attempt changed while observing it.");
+    const summary = (receipt: typeof view) => ({ ...receipt.current, evidenceToken: receipt.evidenceToken, code: receipt.guidance.code });
+    return { ...updated, observation: { operationId: targetOperationId, before: summary(view), after: summary(updated) } };
   }
 
   /** Stored facts only: deliberately bypasses every synchronising coordinator method. */
@@ -446,7 +450,17 @@ export class TaskApplicationService {
   async sync(taskId: string, limit?: number) {
     const task = await (this.dshFor(taskId)?.sync(taskId, limit) ?? this.coordinator.sync(taskId, limit));
     if (task.attemptId && ["needs_review", "completed"].includes(task.state) && this.executionStatus(taskId).remoteStopped && this.coordinator.store.workspaceProtection.readView(taskId).baseline !== "missing") {
-      this.coordinator.store.workspaceProtection.review(taskId, task.attemptId);
+      try {
+        this.coordinator.store.workspaceProtection.review(taskId, task.attemptId);
+      } catch (error) {
+        // Two windows can finish the same read at once. Recompute the scope
+        // check once against the new revision, never the execution itself.
+        if (!(error instanceof AdmissionError) || error.code !== "READ_CONFLICT") throw error;
+        const current = this.requireTask(taskId);
+        if (current.attemptId !== task.attemptId || current.sessionId !== task.sessionId ||
+            current.state !== task.state || !this.executionStatus(taskId).remoteStopped) throw error;
+        this.coordinator.store.workspaceProtection.review(taskId, task.attemptId);
+      }
       return this.coordinator.store.get(taskId)!;
     }
     return task;

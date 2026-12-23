@@ -275,8 +275,8 @@
     },
     {
       "path": "docs/DEEPSEEK.md",
-      "sha256": "6c864e1b04f3e124a38da6d2c77ec2916f108414a8c8e478d0c0e8c9664eab13",
-      "bytes": 10017
+      "sha256": "1f38a45f427c6ae04eb648e40f31523ed23a57b692e68e882cea75fed9c16f08",
+      "bytes": 10350
     },
     {
       "path": "docs/DEPLOYMENT_ACCEPTANCE.md",
@@ -625,8 +625,8 @@
     },
     {
       "path": "skills/deepseek-executor/SKILL.md",
-      "sha256": "37389901ae0796e4d051b1806b495247281390a902f7fd9a6c4623916722ae3d",
-      "bytes": 5577
+      "sha256": "39bd870fe559494493c27c7b2a94485e5b3966d442a13c01f83dd283beed927a",
+      "bytes": 6812
     },
     {
       "path": "skills/deepseek-executor/references/setup.md",
@@ -635,8 +635,8 @@
     },
     {
       "path": "skills/workbuddy-executor/SKILL.md",
-      "sha256": "086f6fbed4fd284b304303bf7c0753f6c9406834d2d83c06b492ba8751b6e6dd",
-      "bytes": 5517
+      "sha256": "81609c88da877750b941c07ceb834fb0f790f06178f52b7e22371b6522a2dba7",
+      "bytes": 5848
     },
     {
       "path": "skills/workbuddy-executor/agents/openai.yaml",
@@ -725,8 +725,8 @@
     },
     {
       "path": "src/coordinator.ts",
-      "sha256": "46e0ef8fee7c75e6db85cd797c00c9cab7d9718135c04d2d14e57a084d326e6f",
-      "bytes": 70086
+      "sha256": "cef1209a3647ffede6f9959a60283f558133225d7ab7a18fd388acde859dd55c",
+      "bytes": 70512
     },
     {
       "path": "src/credit-balance.ts",
@@ -740,8 +740,8 @@
     },
     {
       "path": "src/deepseek-coordinator.ts",
-      "sha256": "39ccbe23096c4a91fe53fe49f41743514a6cc062844da4e4eaf8e3db5b8c7d43",
-      "bytes": 18014
+      "sha256": "7ec24ac375cf3e6c1b0971d8e513707e8a73d48cc547791e2fcd1568a52cab49",
+      "bytes": 18505
     },
     {
       "path": "src/deepseek-evidence.ts",
@@ -754,14 +754,19 @@
       "bytes": 10434
     },
     {
+      "path": "src/deepseek-recovery.ts",
+      "sha256": "beb18aa44e3ba9531805e76dc15f4e2b3a74f1d35a89b6d4248df47ac0570f12",
+      "bytes": 6482
+    },
+    {
       "path": "src/deepseek-server.ts",
-      "sha256": "285cdf146f17b1c4e977c1bdf91a9e0f19364ca5ba4b51d8d44dcf3261e5a2a3",
-      "bytes": 11104
+      "sha256": "8247452cf6c672734fbe2ab9f8195ac5d09ef5917a63839462f48a92847c0a5c",
+      "bytes": 11754
     },
     {
       "path": "src/deepseek-store.ts",
-      "sha256": "1df23aaa110f161cc5a16a4132e3460be41cb3a092273b4c90aaac8684c76b09",
-      "bytes": 15213
+      "sha256": "3a4c9e8bbd6d2087fed6a74b49ca9ac93c2ffe41ed46ad9ba42b6e182edcb9a8",
+      "bytes": 17025
     },
     {
       "path": "src/delivery-export.ts",
@@ -895,8 +900,8 @@
     },
     {
       "path": "src/dsh-coordinator.ts",
-      "sha256": "62ff1f53a5af979ee0352db3043b5c6a01756ea4bd1ecf6a47eb28e3c54aa0f7",
-      "bytes": 43701
+      "sha256": "3aa4fac105a430a77d5cc7797e0d9c6e57c46a965deb908ffe5b630a85d8d05e",
+      "bytes": 44723
     },
     {
       "path": "src/dsh-discovery.ts",
@@ -1020,8 +1025,8 @@
     },
     {
       "path": "src/operation-recovery.ts",
-      "sha256": "64c6bbe7d498c35a9131b15acceddd77f5ed72afd808c488e1460e7e21bfea5a",
-      "bytes": 17686
+      "sha256": "3e0e5bdfe407e2f49eb95bc504b145bec9f240650f0dea3e27bf09e365810d86",
+      "bytes": 22131
     },
     {
       "path": "src/persistent-service.ts",
@@ -1225,8 +1230,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "351b341eaca8cc8a93fd89b81170b5e03ba7904e8049dad985432dcd81c65c34",
-      "bytes": 27830
+      "sha256": "c27239dd65f91d6209db86a36c7a6ede286d1836e65a725741877f7851232744",
+      "bytes": 27904
     },
     {
       "path": "src/service-cli.ts",
@@ -1270,8 +1275,8 @@
     },
     {
       "path": "src/task-application-service.ts",
-      "sha256": "12bc6e907dc14c041a3fff01fc1c9789b733c82654e651522eb40cc77e550fa4",
-      "bytes": 34399
+      "sha256": "6907b860b09658ca5e769460d3c94b798f48af7c21fb0ab925d4e8d5a6c88452",
+      "bytes": 35599
     },
     {
       "path": "src/task-contract.ts",
@@ -1540,8 +1545,8 @@
     },
     {
       "path": "test/deepseek-coordinator.test.ts",
-      "sha256": "6fc84f20274c097594334dbabf3261238c8f99e87f33c41d423f2f91f5f49ade",
-      "bytes": 30259
+      "sha256": "70fb39a378ba6cbc1545370515d2e1189b09cf195705c85cfdee8a94dbaf1861",
+      "bytes": 38626
     },
     {
       "path": "test/deepseek-model-stdio.test.ts",
@@ -1555,8 +1560,8 @@
     },
     {
       "path": "test/deepseek-server.test.ts",
-      "sha256": "98573f4b8838b8ba0ae1d9c8a3463808c3792e6d21a17d4f1bf325dd7a157d1f",
-      "bytes": 7028
+      "sha256": "57749e5688477f924f5a69762af429df4549ad085da0aae1b418558856abb339",
+      "bytes": 9821
     },
     {
       "path": "test/delivery-baseline.test.ts",
@@ -1625,8 +1630,8 @@
     },
     {
       "path": "test/desktop-dispatch-e2e.test.ts",
-      "sha256": "54f69fade0666f614dbc0289b17111f837fd3b6db6f8e610204b5fef774804ee",
-      "bytes": 27383
+      "sha256": "0be7e3ee66a34fd718f355e035802366726fc46b94662d9e01cb65dd18d32d4b",
+      "bytes": 28405
     },
     {
       "path": "test/desktop-dispatch-terms.test.ts",
@@ -1665,8 +1670,8 @@
     },
     {
       "path": "test/desktop-queue.test.ts",
-      "sha256": "32f695ea843651b55c461622639a631f296c7d91d19d331128988e4aa3c1c079",
-      "bytes": 42068
+      "sha256": "e1ed6e73be922262d5c7a08e10b2b0575dee8a0abdeca9f2414dd98b6e18bec3",
+      "bytes": 45965
     },
     {
       "path": "test/desktop-readonly-resources.test.ts",
@@ -1690,8 +1695,8 @@
     },
     {
       "path": "test/desktop-worktrees.test.ts",
-      "sha256": "7cb1ec6edbf7037964e1a281669521984ba42ec4c9294e63ff058b0fe7c3cdc7",
-      "bytes": 9717
+      "sha256": "29d3e42be56d32cc555a97c3a191305a7050c19f82b1a14cd883c55b4f30cee1",
+      "bytes": 13139
     },
     {
       "path": "test/dispatch-preflight.test.ts",
@@ -2285,13 +2290,13 @@
     },
     {
       "path": "test/t4b-operation-recovery.test.ts",
-      "sha256": "42c320e39278ffe58b0bc66c53a97775a2b0885809d48ebfe3ca054d034b5cd8",
-      "bytes": 24733
+      "sha256": "40326cddd2a299041e0ed71b4bf2069fa7b854e5a1071d2968e2eb6d9b3d9d11",
+      "bytes": 27364
     },
     {
       "path": "test/t4c-preparation-observation.test.ts",
-      "sha256": "ff69e47076a573cbc7b731c392cca6f2ea071d9630144ca83419d34b9a269f56",
-      "bytes": 11465
+      "sha256": "2127f318d72984541a2d42a060f6b76d64c5ddec02e3cbbf851ed47937aeca27",
+      "bytes": 11849
     },
     {
       "path": "test/t4e-bridge-continuation-evidence.test.ts",
@@ -2460,13 +2465,13 @@
     },
     {
       "path": "workbench/app.mjs",
-      "sha256": "48a0e20ceff745b190abb72b600401be0a2b7038de203f86eeeac16324503ac7",
-      "bytes": 60437
+      "sha256": "3aae9e64452248206b68f5a6dd11f7670ab25da264250db8996aff0d88798606",
+      "bytes": 60539
     },
     {
       "path": "workbench/attention.mjs",
-      "sha256": "bfa0239ff8c68b2523f0d4dfebadc4f72e561c8c2fff59722c0315a59f5f97d3",
-      "bytes": 18166
+      "sha256": "bddbb55eaeb87b1d04f2ccb15b14335f1371a1eecbf3566f157a419bc18e1f93",
+      "bytes": 21949
     },
     {
       "path": "workbench/auto-refresh.mjs",
@@ -2490,13 +2495,13 @@
     },
     {
       "path": "workbench/controls.css",
-      "sha256": "ec8cf368af247906c4611ac999de1fc8b97dcd9e89cccf90ebd007faaf8bf48d",
-      "bytes": 4331
+      "sha256": "34e6a7e368f5dcfbc6be1bfe67f25c847268215a28d3729860ca11e6abb52368",
+      "bytes": 4984
     },
     {
       "path": "workbench/controls.mjs",
-      "sha256": "14bc3b4cb1d164967e85d56c81bef95809a2c76eac3300967e1956c311c843e6",
-      "bytes": 16204
+      "sha256": "92f23c856054b879dce8ed000b72ddc23a787b05a028f9f90ec4419fa888f9a6",
+      "bytes": 16596
     },
     {
       "path": "workbench/demo-source.mjs",
@@ -2510,8 +2515,8 @@
     },
     {
       "path": "workbench/dispatch.mjs",
-      "sha256": "76cb95f108f76497eaecb6543fe8677693eebfbd9bc7c6fd87587f22134d7f44",
-      "bytes": 79864
+      "sha256": "15a32b524d6da7ec2fc3625f89b8ad25a22b2f37912090b08c3b0ea4c8680d4b",
+      "bytes": 83143
     },
     {
       "path": "workbench/draft-templates.mjs",
@@ -2690,8 +2695,8 @@
     },
     {
       "path": "workbench/test/dispatch-project.test.mjs",
-      "sha256": "4b2c36049c79739ce0c782f3f32ff293e48f30632d652a82ea376b8277f89e07",
-      "bytes": 22112
+      "sha256": "5d5f0f6895c06bef48cfd18b6560b2794be1fc62db397e8af0a8a0d0191ac937",
+      "bytes": 23949
     },
     {
       "path": "workbench/test/finish-acceptance-task-panel.test.mjs",
@@ -2785,8 +2790,8 @@
     },
     {
       "path": "workbench/test/task-panel-recovery.test.mjs",
-      "sha256": "76754cad1e8ec7baf6d0c6c3643ecf4f533fbccaa523433c55beaaca39899131",
-      "bytes": 5893
+      "sha256": "3528fa83f73aaeb4de26c381d7c0189bebb50b9bff6b98339aaf8a77077e80fd",
+      "bytes": 8880
     },
     {
       "path": "workbench/test/workbench-layout-probe.mjs",
@@ -2795,8 +2800,8 @@
     },
     {
       "path": "workbench/test/worktrees.test.mjs",
-      "sha256": "c9a89a1932d45c1e9b6a3e09db7d4eefd54786ec41f4326195095b589e6513d3",
-      "bytes": 2437
+      "sha256": "e5d08c755295d5e1e3303131d4e2fb2749bca2e5544cb1d2e162b98d313977a0",
+      "bytes": 5792
     },
     {
       "path": "workbench/worktrees.css",
@@ -2805,8 +2810,8 @@
     },
     {
       "path": "workbench/worktrees.mjs",
-      "sha256": "87841fab750b48c3da1c3ea40c1d9076413c505f0d2f4f7e6784009c1ffca1cc",
-      "bytes": 15422
+      "sha256": "9f571eb751c622cc1e68c973032f23d3ac06c53fc9ba3d536ffb1ee6f5cabb4f",
+      "bytes": 17853
     }
   ]
 }

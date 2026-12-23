@@ -12,6 +12,7 @@ import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { runtimeVersion } from "./runtime-version.js";
 import { clientToolsSchema } from "./preflight-capabilities.js";
 import { deepSeekPreflight } from "./deepseek-preflight.js";
+import { listDeepSeekRecovery } from "./deepseek-recovery.js";
 
 const dbFile = process.env.DEEPSEEK_DB_FILE ?? fileURLToPath(new URL("../data/deepseek/tasks.sqlite", import.meta.url));
 const client = new DshClient(); const store = new DeepSeekStore(dbFile); const coordinator = new DeepSeekCoordinator(store, client);
@@ -48,12 +49,19 @@ server.tool("deepseek_send_task", "Supply the user's exact expectedSelection. Pe
   preflightFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("From a ready deepseek_preflight. Rechecks current facts before reserving a new task."),
   taskId: taskId.optional(), hostId, expectedSelection, sessionId: z.string().min(1), objective: z.string().min(1).max(100000), workspace: z.string().optional(), constraints: z.array(z.string()).max(30).optional(), acceptanceCommands: z.array(acceptanceCheck).max(30).optional(), timeoutSeconds, detail,
 }, ({ detail, ...input }) => guard(() => coordinator.send(input), detail));
-server.tool("deepseek_get_task", "Recover current attempt from persistent Harness events. brief returns status/result; evidence adds bounded tool calls/results and matching turn evidence without model streams; full includes raw local history for diagnosis.", { taskId, detail: z.enum(["brief", "evidence", "full"]).optional().default("brief"), eventLimit: z.number().int().min(1).max(500).optional().default(100) }, ({ taskId, detail, eventLimit }) => guard(async () => {
+server.tool("deepseek_get_task", "Explicitly synchronize the original open request from persisted Harness events. recovery shows before/after receipts, missing evidence and next actions. For local-only diagnosis use deepseek_list_tasks. brief returns status/result, evidence adds bounded tool evidence, full includes raw local history.", { taskId, detail: z.enum(["brief", "evidence", "full", "recovery"]).optional().default("brief"), eventLimit: z.number().int().min(1).max(500).optional().default(100) }, ({ taskId, detail, eventLimit }) => guard(async () => {
+  if (detail === "recovery") return { ok: true, task: await coordinator.observeRecovery(taskId) };
   const task = await coordinator.sync(taskId);
   return { ok: true, task, ...(detail === "full" ? { attempts: store.attempts(taskId), events: store.events(task.attemptId, eventLimit) } : detail === "evidence" ? { events: summarizeDeepSeekEvents(store.events(task.attemptId, eventLimit)), eventScope: `Evidence from the last ${eventLimit} locally synchronized events of the current attempt; raw history remains available with detail=full.` } : {}), acceptance: "A completed turn is needs_review. Inspect actual files/sources and relevant checks before acceptance." };
 }, detail));
 server.tool("deepseek_wait", "Wait at most 55 seconds for progress. Harness execution continues independently of the MCP process. Repeat wait until terminal/input state, then independently verify outputs.", { taskId, timeoutSeconds: z.number().int().min(0).max(55).optional().default(20), detail }, ({ taskId, timeoutSeconds, detail }) => guard(() => coordinator.wait(taskId, timeoutSeconds), detail));
-server.tool("deepseek_list_tasks", "Read durable task history. Resume get/wait for active or uncertain runs; list does not automatically redispatch tasks.", { limit: z.number().int().min(1).max(100).optional().default(20), detail }, ({ limit, detail }) => guard(async () => ({ ok: true, tasks: store.list(limit) }), detail));
+server.tool("deepseek_list_tasks", "Local receipts only. Use taskId and detail=recovery to diagnose an interruption without contacting Harness or changing tasks. Use deepseek_get_task or wait to explicitly synchronize events. Never resend.", {
+  taskId: taskId.optional(), limit: z.number().int().min(1).max(100).optional().default(20),
+  detail: z.enum(["brief", "full", "recovery"]).optional().default("brief"),
+}, ({ taskId, limit, detail }) => guard(async () => {
+  if (detail === "recovery") return listDeepSeekRecovery(store, taskId, limit);
+  return { ok: true, tasks: taskId ? [store.get(taskId)].filter(Boolean) : store.list(limit) };
+}, detail));
 server.tool("deepseek_continue_task", "Dispatch reviewed corrections into the same Harness conversation, preserving objective and scope. Checks append by default; acceptanceMode=replace requires the complete nonempty revised list when criteria change. Refuses active or uncertain runs.", { taskId, expectedSelection, feedback: z.string().min(1).max(20000), acceptanceCommands: z.array(acceptanceCheck).max(30).optional(), acceptanceMode: z.enum(["append", "replace"]).optional().default("append"), timeoutSeconds, detail }, ({ detail, ...input }) => guard(() => coordinator.continue(input), detail));
 server.tool("deepseek_cancel_task", "Request cancellation and record uncertainty. cancelled is recorded only after Harness confirms the run stopped; a request alone cannot unlock the session.", { taskId, reason: z.string().max(1000).optional(), detail }, ({ taskId, reason, detail }) => guard(() => coordinator.cancel(taskId, reason), detail));
 server.tool("deepseek_accept_task", "Record acceptance after independently inspecting actual artifacts and running relevant checks. Evidence is your audit statement; this tool only verifies supplied artifact paths exist and are nonempty.", { taskId, note: z.string().min(1).max(2000), evidence: z.array(z.string().min(1)).min(1).max(30), artifactPaths: z.array(z.string().min(1)).max(100).optional(), detail }, ({ taskId, note, evidence, artifactPaths, detail }) => guard(async () => ({ ok: true, task: await coordinator.accept(taskId, note, evidence, artifactPaths) }), detail));
@@ -66,7 +74,7 @@ function briefTask(task: DeepSeekTask) {
     report: clip(task.report), lastProgress: clip(task.lastProgress), evidence: task.evidence, reviewNote: task.reviewNote };
 }
 function clip(value?: string) { return value && value.length > 2000 ? `${value.slice(0, 2000)}\n[truncated; use deepseek_get_task detail=full for the complete local record]` : value; }
-async function guard(action: () => Promise<unknown>, detail: "brief" | "evidence" | "full" = "brief") {
+async function guard(action: () => Promise<unknown>, detail: "brief" | "evidence" | "full" | "recovery" = "brief") {
   let result: unknown;
   try { result = await action(); } catch (error) { result = { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   if (result && typeof result === "object") {
@@ -76,8 +84,10 @@ async function guard(action: () => Promise<unknown>, detail: "brief" | "evidence
       ...(detail === "full" ? task : briefTask(task)),
       acceptanceSource: task.state === "accepted" ? "deepseek_caller_evidence" : null,
     });
-    if (value.task) value.task = present(value.task as DeepSeekTask);
-    if (Array.isArray(value.tasks)) value.tasks = (value.tasks as DeepSeekTask[]).map(present);
+    if (detail !== "recovery") {
+      if (value.task) value.task = present(value.task as DeepSeekTask);
+      if (Array.isArray(value.tasks)) value.tasks = (value.tasks as DeepSeekTask[]).map(present);
+    }
   }
   return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
 }

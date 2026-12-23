@@ -21,7 +21,7 @@ description: 将适合的本地开发、修复、测试及资料整理交给桌�
 - 新任务使用稳定 taskId、operationId，初次提交的 expectedRevision 和 expectedAttemptId 为 null。显式指定项目、目标、精确可改范围、验收和期限。未声明写范围默认为只读，保护既有 dirty、暂存和未跟踪文件。
 - WorkBuddy 在 send_task 顶层传精确 model。DSH 先对工作区精确查会话，用本机已授权的 vnext-2 契约绑定 sessionId 和 execution，保持顶层模型、范围与检查参数为空。先持久准入再准备模型。参数、示例、兼容调用和窗口字段见 [派工与审查](references/dispatch.md)。
 - 在支持 `workbuddy_preflight` 的网关上，首次派工前用同一 taskId、workspace 和目标参数预检。项目路由的 WorkBuddy 传 model、scope 与 acceptanceCommands，统一 DSH 传 contract 和 sessionId。能读取本次工具清单时附 clientTools。只有 ready 为 true 才把返回的 preflightFingerprint 一并交给 send_task。阻塞时按 checks 修正后复查，不能去掉指纹绕过拒绝。老网关缺少此工具时明确说明未预检，沿用原有核对流程。
-- 结果不明时用原 operationId 查 get_operation。保留任务、会话、原操作和占用；禁止重发、换键或另开会话。独立 ensure_workspace 不授予原生准备权限。
+- 结果不明时按原 operationId 只读查询 workbuddy_get_operation_recovery，核对 operation、attemptId、proof、current、guidance 和 history。需要同步时仅对原操作调用 workbuddy_observe_operation_recovery，核对 observation.before 与 after。遇到 STALE_ATTEMPT 停止沿用旧操作，查当前轮次的原回执。旧版本无诊断字段时沿用 get_operation 与原有回执核对。保留原任务、会话和占用，不换键重发。独立 ensure_workspace 不授予原生准备权限。
 
 ## 3. 监督与停止
 

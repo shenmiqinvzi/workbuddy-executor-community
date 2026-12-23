@@ -21,6 +21,16 @@ export interface DeepSeekTask {
   reviewNote?: string; reviewedAt?: string;
 }
 export interface DeepSeekAttempt extends DeepSeekTask { feedback?: string; }
+
+/** A queue removal can establish cancellation before a turn exists. A result
+ * or a failure must always name the turn it ended. */
+function appliesToAttempt(task: DeepSeekTask, event: DeepSeekEvent): boolean {
+  if (event.requestId !== task.requestId || (task.turnId && event.turnId && event.turnId !== task.turnId)) return false;
+  if (event.type !== "completed" && event.type !== "failed" && event.type !== "cancelled") return true;
+  if (!event.turnId) return !task.turnId && event.type === "cancelled" && event.rawType === "agent/inbox/spliced";
+  return !event.rawType || event.rawType === "turn/end";
+}
+
 export class DeepSeekStore {
   private readonly db: DatabaseSync;
   constructor(readonly file: string) {
@@ -49,6 +59,24 @@ export class DeepSeekStore {
   events(attemptId: string, limit = 100): DeepSeekEvent[] {
     return (this.db.prepare("SELECT raw_json FROM (SELECT seq,raw_json FROM deepseek_events WHERE attempt_id=? ORDER BY seq DESC LIMIT ?) ORDER BY seq").all(attemptId, Math.max(1, Math.min(500, limit))) as { raw_json: string }[]).map((row) => JSON.parse(row.raw_json) as DeepSeekEvent);
   }
+  /** Bounded local references only. Never return messages, prompts or raw
+   * events to the recovery projection. A session-wide cursor can be ahead
+   * of the last event that belongs to this request. */
+  recoveryEvidence(task: DeepSeekTask) {
+    const rows = this.db.prepare(`SELECT seq,
+      json_extract(raw_json,'$.requestId') AS requestId, json_extract(raw_json,'$.turnId') AS turnId,
+      json_extract(raw_json,'$.type') AS type, json_extract(raw_json,'$.rawType') AS rawType,
+      json_type(raw_json,'$.text')='text' AS hasText
+      FROM deepseek_events WHERE attempt_id=? AND seq<=? ORDER BY seq DESC LIMIT 65`)
+      .all(task.attemptId, task.lastEventSeq) as unknown as Array<DeepSeekEvent & { hasText: number }>;
+    const matching = rows.slice(0, 64).filter(event => appliesToAttempt(task, event));
+    return {
+      lastMatchedSeq: matching[0]?.seq ?? null,
+      assistantMessageSeq: matching.find(event => event.rawType === "assistant/message" && event.hasText)?.seq ?? null,
+      terminalSeq: matching.reverse().find(event => ["completed", "cancelled", "failed"].includes(event.type))?.seq ?? null,
+      truncated: rows.length > 64,
+    };
+  }
   /** Identity and session lock commit before the remote prompt can be sent. */
   reserve(task: DeepSeekTask, feedback?: string): { created: boolean; task: DeepSeekTask } {
     return this.transaction(() => {
@@ -76,7 +104,7 @@ export class DeepSeekStore {
   applyEvents(taskId: string, attemptId: string, events: DeepSeekEvent[], cursor: number, anchor?: DeepSeekRequestModelEvidence): DeepSeekTask {
     return this.transaction(() => {
       let task = this.require(taskId);
-      if (task.attemptId !== attemptId) return task;
+      if (task.attemptId !== attemptId || !task.runOpen) return task;
       // A continuation can reuse the host's earlier header. A header belonging
       // to this turn takes precedence, even when delivered on a later page.
       if (task.runOpen && task.expectedSelection && !task.modelEvidence && anchor &&
@@ -90,7 +118,7 @@ export class DeepSeekStore {
         const exists = this.db.prepare("SELECT seq FROM deepseek_events WHERE attempt_id=? AND seq=?").get(attemptId, event.seq);
         if (exists) continue;
         this.db.prepare("INSERT INTO deepseek_events(attempt_id,seq,raw_json) VALUES(?,?,?)").run(attemptId, event.seq, JSON.stringify(event));
-        if (event.requestId !== task.requestId || (task.turnId && event.turnId && event.turnId !== task.turnId) || !task.runOpen) continue;
+        if (!task.runOpen || !appliesToAttempt(task, event)) continue;
         task = { ...task, turnId: task.turnId ?? (event.type === "accepted" ? undefined : event.turnId), dispatchState: "accepted", lastProgress: event.text ?? task.lastProgress };
         if (task.expectedSelection && event.rawType === "request/header") {
           const config = (event.data as { header?: { config?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } } } | undefined)?.header?.config;
@@ -131,13 +159,14 @@ export class DeepSeekStore {
         }
       }
       task.lastEventSeq = Math.max(task.lastEventSeq, Number.isSafeInteger(cursor) ? cursor : -1, ...events.map((event) => Number.isSafeInteger(event.seq) ? event.seq : -1));
+      task.syncError = undefined;
       task.updatedAt = new Date().toISOString(); this.write(task); return task;
     });
   }
   /** An empty successful page still proves transport recovered, without bypassing input/cancel/deadline blockers. */
   syncSucceeded(taskId: string, attemptId: string, eventPageLimit: number): DeepSeekTask {
     return this.transaction(() => {
-      const task = this.require(taskId); if (task.attemptId !== attemptId) return task;
+      const task = this.require(taskId); if (task.attemptId !== attemptId || !task.runOpen) return task;
       const next = { ...task, syncError: undefined, eventPageLimit, updatedAt: new Date().toISOString() };
       if (next.runOpen && next.blockingKind === "transport") {
         next.state = next.cancelRequested ? "blocked" : next.dispatchState === "accepted" ? "working" : "queued";

@@ -300,8 +300,9 @@ export class TaskCoordinator {
       return { ok: false, task: result.task, error: message };
     }
   }
-  async sync(taskId: string, limit = 100): Promise<StoredTask> {
+  async sync(taskId: string, limit = 100, expectedAttemptId?: string): Promise<StoredTask> {
     const task = this.requireTask(taskId);
+    if (expectedAttemptId && task.attemptId !== expectedAttemptId) throw new AdmissionError("STALE_ATTEMPT", "The recovery attempt changed before observation.");
     // Background WorkBuddy readers share the ledger with Harness. Only the
     // DSH adapter can advance a bound request using its native event cursor.
     if (task.runtimeSource === "dsh" || (task.attemptId && this.store.dshBindings.get(task.attemptId))) return task;
@@ -321,6 +322,7 @@ export class TaskCoordinator {
     // collected whenever a snapshot exists for the same attempt.
     if (terminal && (!task.attemptId || !/^run-[a-f0-9-]{36}$/.test(task.attemptId) || !this.client.runSnapshot(task.attemptId))) return task;
     const messages = await this.client.messages({ afterMessageId: task.lastMessageId, limit });
+    if (expectedAttemptId && this.requireTask(taskId).attemptId !== expectedAttemptId) throw new AdmissionError("STALE_ATTEMPT", "The recovery attempt changed during observation.");
     if (!messages.length) {
       // Nothing new on the wire; still reconcile run-file evidence (a stop
       // proof may have appeared without any message) and, for terminal tasks
@@ -472,9 +474,9 @@ export class TaskCoordinator {
     const converged = this.store.updateAttempt(task.taskId, task.attemptId, patch);
     return converged.applied ? converged.task : task;
   }
-  observeRecovery(taskId: string) {
+  observeRecovery(taskId: string, expectedAttemptId?: string) {
     if (this.config.backend !== "desktop-queue") throw new AdmissionError("EXECUTOR_CAPABILITY_MISSING", "Recovery observation requires the original desktop queue source.");
-    return this.sync(taskId);
+    return this.sync(taskId, 100, expectedAttemptId);
   }
 
   /**

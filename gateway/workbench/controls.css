@@ -26,6 +26,14 @@
 .attention-next {font-size:13px;line-height:1.7;color:var(--muted);margin:0 0 12px;overflow-wrap:anywhere}
 .attention-card .button {min-height:38px;padding:7px 13px}
 .attention-card .button:disabled {opacity:.55;cursor:not-allowed}
+.recovery-guide {margin:16px 0;padding:14px 16px;border-left:3px solid var(--accent);background:var(--raised);overflow-wrap:anywhere}
+.attention-card .recovery-guide {margin:0 0 12px;padding:0;border-left:0;background:transparent}
+.recovery-guide h3 {font-size:15px;font-weight:600;line-height:1.5;margin:0 0 10px}
+.recovery-guide dl {font-size:13px;line-height:1.65;margin:0;display:grid;gap:8px}
+.recovery-guide dl > div {display:grid;grid-template-columns:5em minmax(0,1fr);gap:10px}
+.recovery-guide dt {color:var(--muted)}
+.recovery-guide dd {margin:0}
+@media(max-width:520px){.recovery-guide dl > div {grid-template-columns:minmax(0,1fr);gap:1px}}
 .attention-facts {margin-top:14px;display:grid;gap:6px}
 .attention-facts[hidden] {display:none}
 .attention-fact {display:grid;grid-template-columns:8.5em 1fr;gap:10px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}

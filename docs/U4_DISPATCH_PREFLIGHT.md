@@ -107,6 +107,8 @@ U4 在新任务提交前列出影响执行的条件。预检只读取当前状�
 
 **复核范围**　本轮补跑 7 个核心文件，18/18 通过。TaskView 类型检查、既有验收矩阵和 556 个文件的快照校验均通过。实测覆盖独立 DSH 的首次派工路径，U4.3 的模板与失效确认仍为自动化证据。本机 WorkBuddy 模型目录查询超时，未对该入口派工。未操作原生工作台窗口、替换安装或发布版本。
 
+**推送后核对**　[功能提交 cc4a221](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cc4a221c4b25e4ad23efc44ec610fe8ea15333c5) 对应的 [Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51384280265) 和 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51384280261) 均通过。
+
 ### 自动化复验方法
 
 在已安装依赖的 `gateway/` 目录执行。先构建网关，确保标准输入输出测试运行的是本轮代码。

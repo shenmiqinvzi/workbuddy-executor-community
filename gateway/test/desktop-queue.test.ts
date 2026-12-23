@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { loadConfig, type Config } from "../src/config.js";
 import { DesktopQueue, assertDesktopCaller, ownedCommandStopReason, windowsWorkerCommand } from "../src/desktop-queue.js";
 import { TaskStore } from "../src/task-store.js";
+import { TaskApplicationService } from "../src/task-application-service.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
 import { TaskCoordinator, type JournalFiles } from "../src/coordinator.js";
 import { RunJournal } from "../src/run-journal.js";
@@ -29,6 +30,65 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const send = (taskId = "unit-task") => coordinator.send({ model: "synthetic-user-choice", taskId, objective: "Unit transport fixture", workspace: dir, sessionId: "unit-session", constraints: ["Keep original constraint"], timeoutSeconds: 120 });
   return { dir, config, store, client, coordinator, queue, send };
 }
+
+test("U5.1 and U5.2: reopen after a lost send response, observe from two connections and fence a late first round", async t => {
+  const f = fixture(t);
+  const taskId = "receipt-lost", operationId = "original-send";
+  // Persist a successful native queue hand-off. The caller never uses the
+  // returned task or receipt. New clients must recover by operationId alone.
+  await f.coordinator.send({ taskId, operationId, expectedAttemptId: null, expectedRevision: null, sessionId: "unit-session",
+    workspace: f.dir, model: "synthetic-user-choice", objective: "Recover the original request", timeoutSeconds: 120 });
+  const stores = [new TaskStore(f.config.dbFile), new TaskStore(f.config.dbFile)] as const;
+  const clients = stores.map(store => new TaskApplicationService(
+    new TaskCoordinator(f.config, store, new WorkBuddyClient(f.config)), 3, f.config.runsDir!));
+  try {
+    const first = clients[0]!.readOperationRecovery(operationId);
+    assert.equal(first.operation.taskId, taskId);
+    assert.equal(first.operation.state, "succeeded");
+    assert.equal(first.guidance.code, "awaiting_stop");
+    assert.equal(first.current.holdsCapacity, true);
+    const claim = await f.queue.claim("unit-session", 0);
+    if (claim.status !== "task") throw Error("Missing native request");
+    assert.equal(claim.attemptId, first.attemptId);
+    f.queue.report({ ...claim, status: "completed", text: "TASK_STATUS: completed\nRecovered report", artifacts: [] });
+    f.queue.observeNative(claim.attemptId, { state: "busy", workspace: f.dir });
+    const both = await Promise.all(clients.map(service => service.observeOperationRecovery(operationId)));
+    for (const view of both) {
+      assert.equal(view.guidance.code, "report_without_stop");
+      assert.deepEqual(view.guidance.missing, ["native_stop"]);
+      assert.equal(view.observation.before.attemptId, claim.attemptId);
+      assert.equal(view.observation.after.attemptId, claim.attemptId);
+      assert.equal(view.observation.after.evidenceToken, view.evidenceToken);
+      assert.equal(view.current.holdsCapacity, true);
+      assert.ok(!view.available.includes("close"));
+    }
+    const status = clients[0]!.statusView(stores[0].get(taskId)!);
+    assert.equal(status.displayState, "waiting_stop");
+    assert.deepEqual(status.allowedActions, []);
+    assert.equal(stores[1].get(taskId)!.sessionId, claim.sessionId);
+    assert.equal(stores[0].operations.forTask(taskId).filter(op => op.kind === "queue").length, 1);
+    assert.equal(stores[1].listTaskEvents(taskId).events.filter(e => e.type === "report_received").length, 1);
+    assert.equal(fs.readdirSync(f.config.runsDir!).filter(name => name.startsWith("run-")).length, 1);
+    f.queue.observeNative(claim.attemptId, { state: "idle", workspace: f.dir });
+    const stopped = await clients[1]!.observeOperationRecovery(operationId);
+    assert.equal(stopped.guidance.code, "native_stopped");
+    assert.ok(clients[1]!.statusView(stores[1].get(taskId)!).allowedActions.includes("rework"));
+
+    await f.coordinator.continue({ taskId, feedback: "Review correction" });
+    const current = stores[0].get(taskId)!;
+    assert.notEqual(current.attemptId, claim.attemptId);
+    const old = clients[0]!.readOperationRecovery(operationId);
+    assert.equal(old.guidance.code, "stale_attempt");
+    assert.equal(old.guidance.canObserve, false);
+    assert.deepEqual(old.available, []);
+    assert.deepEqual(old.proof, { reconcile: null, close: null });
+    await assert.rejects(clients[1]!.observeOperationRecovery(operationId), { code: "STALE_ATTEMPT" });
+    assert.deepEqual(stores[0].get(taskId), current);
+    assert.equal(stores[0].operations.occupant()?.taskId, taskId);
+  } finally {
+    for (const store of stores) store.close();
+  }
+});
 
 test("queue dispatch does not claim provenance; native claim/report survive reconnect and same-session rework", async (t) => {
   const f = fixture(t);

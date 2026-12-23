@@ -1,4 +1,5 @@
 import { formatTime } from './model.mjs';
+import { recoveryGuide } from './dispatch.mjs';
 
 const route = '/workbench/v1/panel/worktrees';
 export function worktreeDetailPath(id) {
@@ -21,6 +22,40 @@ const issues = {
     encoding: '包含无法以 UTF-8 显示的内容。',
     incomplete: '可能包含忽略文件、二进制内容或超过 256 KiB 的差异。',
 };
+
+function decided(row) {
+    const { receipt, taskId, stage } = row;
+    return (stage === 'closed' || stage === 'cleanup') && receipt?.taskId === taskId &&
+        ['adopt','discard'].includes(receipt.decision) && receipt.cleanupPending === (stage === 'cleanup') &&
+        Array.isArray(receipt.files) && Number.isFinite(Date.parse(receipt.resolvedAt)) && /^[a-f0-9]{64}$/.test(receipt.previewId);
+}
+export function worktreeRecovery(row, uncertain = false) {
+    const { receipt, stage } = row;
+    if (decided(row)) {
+        if (stage !== 'cleanup') return null;
+        const locked = receipt.cleanupCode === 'EBUSY';
+        return { code:locked ? 'cleanup_busy' : 'cleanup_pending', title:locked ? '隔离目录仍被占用' : '原决定已生效，尚待清理',
+            known:(receipt.decision === 'adopt' ? '已写回原项目' : '已放弃，未写回原项目') + '。决定时间 ' + formatTime(receipt.resolvedAt) + '。',
+            missing:'需确认隔离目录已释放，且没有需要保留的新增文件。',
+            next:'检查目录内容，关闭占用它的终端或会话。确认后可在桌面重试清理。',
+            blocked:'只清理原决定对应的目录，不会再次应用补丁。' };
+    }
+    if (uncertain || stage !== 'open' || receipt) return {
+        code:'worktree_unknown', title:'操作结果尚未确认',
+        known:stage === 'creating' ? '已记录创建隔离目录的请求。' : '已记录处理请求，未见可核对的完整回执。',
+        missing:'原决定是否生效、原项目与隔离目录的实际状态。',
+        next:'刷新预览，核对原任务的回执和两个目录中的文件变化。',
+        blocked:'保留现场。原任务的验收状态无法证明写回结果，不要重复写回或删除目录。'
+    };
+    if (row.adoptionBlocker === 'WORKTREE_CONFLICT' || row.conflicts?.length) return {
+        code:'adoption_blocked', title:'隔离修改暂不能采纳',
+        known:'当前差异存在冲突或无法完整展示，下方列出了核对项。',
+        missing:'完整、无冲突且与审查记录一致的补丁。',
+        next:'保留原项目改动，逐项核对文件和 Git 基线，处理后刷新预览。',
+        blocked:'不能强制覆盖文件，也不能沿用旧预览确认采纳。'
+    };
+    return null;
+}
 
 export function treeLabel(row) {
     const decision = row.receipt?.decision ?? row.decision;
@@ -111,7 +146,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         const bar = h('header', { class: 'tree-bar' },
             selected && button('返回列表', () => { selected = null; detailRequest?.abort(); list(); void refresh(); }),
             h('h2', { id: 'tree-title' }, '隔离修改'),
-            button(selected ? '刷新预览' : '刷新', () => selected ? detail(selected, { manual: true }) : refresh(), { id: 'tree-refresh' }),
+            button(selected ? '刷新预览' : '刷新', () => selected ? detail(selected) : refresh(), { id: 'tree-refresh' }),
             button('关闭', () => dialog.close(), { id: 'tree-close' }));
         dialog.replaceChildren(bar, h('div', { class: 'tree-content' }, children));
     }
@@ -147,12 +182,12 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     function actions(row) {
         if (source().kind !== 'live' || !canWrite() || !['open', 'cleanup'].includes(row.stage)) return null;
         if (writing) return h('p', { role: 'status' }, '请在桌面窗口核对并确认，随后将查询处理回执。');
-        if (uncertain.has(row.taskId)) return h('p', { role: 'alert', class: 'notice' }, '操作结果尚未确认。请先刷新预览、核对目录和回执，不要重复写回。');
+        if (uncertain.has(row.taskId) || (row.receipt && !decided(row))) return null;
         const decide = (action, label) => button(label, () => submit(row, action), { id: 'tree-' + action });
-        if (row.stage === 'cleanup') return row.receipt?.cleanupPending ? decide('cleanup', '重试清理') : null;
+        if (row.stage === 'cleanup') return decided(row) ? decide('cleanup', '重试清理') : null;
         if (!row.canDiscard && !row.canAdopt) return null;
         return h('div', { class: 'tree-actions' },
-            row.canAdopt && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
+            row.canAdopt && !row.adoptionBlocker && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
             row.canDiscard && decide('discard', '放弃隔离修改'),
             h('span', {}, '关闭可保留现场。放弃会移除隔离目录及其中的临时和忽略文件。'));
     }
@@ -183,24 +218,27 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     }
     function renderDetail(row, message = '') {
         const { receipt, stage, taskId } = row;
+        const diagnosis = worktreeRecovery(row, uncertain.has(taskId));
+        const unknown = diagnosis?.code === 'worktree_unknown';
         const fields = [['原项目', row.source], ['隔离目录', row.workspace], ['任务编号', taskId]];
         if (row.base) fields.push(['基线', row.base]);
-        if (receipt) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
-        frame(h('h3', { class: 'tree-label' }, treeLabel(row)),
+        if (decided(row)) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
+        frame(h('h3', { class: 'tree-label' }, unknown ? '处理结果待核对' : treeLabel(row)),
             message && h('p', { role: 'status', class: 'notice' }, message),
             h('dl', {}, fields.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
             row.taskState && button('查看原任务与停止、审查记录', () => { dialog.close(); onTask(taskId); }, { class: 'text-button' }),
-            receipt ? [
-                h('p', {}, receipt.decision === 'adopt' ? '已写回原项目，不会再次应用补丁。' : '已放弃，未写回原项目。'),
-                receipt.cleanupPending && h('p', { class: 'notice' }, '决定已生效。请核对隔离目录有无新增文件，关闭占用它的终端或会话后再清理。 ', receipt.cleanupCode),
+            diagnosis && recoveryGuide(diagnosis),
+            unknown ? null : receipt ? [
+                !receipt.cleanupPending && h('p', {}, receipt.decision === 'adopt' ? '已写回原项目，不会再次应用补丁。' : '已放弃，未写回原项目。'),
+                receipt.cleanupPending && receipt.cleanupCode && h('p', {}, '清理状态码 ', receipt.cleanupCode),
                 h('h3', {}, '处理回执 · ' + receipt.files.length + ' 个文件'),
                 h('ul', {}, receipt.files.map(file => h('li', {}, file))),
-            ] : stage === 'open' ? [
+            ] : [
                 h('p', {}, '隔离修改尚未写回原项目。'), changes(row),
-            ] : h('p', { class: 'notice' }, '结果尚未确认。请保留现场，核对两个目录、Git 状态和处理回执。不要重复写回或删除目录。'),
+            ],
             actions(row));
     }
-    async function detail(id, { manual = false, message = '' } = {}) {
+    async function detail(id, { message = '' } = {}) {
         selected = id;
         detailRequest?.abort();
         const api = source(), request = detailRequest = new AbortController();
@@ -209,7 +247,9 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             const body = await api.read(worktreeDetailPath(id), request.signal, 90000);
             if (request.signal.aborted || api !== source() || !dialog.open) return;
             if (!body.ok || body.value?.taskId !== id) throw body.error;
-            if (body.value.receipt || manual) uncertain.delete(id);
+            // A manual refresh can still read an open tree while the first
+            // request is in flight. Only a matching saved decision clears it.
+            if (decided(body.value)) uncertain.delete(id);
             renderDetail(body.value, message);
         } catch (error) {
             if (request.signal.aborted || api !== source() || !dialog.open) return;

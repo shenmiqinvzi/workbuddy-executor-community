@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionReason, reportAuthentication } from '../attention.mjs';
+import { attentionReason, renderAttention, reportAuthentication } from '../attention.mjs';
+import { installMiniDom } from './support/mini-dom.mjs';
 import { stateInfo, formatTime } from '../model.mjs';
 import { controlCandidates, unavailableReasons } from '../controls.mjs';
 
@@ -18,6 +19,51 @@ const record = (view = {}, extra = {}) => ({
     ...extra,
 });
 const review = (over = {}) => ({ attemptId: 'run-1', reviewId: 'review-1', basisRevision: 'rev-1', committedRevision: 'rev-2', checks: [{ checkId: 'check-1', status: 'passed', actor: 'independent_reviewer' }], ...over });
+
+test('U5 a report, timeout and late stop from an old attempt never unlock this attempt', async t => {
+    installMiniDom();
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (_, init) => {
+        requests.push(JSON.parse(init.body));
+        return Response.json({ok:true, value:{ available:true, taskId:'desktop-1', task:{attemptId:'run-old'},
+            stop:{nativeStoppedAt:'2026-11-01T01:02:03Z'}, capacityHeld:false }});
+    });
+    const waiting = { remoteStopped:false, timing:{nativeStoppedAt:null}, binding:{runtimeSource:'dsh'} };
+    for (const displayState of ['waiting_stop','running','expired']) {
+        const current = record({...waiting, displayState}, {reviews:[review({attemptId:'run-old'})]});
+        const card = renderAttention(current);
+        assert.match(card.textContent, /已知事实.*待核实.*DSH 终态.*下一步.*操作限制.*不能释放执行容量/);
+        if (displayState === 'expired') assert.match(card.textContent, /已超过期限/);
+        assert.deepEqual(card.querySelectorAll('button'), [], 'a browser cannot invoke the desktop host');
+        assert.deepEqual(controlCandidates(current), []);
+    }
+    const card = renderAttention(record({...waiting,displayState:'waiting_stop'}), { desktopAvailable:true });
+    assert.equal(requests.length,0);
+    assert.match(card.textContent, /更新执行状态/);
+    card.querySelector('button').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests,[{action:'attention_verify',parameters:{taskId:'desktop-1'}}]);
+    assert.match(card.textContent, /轮次不匹配/);
+    assert.doesNotMatch(card.textContent, /2026-11-01/);
+    assert.deepEqual(controlCandidates(record({}, {reviews:[review()]})), ['rework','accept']);
+});
+
+test('U5 only a current independent checker error gets environment recovery guidance', () => {
+    installMiniDom();
+    const failed = review({checks:[{checkId:'<img src=x>',status:'checker_error',actor:'program'}]});
+    const current = record({}, {reviews:[failed]});
+    const card = renderAttention(current);
+    assert.match(card.textContent, /检查器异常.*<img src=x>.*核对命令、输入与环境.*不能跳过/);
+    assert.equal(card.querySelector('img'), null);
+    assert.deepEqual(controlCandidates(current), ['rework','review']);
+    for (const stale of [{attemptId:'run-older'}, {committedRevision:'rev-older'}]) {
+        assert.doesNotMatch(renderAttention(record({}, {reviews:[{...failed,...stale}]})).textContent, /检查器异常/);
+        assert.deepEqual(controlCandidates(record({}, {reviews:[review(stale)]})), ['rework','review']);
+    }
+    const orphan = record({runOrphaned:true, dispatchLease:{ownerPid:123}}, {reviews:[review()]});
+    assert.match(renderAttention(orphan).textContent, /未收到原操作回执.*禁止重派/);
+    assert.deepEqual(controlCandidates(orphan), []);
+});
 
 test('a report that arrives while the run is still busy is not a result', () => {
     for (const [state, label] of [['running', /尚未确认停止/], ['queued', /仍在排队/], ['waiting_input', /尚未确认停止/]]) {

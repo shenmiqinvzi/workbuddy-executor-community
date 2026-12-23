@@ -33,6 +33,53 @@ test("MCP health returns sanitized choices for multiple live hosts without attem
   assert.ok(tools.tools.some(tool => tool.name === "deepseek_list_models"));
 });
 
+test("MCP recovery list reads only local receipts, get explicitly observes the original request without resending", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-receipt-"));
+  const dbFile = path.join(dir, "tasks.sqlite");
+  const store = new DeepSeekStore(dbFile);
+  const now = new Date().toISOString();
+  const task: DeepSeekTask = {
+    taskId: "recover", hostId: "test-host", sessionId: "test-session", objective: "PRIVATE_GOAL",
+    constraints: [], acceptanceCommands: [], attemptId: "original", requestId: "original", attempt: 1,
+    state: "blocked", blockingKind: "dispatch_unknown", blockingReason: "PRIVATE_TRANSPORT",
+    runOpen: true, dispatchState: "uncertain", createdAt: now, updatedAt: now, deadlineAt: now,
+    lastEventSeq: -1, evidence: [], artifacts: [],
+  };
+  store.reserve(task);
+  const client = new Client({ name: "recovery-test", version: "1" });
+  t.after(async () => { await client.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", path.resolve("src/deepseek-server.ts")],
+    env: { DEEPSEEK_DB_FILE: dbFile, DEEPSEEK_BRIDGE_REGISTRY_DIR: path.join(dir, "empty-registry") }, stderr: "pipe",
+  }));
+  async function call(name: string, taskId = task.taskId) {
+    const result = await client.callTool({ name, arguments: { taskId, detail: "recovery" } });
+    assert.notEqual(result.isError, true);
+    const serialized = (result.content as { text: string }[])[0]!.text;
+    assert.doesNotMatch(serialized, /PRIVATE_GOAL|PRIVATE_TRANSPORT|HOST_NOT_FOUND|empty-registry/);
+    return JSON.parse(serialized);
+  }
+  const local = await call("deepseek_list_tasks");
+  assert.equal(local.readOnly, true);
+  assert.equal(local.tasks.length, 1);
+  assert.equal(local.tasks[0].recovery.source, "local_receipts");
+  assert.equal(local.tasks[0].recovery.observation, null);
+  assert.equal(local.tasks[0].syncFailed, false);
+  assert.deepEqual((await call("deepseek_list_tasks", "other")).tasks, []);
+  assert.deepEqual(store.get(task.taskId), task);
+  const synced = await call("deepseek_get_task");
+  const observation = synced.task.recovery.observation;
+  assert.equal(observation.attempted, true);
+  assert.equal(observation.sameAttempt, true);
+  assert.equal(observation.before.syncFailed, false);
+  assert.equal(observation.after.syncFailed, true);
+  assert.equal(observation.after.runOpen, true);
+  assert.equal(observation.after.requestId, task.requestId);
+  assert.equal(synced.task.recovery.facts.stop, "unconfirmed");
+  assert.equal(store.attempts(task.taskId).length, 1);
+  assert.equal((await call("deepseek_list_tasks")).tasks[0].syncFailed, true);
+});
+
 test("MCP evidence preserves execution identity and tool results while full retains raw diagnostic history", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-evidence-")); const dbFile = path.join(dir, "tasks.sqlite");
   const store = new DeepSeekStore(dbFile); const now = new Date().toISOString();

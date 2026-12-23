@@ -63,8 +63,14 @@ const closedEvent = (sql: DatabaseSync, sourceRef: string) => sql.prepare("SELEC
 
 test("C01: an observed registered reserved session closes an abandoned preparation as never dispatched", async t => {
   const f = fixture(t); await f.preparation();
-  assert.deepEqual(f.service.readOperationRecovery("send").available, [], "an unobserved preparation never authorises closure");
+  const pending = f.service.readOperationRecovery("send");
+  assert.deepEqual(pending.available, [], "an unobserved preparation never authorises closure");
+  assert.equal(pending.guidance.code, "preparation_unknown");
+  assert.equal(pending.guidance.canObserve, true);
   const observed = await f.service.observeOperationRecovery("send");
+  assert.equal(observed.observation.before.code, "preparation_unknown");
+  assert.equal(observed.observation.after.code, "not_dispatched");
+  assert.notEqual(observed.observation.before.evidenceToken, observed.observation.after.evidenceToken);
   assert.equal(observed.preparation.observation?.state, "registered");
   assert.equal(observed.preparation.observation?.sessionId, "reserved-session");
   assert.equal(observed.preparation.reservedSessionId, "reserved-session");

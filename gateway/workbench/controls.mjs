@@ -10,9 +10,12 @@ export function controlCandidates(record) {
     if(!view?.revision||!attempt?.id)return [];
     const result=[];
     if(['queued','working'].includes(state)&&view.remoteStopped!==true)result.push('cancel');
+    if (view.runOrphaned || view.displayState === 'waiting_stop' || view.displayState === 'expired' ||
+        record.presentation?.blockingReason === 'journal_unreadable' ||
+        view.remoteStopped === true && view.timing && !Number.isFinite(Date.parse(view.timing.nativeStoppedAt))) return [];
     if(['needs_review','blocked'].includes(state)&&view.remoteStopped===true&&Number.isInteger(attempt.number)&&Number.isInteger(attempt.limit)&&attempt.number<attempt.limit)result.push('rework');
     if(state==='needs_review'&&view.remoteStopped===true&&(!review||review.committedRevision!==view.revision||review.checks?.some(check=>check.status!=='passed'||check.actor==='worker')))result.push('review');
-    if(state==='needs_review'&&view.remoteStopped===true&&review?.checks?.length&&review.checks.every(check=>check.status==='passed'&&check.actor!=='worker'))result.push('accept');
+    if(state==='needs_review'&&view.remoteStopped===true&&review?.committedRevision===view.revision&&review?.checks?.length&&review.checks.every(check=>check.status==='passed'&&check.actor!=='worker'&&(!check.attemptId||check.attemptId===attempt.id)))result.push('accept');
     return result;
 }
 

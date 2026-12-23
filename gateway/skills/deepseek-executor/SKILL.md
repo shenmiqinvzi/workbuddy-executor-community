@@ -10,7 +10,7 @@ Codex 负责派工、必要核对和返工；DeepSeek Harness 的原生会话使
 ## 连接与派工
 
 - 使用 `deepseek` MCP。没有工具或连接失败时读 [安装与恢复](references/setup.md)；已安装的 MCP 暂未进入当前对话工具列表时，可使用项目自带的同一 MCP 客户端。Skill 本身不包含连接程序。
-- 已知 taskId 时先用 `deepseek_get_task` 同步原任务；`deepseek_list_tasks` 只读取本地快照，Host 离线时的 `working` 不是实时执行证明。首次连接用 `deepseek_health` 和 `deepseek_list_sessions` 核对 Host、profile、会话及工作目录。存在多个 Host 或会话时明确选择，不凭最新时间猜测。App 和网页可以使用不同 profile、工具与模型。
+- 已知 taskId 时先用 `deepseek_list_tasks({taskId, detail:"recovery"})` 查看原任务的本地回执。若客户端不支持恢复详情，先查 `deepseek_list_tasks`，再核对原任务编号。本地的 `working` 不能证明宿主仍在线。首次连接用 `deepseek_health` 和 `deepseek_list_sessions` 核对 Host、profile、会话及工作目录。存在多个 Host 或会话时明确选择，不凭最新时间猜测。App 和网页可以使用不同 profile、工具与模型。
 - 使用专用 Harness 会话。新建会话要给出真实工作目录；绑定后返工保留同一 Host 与 sessionId。当前会话执行中时等待，不重叠派工。
 - 新任务先用 `deepseek_list_models({hostId})` 只读列出来源、模型、推理档位和费用，明确告知未知价格可能计费。用户确认本次选择后，向 `deepseek_send_task` 传入 `expectedSelection: {providerId, modelId, reasoningEffort}`。只有目录无推理选项时才传 `reasoningEffort: null`。不根据会话现状推断授权，不自动换用其他模型。
 - 支持 `deepseek_preflight` 时，首次派工前用本次 hostId、sessionId、workspace、expectedSelection 和 acceptanceCommands 预检。能读取本次工具清单时附 clientTools。检查 ready 和每项提示，阻塞时修正后复查。将通过后返回的 preflightFingerprint 一并交给 deepseek_send_task，指纹失效不能删掉重送。旧版缺少该工具时说明未预检并沿用原有核对流程。
@@ -18,6 +18,12 @@ Codex 负责派工、必要核对和返工；DeepSeek Harness 的原生会话使
 - 将下面的回报要求加入目标，并按任务调整：
 
 > 使用本 Harness 会话自己的工具实际完成任务并自检；只修改授权范围，不改桥接插件、连接配置或自行写记忆。回报简短结果、实际成果的绝对路径、关键来源或测试证据、未解决问题和额外修改。执行历史由 Harness 和 Gateway 保存，只在任务要求时另写日志文件，不贴回长日志。
+
+## 中断恢复
+
+1. 默认只查本地。调用 `deepseek_list_tasks({taskId, detail:"recovery"})` 后查看 `tasks[0].recovery` 的 `facts`、`missing`、`next` 和 `forbidden`。不传 taskId 时返回最近的本地记录。空列表只表示当前任务库查不到，核对原任务库和编号，不能据此重新发送。
+2. 需要同步时，显式调用 `deepseek_get_task({taskId, detail:"recovery"})`。它只为未结束的请求读取原宿主事件，可能更新本地任务记录。对照 `task.recovery.observation` 内的 `before`、`after` 及 `sameAttempt`。轮次变化就重新核对本地回执，旧轮证据不能用于新轮。事件引用仅覆盖最近 64 条，游标可包含其他请求的进度。
+3. `facts.stop` 为 `unconfirmed` 时保留会话占用。助手已发消息、等待超时、连接丢失和收到取消请求都不能证明原轮已停。只在原宿主恢复连接或处理原会话输入，然后继续核对原任务。出现 `terminal_event` 时仍需核对执行结果和模型证据，`not_admitted` 表示明确未获准发送。恢复提示本身不授予派工或验收权限。
 
 ## 监督与返工
 

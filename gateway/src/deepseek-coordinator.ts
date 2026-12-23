@@ -5,6 +5,7 @@ import { DeepSeekRpcError } from "./deepseek-client.js";
 import { sameDshSelection, type DshCatalog, type DshSelection, type DshTransport, type DshSession } from "./dsh-client.js";
 import { catalogChoice, recheckDeepSeekPreflight, sameDshSession, validDshChoice, verifiedWorkspace } from "./deepseek-preflight.js";
 import { DeepSeekStore, type DeepSeekTask } from "./deepseek-store.js";
+import { deepSeekRecovery } from "./deepseek-recovery.js";
 import { admitCommandSpecs, commandSpecAdmissionMessage } from "./command-spec.js";
 
 export interface DeepSeekSendInput { expectedSelection?: DshSelection; preflightFingerprint?: string; taskId?: string; hostId?: string; sessionId: string; objective: string; workspace?: string; constraints?: string[]; acceptanceCommands?: string[]; timeoutSeconds?: number; }
@@ -95,7 +96,16 @@ export class DeepSeekCoordinator {
     }
   }
   async sync(taskId: string, limit = 100): Promise<DeepSeekTask> {
-    const task = this.requireTask(taskId);
+    return this.syncAttempt(this.requireTask(taskId), limit);
+  }
+  async observeRecovery(taskId: string) {
+    const before = this.requireTask(taskId);
+    // Pin the read to this exact request even if another client starts rework.
+    const after = await this.syncAttempt(before, 100);
+    return deepSeekRecovery(this.store, after, before);
+  }
+  private async syncAttempt(task: DeepSeekTask, limit: number): Promise<DeepSeekTask> {
+    const { taskId } = task;
     if (!task.runOpen) return task;
     try {
       let pageLimit = Math.max(1, Math.min(256, task.eventPageLimit ?? limit));

@@ -4,6 +4,8 @@ Codex 通过 `deepseek` MCP 派工和验收；原生 Harness App 或网页 Host 
 
 开发版支持 [U4 派工预检](../../docs/U4_DISPATCH_PREFLIGHT.md)。调用 `deepseek_preflight` 只核对已选宿主、会话、目录、模型和检查输入。确认报告的 `ready` 为真后，在首次派工时附上同一份 `preflightFingerprint`。
 
+连接中断时参考 [U5 故障恢复助手](../../docs/U5_RECOVERY.md)。先用 `deepseek_list_tasks` 传原 `taskId` 和 `detail="recovery"` 只查本地回执。需要同步才用相同参数调用 `deepseek_get_task`，核对原生请求和前后状态。客户端超时期间原任务可能仍在运行，不另发任务。
+
 ## 组成
 
 - `skills/deepseek-executor/`：Codex 的派工、监督、返工和验收流程。

@@ -222,12 +222,15 @@ export class DshTaskCoordinator {
     try { cancellation = JSON.parse(fs.readFileSync(path.join(journal.dir, "cancel.json"), "utf8")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     this.store.updateAttempt(taskId, journal.attemptId, { runEvidenceDigest: runEvidenceDigestOf(snapshot, cancellation) });
   }
-  async sync(taskId: string, limit = 100, observeOnly = false): Promise<StoredTask> {
+  async sync(taskId: string, limit = 100, observeOnly = false, expectedAttemptId?: string): Promise<StoredTask> {
     const binding = this.binding(taskId), task = this.task(taskId);
+    if (expectedAttemptId && (task.attemptId !== expectedAttemptId || binding.attemptId !== expectedAttemptId))
+      return fail("STALE_ATTEMPT", "The recovery attempt changed before observation.");
     if (!binding.runOpen || !task.attemptId) return task;
     let page;
     try { page = await this.client.events({ hostId: binding.hostId, sessionId: binding.sessionId, requestId: binding.requestId, afterSeq: binding.cursor, limit: Math.max(1, Math.min(200, limit)) }); }
     catch { return this.store.updateAttempt(taskId, binding.attemptId, { blockingReason: "The original DSH source is unavailable; execution may continue. Do not resend." }).task; }
+    if (expectedAttemptId && this.task(taskId).attemptId !== expectedAttemptId) return fail("STALE_ATTEMPT", "The recovery attempt changed during observation.");
     if (!Number.isSafeInteger(page.cursor) || page.cursor < binding.cursor || !Array.isArray(page.events)) return fail("SOURCE_INVALID", "Invalid DSH event cursor.");
     let last = binding.cursor;
     for (const event of page.events) {
@@ -237,12 +240,21 @@ export class DshTaskCoordinator {
     let cancelOriginal = false;
     const result = this.store.atomic(() => {
       let current = this.store.dshBindings.get(binding.attemptId)!;
-      if (current.cursor !== binding.cursor || this.task(taskId).attemptId !== binding.attemptId) return fail("READ_CONFLICT", "The original DSH attempt advanced while observing.");
+      const latest = this.task(taskId);
+      if (!current || latest.attemptId !== binding.attemptId || latest.sessionId !== binding.sessionId ||
+          current.taskId !== taskId || current.requestId !== binding.requestId || current.sessionId !== binding.sessionId ||
+          current.hostId !== binding.hostId) return fail("READ_CONFLICT", "The original DSH identity changed while observing.");
       const journal = new RunJournal(this.runsDir, binding.attemptId);
       let snapshot = journal.snapshot()!;
       if (snapshot?.taskId !== taskId || snapshot.attemptId !== binding.attemptId || snapshot.sessionId !== binding.sessionId || snapshot.driver !== "dsh") return fail("CONTRACT_INTEGRITY", "DSH run evidence belongs to another binding.");
       const reserved = this.store.collaboration.getAttempt(binding.attemptId);
       if (!reserved || reserved.taskId !== taskId || snapshot.deadline !== reserved.deadlineAt || snapshot.dsh?.hostId !== binding.hostId || snapshot.dsh.requestId !== binding.requestId) return fail("CONTRACT_INTEGRITY", "DSH evidence differs from its immutable request or deadline reservation.");
+      // Another observer may have already committed this page. Return that
+      // exact request's durable state without applying/cancelling it twice.
+      if (current.cursor !== binding.cursor || !current.runOpen) {
+        if (current.cursor >= page.cursor && current.cursor >= binding.cursor) return latest;
+        return fail("READ_CONFLICT", "The original DSH attempt advanced while observing.");
+      }
       // A continuation turn reuses the persisted request header instead of emitting
       // one of its own, so its configuration is only provable through the native
       // header sequence the bridge recorded when this requestId was admitted. That

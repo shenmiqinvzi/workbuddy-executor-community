@@ -257,10 +257,15 @@ for (const executor of ['workbuddy', 'dsh']) {
             {...check, cwd: path.join(workspace, 'src'), inputs: [path.join(workspace, 'src', 'input.js')]});
         await assert.rejects(command('commit', {...reference, confirmationId: create.confirmation.confirmationId}), {code: 'CONFIRMATION_REQUIRED'});
         assert.deepEqual(stats(directory), executor === 'dsh' ? {dshCreated: 1} : {}, 'creation does not prepare a model or dispatch');
-        const receipt = await command('commit', {...reference, confirmationId: shown.confirmationId});
-        await submitted(command, receipt);
+        // U5.1. Drop the caller's reply. The driver waits for hand-off by
+        // the original, pre-commit request id so the fault is after send.
+        await command('commit', {...reference, confirmationId: shown.confirmationId});
+        const requestId = draft.draftId;
+        await submitted(command, {requestId, state: 'launch_requested'});
         const reopened = await restart();
-        assert.equal((await reopened.command('status', {requestId: receipt.requestId})).taskId, taskId);
+        const receipt = await reopened.command('status', {requestId});
+        assert.equal(receipt.taskId, taskId);
+        assert.equal(receipt.requestId, requestId);
         const task = await reopened.panel('tasks/' + taskId);
         assert.equal(task.view.workspace.storedPath, workspace);
         assert.equal(task.view.binding.sessionId, sessionId ?? 'synthetic-workbuddy-session');
@@ -274,7 +279,19 @@ for (const executor of ['workbuddy', 'dsh']) {
         const output = path.join(source, 'src', 'answer.cjs');
         execFileSync(process.execPath, [fixture, '--fixture-complete', receipt.requestId],
             {cwd: directory, env: childEnv(directory), windowsHide: true, stdio: 'pipe'});
-        await reopened.command('observe', {requestId: receipt.requestId});
+        const second = await start(directory);
+        try {
+            await Promise.all([reopened, second].map(window => window.command('observe', {requestId})));
+            for (const window of [reopened, second]) {
+                const recovered = await window.panel('tasks/' + taskId);
+                assert.equal(recovered.view.attempt.id, task.view.attempt.id);
+                assert.equal(recovered.view.binding.sessionId, task.view.binding.sessionId);
+                assert.equal(recovered.view.businessState, 'needs_review');
+                assert.equal(recovered.view.remoteStopped, true);
+                assert.equal((await window.command('status', {requestId})).taskId, taskId);
+            }
+            assert.equal(stats(directory)[executor + 'Prompts'], 1);
+        } finally { await second.close(); }
         await reviewAndAccept(reopened, taskId);
         const route = 'worktrees/' + taskId;
         const before = (await reopened.panel(route)).value;

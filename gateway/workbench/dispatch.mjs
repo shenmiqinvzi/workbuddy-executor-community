@@ -49,6 +49,39 @@ export function operationStateLabel(state) { return { reserved: '已预留', eff
 const leaseLabels = { live: '所有者仍在运行，心跳正常', stuck: '所有者进程仍在，但心跳已停止', abandoned: '所有者进程已退出，未见回执', lease_unavailable: '无租约记录' };
 export function leaseLabel(dispatch) { return !dispatch ? '无记录' : (leaseLabels[dispatch.settlement] || '无租约记录'); }
 export function recoveryConclusionText(conclusion) { return { outcome_unsettled: '效果不可排除：保留原请求与执行容量，由后端按证据判断。', succeeded: '原操作已成功完成。', rejected: '原操作被拒绝，未产生效果。', active: '原操作仍在进行，等待回执。', dispatch_only: '只有派工请求记录，没有原操作记录。' }[conclusion] || '证据不足，请保留原编号。'; }
+// The same four questions apply to the original command, its current attempt
+// and the later worktree decision. This view never calls a command or grants one.
+export function recoveryGuide({ code, title, known, missing, next, blocked }) {
+    return el('section', { class:'recovery-guide', 'aria-label':'故障恢复助手', 'data-recovery':code },
+        el('h3', {}, title), el('dl', {}, [
+            ['已知事实', known], ['待核实', missing], ['下一步', next], ['操作限制', blocked]
+        ].map(([label, text]) => el('div', {}, el('dt', {}, label), el('dd', {}, text)))));
+}
+
+export function dispatchRecovery(receipt, evidence) {
+    const blocked = '原操作可能仍在执行。不要重派、更换会话或释放占用。';
+    if (!evidence?.available || evidence.integrity !== 'verified' || evidence.operationId !== receipt.operationId ||
+        evidence.taskId !== receipt.taskId || (evidence.dispatch && evidence.dispatch.requestId !== receipt.requestId))
+        return { code:'unverified', title:'派工结果待核对', known:'本机保留了原请求编号，尚未确认执行结果。',
+            missing:'需要与原任务、原操作及请求编号一致的完整记录。',
+            next:'查询原请求或查看恢复证据。记录缺失时请保留现场，核对原任务库。', blocked };
+    if (['succeeded','rejected'].includes(evidence.state))
+        return { code:'settled', title:'原操作已有结论', known:operationStateLabel(evidence.state),
+            missing:'仍需核实原请求回执和任务的最新状态。', next:'查询原请求，查看已保存任务。',
+            blocked:'操作回执不能证明原生停止或独立验收通过。' };
+    if (evidence.dispatchEnteredAt)
+        return { code:'dispatch_unknown', title:'已进入派工，执行结果待确认',
+            known:'网关已进入派工阶段，记录时间 ' + evidence.dispatchEnteredAt + '。',
+            missing:'原生执行器是否已受理，以及原请求是否已结束。',
+            next:'按原操作编号查询回执。恢复连接后，只同步原任务的执行状态。', blocked };
+    if (evidence.preparationEnteredAt)
+        return { code:'preparation_unknown', title:'准备结果待确认',
+            known:'网关已进入准备阶段，记录时间 ' + evidence.preparationEnteredAt + '。当前未见进入派工的记录。',
+            missing:'原会话是否已登记、准备是否完成，以及是否实际发出请求。',
+            next:'在本机恢复工具核对原操作的会话与准备记录。只观察原操作，不重新准备。', blocked };
+    return { code:'phase_unknown', title:'未能确定中断阶段', known:'有原操作记录，尚未见准备或派工时间。',
+        missing:'需要核实原操作是否已产生效果。', next:'保留原操作编号，核对请求回执和执行器记录。', blocked };
+}
 /** Refusals the gateway raises before anything was handed to an executor. They
  * are definite: the terms can be corrected under the same task identity. */
 const definiteRefusals = new Set(['DISPATCH_NOT_ENABLED', 'MODEL_UNVERIFIED', 'MODEL_POLICY_BLOCKED', 'MODEL_SELECTION_REQUIRED', 'QUOTE_CHANGED', 'POLICY_CHANGED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'SESSION_AMBIGUOUS', 'DRAFT_EXPIRED', 'DRAFT_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING', 'TEMPLATE_PATH', 'TEMPLATE_INPUT_MISSING', 'PLAN_ALREADY_CONSUMED', 'CATALOG_EXPIRED', 'CATALOG_TOO_LARGE', 'BUDGET_EXCEEDED', 'INVALID_REQUEST', 'INVALID_CONTRACT', 'SCOPE_NOT_DECLARED', 'PROJECT_NOT_REGISTERED', 'PROJECT_IDENTITY_CHANGED', 'PROJECT_NOT_FOUND', 'PROJECT_ACCESS_DENIED', 'PROJECT_NOT_DIRECTORY', 'PROJECT_UNREADABLE', 'PROJECT_LINK_UNRESOLVED', 'GATEWAY_UPGRADE_REQUIRED', 'DISPATCH_PREPARATION_FAILED']);
@@ -829,19 +862,32 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             el('div',{class:'dispatch-actions'},el('button',{type:'button',class:'button',onclick:()=>queryReceipt(receipt.requestId)},'查询原请求'),
                 ...(receipt.state==='submitted'?[el('button',{type:'button',class:'button',onclick:async event=>{event.currentTarget.disabled=true;showNotice('正在观察原执行状态，不会派工或改变模型…');try{await desktopRequest('observe',{requestId:receipt.requestId});close();await onTask(receipt.taskId);}catch(error){showNotice(error.message,true);}finally{event.target.disabled=false;}}},'更新执行状态')]:[]),
                 el('button',{type:'button',class:'button dispatch-primary',onclick:async()=>{close();await onTask(receipt.taskId);}},'查看已保存任务')),
-            ...(receipt.state==='outcome_unknown'?[el('section',{'aria-label':'结果不明时的处理'},
-                el('h3',{},'保留原请求，先核对证据'),
-                el('p',{},'目前无法确认原生准备或执行是否结束。没有轮次记录、没有回执或等待较长时间，都不能证明没有副作用。'),
-                el('p',{},'原任务可能仍占用执行容量。请使用原操作编号查看恢复证据；能否恢复或关闭由后端根据证据判断。不要更换任务或会话重复派工。'),
-                el('div',{class:'dispatch-actions'},...(typeof receipt.operationId==='string'&&receipt.operationId?[el('button',{type:'button',class:'button',onclick:event=>void showRecovery(receipt.operationId,event.currentTarget)},'查看恢复证据')]:[])))]:[]),
+            ...(receipt.state==='outcome_unknown' || receiptStillPending(receipt.state) ? [receiptRecovery(receipt)] : []),
             el('p',{class:'dispatch-hint'},'连接中断不会自动重派。报告收到不代表原生停止或独立验收通过。'),
             ...(['submitted','failed'].includes(receipt.state)?[el('button',{class:'text-button',type:'button',onclick:async()=>{try{localStorage.removeItem(receiptKey);}catch{}document.getElementById('page-title').textContent='新建任务';document.querySelector('.page-intro').textContent='先明确约定，再启动执行。';open.textContent='新建任务';receiptSignature='';polls=0;activeTemplate=null;selectionTouched=false;isolation=null;selectedProjectId=null;revising=null;originalChecks='';renderEditor();showNotice('新派工仍须满足原任务的共享容量与停止规则。');await loadCatalog();}},'准备另一项任务')]:[])));
         if(receiptStillPending(receipt.state)){if(polls++<45)timer=setTimeout(()=>queryReceipt(receipt.requestId),2000);else showNotice('已停止自动刷新，结果仍未知。没有回执不等于没有副作用：请按操作编号核对恢复证据，不要重复派工。',true);}
     }
-    async function showRecovery(identity,button) {
-        button.disabled=true;
-        try {const evidence=await desktopRequest('recovery_show',{identity});button.replaceWith(recoveryFacts(evidence));}
-        catch(error){button.disabled=false;showNotice(error.message,true);}
+    function receiptRecovery(receipt) {
+        const root = el('section', {'aria-label':'结果不明时的处理'});
+        const status = el('div', {role:'status'});
+        if (receipt.state === 'outcome_unknown') status.append(recoveryGuide(dispatchRecovery(receipt)));
+        root.append(status);
+        if (!receipt.operationId) return root;
+        const button = el('button', {type:'button', class:'button', onclick:async () => {
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+                const evidence = await desktopRequest('recovery_show', {identity:receipt.operationId});
+                const diagnosis = dispatchRecovery(receipt, evidence);
+                status.replaceChildren(recoveryGuide(diagnosis));
+                if (diagnosis.code !== 'unverified') status.append(recoveryFacts(evidence));
+                else status.append(el('p', {class:'notice'}, '未找到可核对的原操作证据，请检查任务库与编号。'));
+            } catch (error) {
+                status.replaceChildren(recoveryGuide(dispatchRecovery(receipt)), el('p', {class:'notice'}, error.message));
+            } finally { button.disabled = false; }
+        }}, '查看恢复证据');
+        root.append(button);
+        return root;
     }
     function recoveryFacts(evidence) {
         const rows=[['原操作状态',evidence?.state?operationStateLabel(evidence.state):'无操作记录'],
@@ -849,7 +895,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             ['是否进入派工',evidence?.dispatchEnteredAt?'已进入':'无记录'],
             ['派工请求状态',evidence?.dispatch?receiptStatusText(evidence.dispatch.state):'无记录'],
             ['派工租约',leaseLabel(evidence?.dispatch)],
-            ['执行容量',evidence?.capacityHoldsOperation?'仍由原任务占用':'未占用'],
+            ['执行容量',evidence?.capacityHoldsOperation?'仍由原任务占用':'未见原操作的占用记录'],
             ['结论',recoveryConclusionText(evidence?.conclusion)]];
         const list=el('dl',{class:'dispatch-facts'});
         for(const [term,value] of rows)list.append(el('dt',{},term),el('dd',{},value));

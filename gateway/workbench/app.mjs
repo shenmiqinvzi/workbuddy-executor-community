@@ -363,11 +363,11 @@ function renderDetail() {
     if (state.source.kind === 'live') {
         const refresh = async id => { linkedTask = id; await refreshTasks(); };
         trees.attachTask(el, record.taskId);
-        const attention = renderAttention(record, { refresh });
+        const attention = renderAttention(record, { refresh, desktopAvailable: desktopControlsAvailable && !state.detailError });
         if (attention) el.append(attention);
-        if (desktopControlsAvailable && record.view.revision && record.view.attempt?.id) el.append(renderDesktopControls(record, { refresh }));
+        if (desktopControlsAvailable && !state.detailError && record.view.revision && record.view.attempt?.id) el.append(renderDesktopControls(record, { refresh }));
         else {
-            const unavailable = renderControlUnavailable(record, { desktopAvailable: desktopControlsAvailable, live: true, capacity: state.capacity });
+            const unavailable = renderControlUnavailable(record, { desktopAvailable: desktopControlsAvailable, live: !state.detailError, capacity: state.capacity });
             if (unavailable) el.append(unavailable);
         }
     }

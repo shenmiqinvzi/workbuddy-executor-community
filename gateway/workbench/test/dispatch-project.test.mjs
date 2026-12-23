@@ -193,6 +193,38 @@ test('U4 a changed input at commit keeps the identity but requires a new review'
     assert.equal(q('confirm-task').disabled, false);
 });
 
+test('U5 an unknown receipt reads only matching evidence and separates preparation from dispatch', async () => {
+    setup();
+    const receipt = { requestId:'request-1', operationId:'operation-1', taskId:'task-1', state:'outcome_unknown' };
+    const evidence = { ...receipt, available:true, integrity:'verified', preparationEnteredAt:'2026-12-24T12:00:00Z',
+        dispatch:null, conclusion:'outcome_unsettled' };
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+        if (url.endsWith('capabilities')) return Response.json({ok:true,value:{available:true}});
+        const input = JSON.parse(init.body);
+        calls.push(input);
+        return Response.json({ok:true,value:input.action === 'latest' ? receipt : evidence});
+    };
+    await mountDesktopDispatch({onTask:async()=>{}});
+    q('new-task').click();
+    await until(()=>byText('BUTTON','查看恢复证据').length > 0);
+    assert.deepEqual(calls.map(row=>row.action), ['latest']);
+    const read = () => byText('BUTTON','查看恢复证据')[0].click();
+    read();
+    await until(()=>body.textContent.includes('准备结果待确认'));
+    assert.match(body.textContent, /未见进入派工的记录.*原会话是否已登记.*不要重派/);
+    evidence.dispatchEnteredAt = '2026-12-24T12:01:00Z';
+    read();
+    await until(()=>body.textContent.includes('已进入派工，执行结果待确认'));
+    assert.doesNotMatch(body.textContent,/准备结果待确认/);
+    evidence.taskId = 'another-task';
+    evidence.state = 'succeeded';
+    read();
+    await until(()=>body.textContent.includes('未找到可核对'));
+    assert.doesNotMatch(body.textContent,/原操作已有结论|已成功完成|another-task/);
+    assert.deepEqual(calls.slice(1),Array(3).fill({action:'recovery_show',parameters:{identity:receipt.operationId}}));
+});
+
 test('a source that failed or is disabled stays visible with its own reason',async()=>{
     await openEditor();
     const options=[...q('compose-source').options].map(node=>({value:node.value,text:node.textContent,disabled:node.disabled}));

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Config } from "../src/config.js";
 import { openWorkbenchReadStore } from "../scripts/workbench-read-store.mjs";
@@ -29,6 +30,14 @@ function enable(t: TestContext) {
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["--no-optional-locks", ...args],
   { cwd, stdio: "pipe", windowsHide: true, encoding: "utf8" });
+
+// Bind the entire source checkout, including users' untracked files and the
+// adopted file. The worktree registration itself legitimately changes in .git.
+function sourceDigest(root: string) {
+  const files = fs.readdirSync(root, { recursive: true }).filter(name =>
+    name.split(path.sep)[0] !== ".git" && fs.statSync(path.join(root, name)).isFile()).sort();
+  return [...files, ".git/index"].map(name => [name, createHash("sha256").update(fs.readFileSync(path.join(root, name))).digest("hex")]);
+}
 
 async function accepted(t: TestContext, executor: "workbuddy" | "dsh") {
   enable(t);
@@ -69,6 +78,12 @@ test("desktop WorkBuddy adoption is confirmed once, preserves the index and retr
   assert.deepEqual(pending, { taskId: "task", stage: "cleanup", decision: "adopt", cleanupPending: true });
   const receipt = f.trees.status("task").receipt!;
   assert.deepEqual(receipt.files, [f.name]);
+  const locked = f.trees.panel("task");
+  assert.equal(locked.stage, "cleanup");
+  assert.equal(locked.receipt?.decision, "adopt");
+  assert.equal(locked.receipt?.cleanupPending, true);
+  assert.ok(locked.receipt?.cleanupCode);
+  assert.equal("previewId" in locked, false);
   assert.deepEqual(f.snapshot(), before);
   assert.equal(git(f.original, "ls-files", "--others", "--exclude-standard").trim(), f.name);
   execFileSync(process.execPath, ["-e", "require('node:assert/strict').equal(require('./src/answer.cjs'), 42)"],
@@ -78,6 +93,7 @@ test("desktop WorkBuddy adoption is confirmed once, preserves the index and retr
   assert.throws(() => f.session.review(f.adopt), { code: "WORKTREE_STALE" });
   assert.ok(fs.existsSync(f.workspace));
   fs.writeFileSync(f.source, "user edit after adoption\n");
+  const beforeRetry = sourceDigest(f.original);
   const retry = { ...f.adopt, action: "cleanup" };
   const next = sessionFor(f.config);
   assert.throws(() => next.review({ ...retry, previewId: "f".repeat(64) }), { code: "WORKTREE_STALE" });
@@ -87,10 +103,48 @@ test("desktop WorkBuddy adoption is confirmed once, preserves the index and retr
   assert.deepEqual(next.commit({ ...retry, confirmationId: cleanup.confirmation.confirmationId }),
     { taskId: "task", stage: "closed", decision: "adopt", cleanupPending: false });
   assert.equal(f.trees.status("task").receipt?.resolvedAt, receipt.resolvedAt);
+  assert.deepEqual(sourceDigest(f.original), beforeRetry);
   assert.equal(fs.existsSync(f.workspace), false);
   assert.equal(fs.readFileSync(f.source, "utf8"), "user edit after adoption\n");
   assert.deepEqual(f.current(), originalTask);
   assert.deepEqual(f.snapshot(), before);
+});
+
+test("U5.3 a lost adoption receipt leaves an unresolved transfer, never a cleanup or a second write", async t => {
+  const f = await accepted(t, "workbuddy");
+  const originalTask = f.current(), before = f.snapshot();
+  const ticket = f.session.review(f.adopt).confirmation;
+  // Interrupt the real path after Git applied the patch, before its first
+  // durable receipt. The prior claim remains visible to a restarted reader.
+  f.store.database.exec(`CREATE TRIGGER interrupt_receipt BEFORE UPDATE OF receipt ON task_worktrees
+    WHEN OLD.stage='resolving' AND NEW.stage='cleanup'
+    BEGIN SELECT RAISE(ABORT, 'synthetic lost adoption receipt'); END`);
+  try {
+    assert.throws(() => f.session.commit({ ...f.adopt, confirmationId: ticket.confirmationId }), /synthetic lost adoption receipt/);
+  } finally { f.store.database.exec("DROP TRIGGER interrupt_receipt"); }
+  // Git may convert checkout line endings. Compare content here, then
+  // require byte-identical source files and index across recovery below.
+  assert.equal(fs.readFileSync(f.source, "utf8").replace(/\r\n/g, "\n"), fs.readFileSync(f.output, "utf8"));
+  assert.deepEqual(f.snapshot(), before);
+  const reader = openWorkbenchReadStore(f.config.dbFile);
+  try {
+    const unknown = reader.worktrees.panel("task");
+    assert.equal(unknown.stage, "resolving");
+    assert.equal(unknown.receipt, null);
+    assert.equal(unknown.taskState, "accepted");
+    assert.equal("previewId" in unknown, false);
+    assert.equal("canAdopt" in unknown, false);
+  } finally { reader.close(); }
+  fs.writeFileSync(f.source, "manual edit during recovery\n");
+  const after = sourceDigest(f.original), restarted = sessionFor(f.config);
+  for (const action of ["adopt", "discard", "cleanup"])
+    assert.throws(() => restarted.review({ ...f.adopt, action }), { code: "WORKTREE_STALE" });
+  assert.throws(() => f.trees.finish("task", "adopt", f.adopt.previewId), { code: "WORKTREE_NOT_OPEN" });
+  assert.throws(() => f.trees.retryCleanup("task", "adopt", f.adopt.previewId), { code: "WORKTREE_STALE" });
+  assert.deepEqual(sourceDigest(f.original), after);
+  assert.deepEqual(f.current(), originalTask);
+  assert.ok(fs.existsSync(f.output));
+  assert.equal(f.trees.status("task").stage, "resolving");
 });
 
 test("desktop DSH refuses a post-confirmation source collision and discards only the reviewed tree", async t => {
@@ -99,6 +153,11 @@ test("desktop DSH refuses a post-confirmation source collision and discards only
   fs.writeFileSync(f.source, "my local file\n");
   assert.throws(() => f.session.commit({ ...f.adopt, confirmationId: ticket.confirmationId }), { code: "WORKTREE_STALE" });
   const conflict = f.trees.preview("task");
+  assert.equal(conflict.stage, "open");
+  assert.equal(conflict.receipt, null);
+  assert.deepEqual(conflict.conflictFiles, [f.name]);
+  assert.equal(conflict.adoptionBlocker, "WORKTREE_CONFLICT");
+  assert.equal(conflict.canAdopt, false);
   const request = { ...f.adopt, previewId: conflict.previewId };
   assert.throws(() => f.session.review(request), { code: "WORKTREE_CONFLICT" });
   const discard = { ...request, action: "discard" };

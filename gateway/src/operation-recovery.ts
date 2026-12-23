@@ -5,7 +5,7 @@ import path from "node:path";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest, type OperationRecord } from "./operation-admission.js";
 import { runEvidenceDigestOf } from "./run-evidence.js";
-import type { TaskStore } from "./task-store.js";
+import type { StoredTask, TaskStore } from "./task-store.js";
 import { hasNativeStopEvidence, type RunSnapshot } from "./run-journal.js";
 
 export interface RecoveryInput {
@@ -19,10 +19,49 @@ export interface RecoveryDecision {
   actor: string; reason: string; confirmedAt: string; decidedAt: string; termsDigest: string; evidenceToken: string;
   /** Present only for `declared_stop`: the human assertion this closure rests on. */
   declarationId?: string;
+  /** Older decisions predate the transition record. Never infer their before state. */
+  transition?: { before: RecoveryState; after: RecoveryState };
+}
+export interface RecoveryState {
+  taskState: StoredTask["state"] | null;
+  revision: string | null;
+  attemptId: string | null;
+  holdsCapacity: boolean;
+}
+function recoveryState(task: StoredTask | undefined, holdsCapacity: boolean): RecoveryState {
+  return { taskState: task?.state ?? null, revision: task?.revision ?? null, attemptId: task?.attemptId ?? null, holdsCapacity };
 }
 type Proof = { reconcile: "queue_receipt" | "dsh_receipt" | null; close: "native_stopped" | "declared_stop" | "not_dispatched" | "preparation_failed" | null; token: string; runEvidenceDigest?: string };
 const unknownStates = ["reserved", "effect_started", "outcome_unknown"];
 const fail = (code: string, message: string): never => { throw new AdmissionError(code, message); };
+
+/** Advice only. Local decisions still re-check the operation, evidence and authorization. */
+function guidance(operation: OperationRecord, task: StoredTask | undefined, proof: Proof, matches: boolean,
+    closed: boolean, canReconcile: boolean) {
+  const report = !!task?.report;
+  const observed = operation.preparationObservation;
+  const preparing = !!operation.preparationEnteredAt && !operation.preparationCompletedAt && !operation.dispatchEnteredAt;
+  const canObserve = matches && !closed && (!!task?.attemptId || (preparing && !!operation.preparationSessionId));
+  const state = (code: string, missing: string[], next: string, restriction: string) =>
+    ({ code, canObserve, missing, next, restriction });
+  if (!matches) return state("stale_attempt", ["original_binding"], "按当前轮次查找对应的原操作。", "原操作与当前轮次或会话不符，禁止跨轮同步、对账或关闭。");
+  if (closed) return state("closed", [], "查看原关闭回执。", "恢复关闭不等于成果已验收，不可重发。");
+  if (task?.state === "accepted") return state("accepted", [], "查看验收回执。隔离任务另查工作树决定。", "验收记录不能证明修改已写回。");
+  if (proof.close === "not_dispatched" || proof.close === "preparation_failed")
+    return state("not_dispatched", [], "核对未派出证据，如要结束请使用本机恢复确认。", "不能把未派出记作执行成功。");
+  if (preparing && !task?.attemptId) return state("preparation_unknown", ["preparation_result"],
+    !canObserve ? "保留原操作，核对准备阶段的本机记录。" : observed?.state === "unverifiable"
+      ? "原生历史不可读，恢复访问后再观察原预留会话。" : "显式观察原预留会话的注册状态。", "不得重新准备模型或创建替代会话。");
+  if (proof.close === "declared_stop") return state("declared_stop", ["native_stop"],
+    "只可核对人工声明及原生停止记录。", "人工声明不能用于证明原生停止或通过验收。");
+  if (proof.close === "native_stopped")
+    return state("native_stopped", [], canReconcile ? "先在本机对账原回执，再核对任务详情。" : "核对本轮报告和独立检查，以任务详情的可用操作为准。", "原生停止本身不授予验收、返工或写回权限。");
+  if (!proof.reconcile) return state("dispatch_unknown", ["dispatch_receipt", "native_stop"],
+    canObserve ? "按原操作显式同步执行器记录。" : "保留现场，核对原操作与执行器记录。", "缺少可核实的原回执，不可重发或释放占用。");
+  return state(report ? "report_without_stop" : "awaiting_stop", ["native_stop"],
+    canReconcile ? "在本机核对原派工回执，再同步原轮次。" : "同步原轮次，等待可验证的原生停止记录。",
+    "队列回执、执行报告和超时均不能代替停止证据，暂不可验收、返工或释放占用。");
+}
 
 /** Immutable decisions and local authorizations. Never inferred from caller-provided evidence. */
 export class RecoveryStore {
@@ -107,11 +146,22 @@ export class RecoveryStore {
     return this.store.atomic(() => {
       const operation = this.store.operations.get(targetOperationId);
       if (!operation || !["send", "rework", "queue"].includes(operation.kind)) return fail("OPERATION_NOT_FOUND", "The original execution operation was not found.");
-      const task = this.store.get(operation.taskId), proof = this.proof(operation, runsDir);
+      const task = this.store.get(operation.taskId);
+      // Proof files are indexed by the current attempt. Never lend a later
+      // attempt's stop or receipt to an earlier send or rework operation.
+      const matches = operation.attemptId === (task?.attemptId ?? null) &&
+        (!operation.resolvedBinding?.sessionId || operation.resolvedBinding.sessionId === task?.sessionId);
+      const proof: Proof = matches ? this.proof(operation, runsDir)
+        : { reconcile: null, close: null, token: operationDigest({ stale: operation.operationId, current: task?.attemptId }) };
       const history = this.history(operation.taskId);
       const attemptId = task?.attemptId ?? null;
-      const declaration = attemptId ? this.store.stopDeclarations.get(operation.taskId, attemptId) : null;
+      const declaration = matches && attemptId ? this.store.stopDeclarations.get(operation.taskId, attemptId) : null;
+      const closed = !!this.closure(operation.taskId);
+      const canReconcile = !!proof.reconcile && unknownStates.includes(operation.state) && !this.forOperation(targetOperationId);
+      const capacity = this.store.operations.occupant();
       return { schemaVersion: "operation-recovery-1" as const, operation, operationToken: operationDigest(operation),
+        current: recoveryState(task, capacity?.taskId === operation.taskId),
+        guidance: guidance(operation, task, proof, matches, closed, canReconcile),
         revision: task?.revision ?? null, attemptId: task?.attemptId ?? null, evidenceToken: operationDigest({ proof: proof.token, history }),
         preparation: {
           phaseRecorded: operation.phaseVersion === 1,
@@ -124,8 +174,8 @@ export class RecoveryStore {
           note: "Recorded gateway phases plus, when an operator asked, one read-only observation of the reserved native session. Missing markers, an absent session or an unreadable history do not prove that a dispatched request stopped or had no effects."
         },
         runEvidenceDigest: proof.runEvidenceDigest ?? null,
-        available: this.closure(operation.taskId) ? [] : [ ...(proof.reconcile && unknownStates.includes(operation.state) && !this.forOperation(targetOperationId) ? ["reconcile"] : []), ...(proof.close && task?.state !== "accepted" ? ["close"] : []) ],
-        proof: { reconcile: proof.reconcile, close: proof.close }, capacity: this.store.operations.occupant(), history,
+        available: closed ? [] : [ ...(canReconcile ? ["reconcile"] : []), ...(proof.close && task?.state !== "accepted" ? ["close"] : []) ],
+        proof: { reconcile: proof.reconcile, close: proof.close }, capacity, history,
         declaration: declaration ? { declarationId: declaration.declarationId, actor: declaration.actor, declaredAt: declaration.declaredAt, statement: declaration.statement, source: "human_declaration" as const } : null,
         note: "Stored evidence only. An absent receipt, idle session or timeout never proves that native execution stopped; a human declaration is recorded as a declaration, never as native evidence." };
     });
@@ -180,9 +230,11 @@ export class RecoveryStore {
             actor: "recovery", payload: { recoveryOperationId: input.operationId, proof, accepted: false, ...(proof === "preparation_failed" ? { closedAs: "preparation_failed" } : {}) }, sourceRef });
         }
       }
+      if (input.action === "close") this.db.prepare("DELETE FROM workflow_capacity WHERE task_id=?").run(original.taskId);
+      decision.transition = { before: view.current, after: recoveryState(this.store.get(original.taskId),
+        this.store.operations.occupant()?.taskId === original.taskId) };
       this.db.prepare("INSERT INTO operation_recoveries VALUES (?,?,?,?,?)").run(input.operationId, original.operationId, original.taskId, input.action, JSON.stringify(decision));
       this.db.prepare("UPDATE recovery_authorizations SET used_by=? WHERE authorization_id=?").run(input.operationId, authorizationId);
-      if (input.action === "close") this.db.prepare("DELETE FROM workflow_capacity WHERE task_id=?").run(original.taskId);
       return decision;
     });
   }

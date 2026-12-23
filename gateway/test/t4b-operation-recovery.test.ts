@@ -74,6 +74,8 @@ test("R02: reconcile restores the original queue receipt without resending or re
   const f = fixture(t), task = await f.crashedSend(), original = f.store.operations.get("send");
   const request = f.input("reconcile"), auth = f.service.authorizeOperationRecovery(request, "synthetic-human"), decision = f.service.resolveOperationRecovery(request, auth);
   assert.equal(decision.proof, "queue_receipt"); assert.equal(f.store.operations.occupant()!.taskId, "task");
+  const retained = { taskState: task.state, revision: task.revision, attemptId: task.attemptId, holdsCapacity: true };
+  assert.deepEqual(decision.transition, { before: retained, after: retained });
   assert.deepEqual(f.store.operations.get("send"), original); assert.equal(f.store.get("task")!.attemptId, task.attemptId);
   assert.deepEqual(f.service.resolveOperationRecovery(request, "already-used-is-replay"), decision);
   assert.throws(() => f.service.resolveOperationRecovery({ ...request, reason: "Changed" }, auth), { code: "OPERATION_CONFLICT" });
@@ -157,12 +159,39 @@ test("R09: a suspended call after a complete preparation cannot start another at
   assert.equal(f.store.get("task")!.state, "cancelled"); assert.equal(f.store.get("task")!.attemptId, undefined); assert.equal(f.store.operations.occupant(), null);
 });
 test("R10: audit failure rolls back task closure, event, authorization use and capacity release", async t => {
-  const f = fixture(t); await f.preparation(true); const input = f.input("close"), before = f.store.get("task"), auth = f.service.authorizeOperationRecovery(input, "synthetic-human");
-  f.sql.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON operation_recoveries BEGIN SELECT RAISE(ABORT,'synthetic audit crash'); END");
-  assert.throws(() => f.service.resolveOperationRecovery(input, auth), /synthetic audit crash/);
-  assert.deepEqual(f.store.get("task"), before); assert.equal(f.store.operations.occupant()!.taskId, "task"); assert.equal(f.store.recoveries.history("task").length, 0);
-  assert.equal(f.store.listTaskEvents("task").events.filter(e => e.type === "task_closed").length, 0);
-  f.sql.exec("DROP TRIGGER fail_audit"); assert.equal(f.service.resolveOperationRecovery(input, auth).action, "close");
+  const f = fixture(t); await f.preparation(true);
+  const input = f.input("close"), auth = f.service.authorizeOperationRecovery(input, "synthetic-human");
+  const snapshot = () => ({
+    task: f.other.get("task"), events: f.other.listTaskEvents("task"), capacity: f.other.operations.occupant(),
+    history: f.other.recoveries.history("task"), operation: f.other.operations.get("send"),
+    usedBy: f.sql.prepare("SELECT used_by FROM recovery_authorizations WHERE authorization_id=?").get(auth)?.used_by,
+  });
+  const before = snapshot();
+  assert.equal(before.usedBy, null);
+  assert.equal(before.capacity?.taskId, "task");
+  assert.deepEqual(before.history, []);
+  // Fail after slot release, before saving the audit, and after consuming
+  // the confirmation. Every mutation belongs to the same transaction.
+  for (const phase of ["AFTER DELETE ON workflow_capacity", "BEFORE INSERT ON operation_recoveries",
+      "AFTER UPDATE OF used_by ON recovery_authorizations"]) {
+    f.sql.exec("CREATE TRIGGER fail_audit " + phase + " BEGIN SELECT RAISE(ABORT,'synthetic audit crash'); END");
+    try { assert.throws(() => f.service.resolveOperationRecovery(input, auth), /synthetic audit crash/); }
+    finally { f.sql.exec("DROP TRIGGER fail_audit"); }
+    assert.deepEqual(snapshot(), before, phase);
+  }
+  const decision = f.service.resolveOperationRecovery(input, auth);
+  assert.equal(decision.action, "close");
+  const after = snapshot();
+  assert.equal(after.capacity, null);
+  assert.equal(after.usedBy, input.operationId);
+  assert.deepEqual(after.history, [decision]);
+  assert.equal(after.events.events.filter(e => e.type === "task_closed").length, 1);
+  assert.equal(after.task?.state, "cancelled");
+  assert.deepEqual(decision.transition, {
+    before: { taskState: before.task!.state, revision: before.task!.revision, attemptId: null, holdsCapacity: true },
+    after: { taskState: "cancelled", revision: after.task!.revision, attemptId: null, holdsCapacity: false },
+  });
+  assert.notEqual(before.task!.revision, after.task!.revision);
 });
 test("R11: authorization binds exact tokens and rejects revision, attempt and evidence changes", async t => {
   const f = fixture(t); await f.crashedSend(); const input = f.input("reconcile"), auth = f.service.authorizeOperationRecovery(input, "synthetic-human");
@@ -184,6 +213,23 @@ test("R12: two real processes race on one immutable recovery decision", async t 
   })));
   assert.equal(results.filter(value => value === "resolved").length, 1, JSON.stringify(results)); assert.equal(results.filter(value => ["STALE_REVISION", "EVIDENCE_STALE", "RECOVERY_UNPROVEN"].includes(value)).length, 1, JSON.stringify(results));
   assert.equal(f.store.recoveries.history("task").length, 1); assert.equal(f.store.operations.occupant(), null);
+  const winner = f.other.recoveries.history("task")[0]!;
+  assert.equal(winner.targetOperationId, "send");
+  assert.equal(winner.action, "close");
+  assert.equal(winner.transition?.before.holdsCapacity, true);
+  assert.equal(winner.transition?.after.holdsCapacity, false);
+  assert.equal(winner.transition?.after.taskState, "cancelled");
+  assert.equal(f.other.get("task")?.state, "cancelled");
+  assert.equal(f.other.listTaskEvents("task").events.filter(e => e.type === "task_closed").length, 1);
+  for (const { input, auth } of jobs) {
+    const used = f.sql.prepare("SELECT used_by FROM recovery_authorizations WHERE authorization_id=?").get(auth);
+    assert.equal(used?.used_by, input.operationId === winner.operationId ? winner.operationId : null);
+  }
+  const successful = jobs.find(job => job.input.operationId === winner.operationId)!;
+  assert.equal(winner.evidenceToken, successful.input.expectedEvidenceToken);
+  assert.deepEqual(f.service.resolveOperationRecovery(successful.input, successful.auth), winner);
+  assert.deepEqual(f.other.recoveries.history("task"), [winner]);
+  assert.equal(f.other.listTaskEvents("task").events.filter(e => e.type === "task_closed").length, 1);
 });
 test("R13: console requires a real interactive exact confirmation and rechecks after it", async t => {
   const f = fixture(t); await f.preparation(true); const args = ["close", "send", "--operation-id", "console", "--reason", "Verified original preparation"];
