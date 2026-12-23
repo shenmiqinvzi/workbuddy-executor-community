@@ -13,7 +13,8 @@ MiniElement.prototype.focus=function(){document.activeElement=this};
 // its own, so answer the one question the card asks: is this still mounted?
 Object.defineProperty(MiniElement.prototype,'isConnected',{get(){let node=this;while(node.parent)node=node.parent;return node===document.body||node===body}});
 globalThis.window={addEventListener(){}};
-const {renderDesktopControls,renderControlUnavailable,renderCheckComparisons,renderReworkDraft,hasRetestProblem,controlCandidates}=await import('../controls.mjs');
+const {renderDesktopControls,renderControlUnavailable,renderCheckComparisons,renderReworkDraft,renderReworkPermission,hasRetestProblem,controlCandidates}=await import('../controls.mjs');
+const {desktopTimeout}=await import('../dispatch.mjs');
 const tick=()=>new Promise(r=>setImmediate(r));
 const record=()=>({taskId:'desktop-task-1',businessState:'needs_review',
   presentation:{objective:'把结算模块的超时策略改成显式配置',report:{authentication:'authenticated'}},
@@ -271,4 +272,132 @@ test('U6.3 stale or oversized drafts, no remaining attempt, and unresolved recei
   changed.fill.click();
   assert.equal(changed.feedback.value,'');
   assert.deepEqual(changed.requests,['control_list']);
+});
+
+const permissionTask = (state = 'off', fields = {}) => ({...record(),reworkPermission:{
+  state, permissionId:state==='off' ? null : 'permission-1', remaining:1,maxRounds:2,expiresAt:'2026-12-24T12:30:00Z',
+  reason:null,rate:'0.04 元/次',lastOperationId:'operation-6',...fields
+}});
+const preview = {requestId:'request-1',digest:'preview-digest',confirmationId:'never-forward',unexpected:true};
+async function mountPermission(task, options = {}) {
+  const requests = [], refreshed = [];
+  globalThis.fetch = async (url,init) => {
+    const request = JSON.parse(init.body);
+    requests.push(request);
+    let payload;
+    if (request.action === 'control_list') payload = {ok:true,value:options.receipts ?? []};
+    else if (request.action === 'rework_permission_preview') payload = {ok:true,value:options.preview ? options.preview() : preview};
+    else if (request.action === 'rework_permission') payload = options.confirm ? options.confirm() : {ok:true,value:{}};
+    else throw Error('Unexpected desktop action');
+    return Response.json(payload);
+  };
+  const controls = renderDesktopControls(task,{refresh:async id => { refreshed.push(id); }});
+  body.replaceChildren(controls);
+  await tick();
+  const card = controls.querySelector('.rework-permission');
+  const [rounds,minutes] = card.querySelectorAll('input');
+  return {card,button:card.querySelector('button'),rounds,minutes,requests,refreshed};
+}
+
+test('U6.5 permission facts are inert in a browser and absent for legacy task records', () => {
+  assert.equal(renderReworkPermission(record()),null);
+  assert.equal(renderReworkPermission({...record(),reworkPermission:null}),null);
+  const unsafe = '<img src=x onerror="alert(1)">';
+  const card = renderReworkPermission(permissionTask('paused',{reason:unsafe,rate:null}));
+  assert.match(card.textContent,/已暂停.*默认关闭.*独立审查失败.*原任务和会话.*不会自动发起检查、采纳或验收/);
+  assert.match(card.textContent,/许可剩余 1 \/ 2 次.*到期时间.*费率 未知.*<img.*最近操作号 operation-6/);
+  for (const tag of ['button','input','img']) assert.equal(card.querySelector(tag),null);
+  assert.equal(desktopTimeout('rework_permission'),desktopTimeout('control'));
+  assert.equal(desktopTimeout('rework_permission_preview'),desktopTimeout('control_preview'));
+});
+
+test('U6.5 grant uses explicit bounded integers and sends only the preview identity to native confirmation once', async () => {
+  const task = permissionTask('expired');
+  task.view.attempt.limit = 20;
+  const {button,rounds,minutes,requests,refreshed} = await mountPermission(task);
+  assert.equal(rounds.getAttribute('max'),'10');
+  assert.equal(minutes.getAttribute('max'),'1440');
+  for (const [count,duration] of [['',''],[0,1],[11,1],[1.5,1],[1,0],[1,1441],[1,1.2],['1e0',60]]) {
+    rounds.value=count; minutes.value=duration; button.click();
+  }
+  assert.deepEqual(requests.map(r=>r.action),['control_list']);
+  rounds.value=10; minutes.value=1440;
+  button.click(); button.click();
+  await tick();
+  button.click();
+  assert.deepEqual(requests.slice(1),[
+    {action:'rework_permission_preview',parameters:{
+      taskId:task.taskId,attemptId:'attempt-1',revision:'rev-7',decision:'grant',permissionId:null,rounds:10,minutes:1440
+    }},
+    {action:'rework_permission',parameters:{requestId:preview.requestId,digest:preview.digest}}
+  ]);
+  assert.deepEqual(refreshed,[task.taskId]);
+  assert.equal(task.reworkPermission.state,'expired');
+});
+
+test('U6.5 grants require an eligible state, remaining task budget and a free manual rework control', async () => {
+  for (const state of ['off','revoked','expired','exhausted']) {
+    const {button,rounds,minutes,requests} = await mountPermission(permissionTask(state));
+    assert.equal(button.textContent,'授权自动返工');
+    assert.equal(rounds.getAttribute('max'),'1');
+    rounds.value=2; minutes.value=1; button.click();
+    assert.deepEqual(requests.map(r=>r.action),['control_list']);
+  }
+  const stopped = permissionTask();
+  stopped.view.remoteStopped=false;
+  const exhausted = permissionTask();
+  exhausted.view.attempt.limit=1;
+  for (const task of [stopped,exhausted,permissionTask('unavailable'),permissionTask('unknown'),permissionTask('active',{permissionId:null})]) {
+    assert.equal((await mountPermission(task)).button,null);
+  }
+  const blocked = await mountPermission(permissionTask(),{receipts:[{kind:'rework',state:'outcome_unknown'}]});
+  assert.equal(blocked.button.disabled,true);
+  blocked.button.click();
+  assert.deepEqual(blocked.requests.map(r=>r.action),['control_list']);
+});
+
+test('U6.5 revocation works for active and paused permissions even while busy or with no remaining rounds', async () => {
+  for (const state of ['active','paused']) {
+    const task=permissionTask(state);
+    task.view.remoteStopped=false;
+    task.view.attempt.limit=1;
+    const {card,button,requests,refreshed} = await mountPermission(task);
+    assert.equal(button.textContent,'撤销自动返工许可');
+    assert.equal(card.querySelector('input'),null);
+    button.click();
+    await tick();
+    assert.deepEqual(requests[1],{action:'rework_permission_preview',parameters:{
+      taskId:task.taskId,attemptId:'attempt-1',revision:'rev-7',decision:'revoke',permissionId:'permission-1',rounds:null,minutes:null
+    }});
+    assert.deepEqual(requests[2],{action:'rework_permission',parameters:{requestId:preview.requestId,digest:preview.digest}});
+    assert.deepEqual(refreshed,[task.taskId]);
+  }
+});
+
+test('U6.5 stale and incomplete permission previews never reach native confirmation', async () => {
+  for (const stale of [true,false]) {
+    const task=permissionTask();
+    const {button,rounds,minutes,requests,refreshed} = await mountPermission(task,{preview:() => {
+      if (stale) task.view.revision='changed';
+      return stale ? preview : {requestId:preview.requestId};
+    }});
+    rounds.value=1; minutes.value=1; button.click();
+    await tick();
+    assert.deepEqual(requests.map(r=>r.action),['control_list','rework_permission_preview']);
+    assert.deepEqual(refreshed,[]);
+  }
+});
+
+test('U6.5 cancelled and timed out native confirmations do not retry or claim success', async () => {
+  for (const cancel of [true,false]) {
+    const {button,card,requests,refreshed} = await mountPermission(permissionTask('active'),{confirm:() => {
+      if (cancel) return {ok:false,error:{code:'CONFIRMATION_CANCELLED'}};
+      throw new DOMException('Timed out','TimeoutError');
+    }});
+    button.click(); await tick(); await tick();
+    assert.match(card.textContent,cancel ? /已取消，许可未改变/ : /超时.*刷新任务核对许可状态/);
+    assert.equal(button.disabled,!cancel);
+    assert.deepEqual(requests.map(r=>r.action),['control_list','rework_permission_preview','rework_permission']);
+    assert.deepEqual(refreshed,[]);
+  }
 });

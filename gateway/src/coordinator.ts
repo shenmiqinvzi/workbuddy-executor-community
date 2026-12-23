@@ -258,7 +258,7 @@ export class TaskCoordinator {
     }
   }
 
-  private async dispatch(task: StoredTask, prompt: string, input: { timeoutSeconds?: number; sessionId?: string; model?: string; sessionMode?: "existing" | "new"; acceptanceCommands?: string[]; modelObservation?: ModelObservation; scopeGuard?: WorkspaceDispatchGuard }) {
+  private async dispatch(task: StoredTask, prompt: string, input: { timeoutSeconds?: number; sessionId?: string; model?: string; sessionMode?: "existing" | "new"; acceptanceCommands?: string[]; modelObservation?: ModelObservation; scopeGuard?: WorkspaceDispatchGuard }, gate?: import("./auto-rework.js").ReworkGate) {
     // A rework dispatches without preparing a workspace, so this is the last place a
     // configuration mistake can still be refused before an attempt exists. The check
     // pairs the registration, this process's WorkBuddy directory and the session's
@@ -269,7 +269,9 @@ export class TaskCoordinator {
     this.store.workspaceProtection.assertGuard(scopeGuard);
     prompt = `${prompt}\n${this.store.workspaceProtection.instructions(task.taskId)}`;
     const attemptId = RunJournal.newId();
+    if (gate) await gate.recheck();
     this.store.atomic(() => {
+      gate?.consume(attemptId);
       this.store.beginAttempt(task.taskId, { expectedRevision: task.revision ?? null, expectedAttemptId: task.attemptId ?? null, attemptId, messageId: attemptId, sessionId: input.sessionId, acceptanceCommands: input.acceptanceCommands, modelObservation: input.modelObservation });
       this.store.workspaceProtection.bindAttempt(task.taskId, attemptId, scopeGuard);
     });
@@ -549,7 +551,7 @@ export class TaskCoordinator {
     // keep their state because the patch carries no state change.
     return task.attemptId ? this.store.updateAttempt(task.taskId, task.attemptId, { runEvidenceDigest: digest }).task : current;
   }
-  async continue(input: { taskId: string; feedback: string; acceptanceCommands?: string[]; timeoutSeconds?: number; model?: string } & OperationOptions) {
+  async continue(input: { taskId: string; feedback: string; acceptanceCommands?: string[]; timeoutSeconds?: number; model?: string } & OperationOptions, gate?: import("./auto-rework.js").ReworkGate) {
     input = structuredClone(input);
     // An appended check is refused before the operation record, the native stop
     // observation or any attempt reservation: the same CommandSpec rule as send.
@@ -560,9 +562,9 @@ export class TaskCoordinator {
     if (!operationId && !this.store.operations.compatibilityOperation("rework", input.taskId, parameters)) await this.sync(input.taskId);
     const task = this.store.get(input.taskId);
     return this.store.operations.run("rework", input.taskId, "workbuddy", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { sessionId: task?.sessionId ?? null, admission: this.store.collaboration.getTaskAdmission(input.taskId) }, operation => this.continueAdmitted(input, operation));
+      { sessionId: task?.sessionId ?? null, admission: this.store.collaboration.getTaskAdmission(input.taskId) }, operation => this.continueAdmitted(input, operation, gate));
   }
-  private async continueAdmitted(input: { taskId: string; feedback: string; acceptanceCommands?: string[]; timeoutSeconds?: number; model?: string }, operation: OperationRecord) {
+  private async continueAdmitted(input: { taskId: string; feedback: string; acceptanceCommands?: string[]; timeoutSeconds?: number; model?: string }, operation: OperationRecord, gate?: import("./auto-rework.js").ReworkGate) {
     this.requireDesktop();
     const task = await this.sync(input.taskId);
     this.store.operations.assertTaskVersion(operation);
@@ -610,7 +612,7 @@ export class TaskCoordinator {
     // side effect; merging here never widens what that check accepted.
     const current = { ...task, acceptanceCommands: [...new Set([...(task.acceptanceCommands ?? []), ...(input.acceptanceCommands ?? [])])] };
     const prompt = buildTaskPrompt({ taskId: current.taskId, objective: current.objective, workspace: current.workspace, constraints: current.constraints, acceptanceCommands: current.acceptanceCommands, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 }, input.feedback);
-    return this.dispatch(current, prompt, { ...input, modelObservation, scopeGuard, sessionId: current.sessionId, sessionMode: "existing" });
+    return this.dispatch(current, prompt, { ...input, modelObservation, scopeGuard, sessionId: current.sessionId, sessionMode: "existing" }, gate);
   }
   async accept(taskId: string, note: string, evidence: string[], artifactPaths: string[] = []) {
     this.requireDesktop();

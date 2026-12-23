@@ -430,14 +430,14 @@ export class TaskApplicationService {
     if (!this.dsh) throw new Error("The original DSH adapter is unavailable; WorkBuddy cannot take over its task");
     return this.dsh;
   }
-  continue(input: Parameters<TaskCoordinator["continue"]>[0]) {
+  continue(input: Parameters<TaskCoordinator["continue"]>[0], gate?: import("./auto-rework.js").ReworkGate) {
     const prior = input.operationId ? this.coordinator.store.operations.get(input.operationId) : null;
     if (prior?.executor === "dsh" && !this.dsh) {
       const { operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
       return this.coordinator.store.operations.run("rework", input.taskId, "dsh", parameters, { operationId, expectedRevision, expectedAttemptId }, prior.binding,
         async (): Promise<never> => { throw new AdmissionError("EXECUTOR_UNAVAILABLE", "The original DSH adapter is unavailable."); });
     }
-    return this.dshFor(input.taskId)?.continue(input) ?? this.coordinator.continue(input);
+    return this.dshFor(input.taskId)?.continue(input, gate) ?? this.coordinator.continue(input, gate);
   }
   accept(...args: Parameters<TaskCoordinator["accept"]>) { return this.dshFor(args[0])?.accept(...args) ?? this.coordinator.accept(...args); }
   cancel(...args: Parameters<TaskCoordinator["cancel"]>) { return this.dshFor(args[0])?.cancel(...args) ?? this.coordinator.cancel(...args); }

@@ -132,21 +132,29 @@ export class DshTaskCoordinator {
     if (!created) return { ok: true, created: false, task: this.task(contract.taskId) };
     return this.dispatch(binding, undefined, true, scopeGuard);
   }
-  private async dispatch(binding: DshBinding, feedback?: string, prepare = false, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId)) {
+  private async dispatch(binding: DshBinding, feedback?: string, prepare = false, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId), gate?: import("./auto-rework.js").ReworkGate) {
     const task = this.task(binding.taskId), expected = selection(binding.execution);
     let promptCalled = false;
     try {
       enforceModelPolicy(this.policy(), binding.execution);
       const before = await this.checkedSession(binding, task.workspace!);
       this.store.workspaceProtection.assertGuard(scopeGuard);
-      this.store.operations.nativeBoundary(task.taskId, binding.attemptId, "prepare");
+      if (!gate) this.store.operations.nativeBoundary(task.taskId, binding.attemptId, "prepare");
       const ready = prepare && !same(before.selectedModel, expected) ? await this.client.selectModel({ hostId: binding.hostId, sessionId: binding.sessionId, ...expected }) : before;
       if (ready.sessionId !== binding.sessionId || !same(ready.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "Native model readback differs; no prompt was sent.");
       await this.checkedSession(binding, task.workspace!);
       for (const op of this.store.operations.forTask(task.taskId)) if (["reserved", "effect_started"].includes(op.state) && op.kind === "send") this.store.operations.preparationReturned(op.operationId);
       const model = await this.observation(binding.execution, binding.sessionId, binding.taskId);
+      if (gate) await gate.recheck();
+      const verified = gate ? await this.checkedSession(binding, task.workspace!) : undefined;
+      if (verified && !same(verified.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "The native model changed before reservation.");
       this.store.workspaceProtection.assertGuard(scopeGuard);
       this.store.atomic(() => {
+        if (gate) {
+          gate.consume(binding.attemptId);
+          this.store.dshBindings.reserve(binding);
+          this.store.operations.nativeBoundary(task.taskId, binding.attemptId, "prepare");
+        }
         const current = this.store.dshBindings.get(binding.attemptId)!;
         if (!current.runOpen || current.dispatch !== "preparing") return fail("READ_CONFLICT", "The preparation binding changed.");
         this.store.beginAttempt(task.taskId, { expectedRevision: task.revision ?? null, expectedAttemptId: task.attemptId ?? null, attemptId: binding.attemptId, messageId: binding.requestId, sessionId: binding.sessionId, runtimeSource: "dsh", modelObservation: model });
@@ -160,7 +168,7 @@ export class DshTaskCoordinator {
         journal.save({ taskId: task.taskId, attemptId: binding.attemptId, driver: "dsh", runtimeSource: "dsh", sessionId: binding.sessionId, status: "queued", deadline: attempt.deadlineAt, dsh: { hostId: binding.hostId, requestId: binding.requestId, sessionId: binding.sessionId }, updatedAt: new Date().toISOString() });
         this.fold(task.taskId, journal);
       });
-      const finalSession = await this.checkedSession(binding, task.workspace!);
+      const finalSession = verified ?? await this.checkedSession(binding, task.workspace!);
       if (!same(finalSession.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "The selection changed before prompt admission.");
       enforceModelPolicy(this.policy(), binding.execution);
       const deadline = this.store.collaboration.getAttempt(binding.attemptId)!.deadlineAt;
@@ -201,6 +209,7 @@ export class DshTaskCoordinator {
       });
       return { ok: true, created: true, task: this.task(task.taskId) };
     } catch (error) {
+      if (gate && !this.store.dshBindings.get(binding.attemptId)) throw error;
       const rejected = promptCalled && error instanceof DeepSeekRpcError && error.admissionRejected;
       this.store.atomic(() => {
         const current = this.store.dshBindings.get(binding.attemptId)!;
@@ -415,14 +424,14 @@ export class DshTaskCoordinator {
     try { await this.client.cancel({ hostId: binding.hostId, sessionId: binding.sessionId, requestId: binding.requestId }); } catch { /* original native work stays owned */ }
     return { ok: true, task: this.task(taskId), ...this.executionStatus(taskId) };
   }
-  async continue(input: { taskId: string; feedback: string; model?: string; timeoutSeconds?: number; acceptanceCommands?: string[] } & OperationOptions) {
+  async continue(input: { taskId: string; feedback: string; model?: string; timeoutSeconds?: number; acceptanceCommands?: string[] } & OperationOptions, gate?: import("./auto-rework.js").ReworkGate) {
     input = structuredClone(input);
     const { operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
     if (!operationId && !this.store.operations.compatibilityOperation("rework", input.taskId, parameters)) await this.sync(input.taskId);
     return this.store.operations.run("rework", input.taskId, "dsh", parameters, { operationId, expectedRevision, expectedAttemptId },
-      this.store.dshBindings.forTask(input.taskId), operation => this.continueAdmitted(input, operation));
+      this.store.dshBindings.forTask(input.taskId), operation => this.continueAdmitted(input, operation, gate));
   }
-  private async continueAdmitted(input: { taskId: string; feedback: string; model?: string; timeoutSeconds?: number; acceptanceCommands?: string[] }, operation: OperationRecord) {
+  private async continueAdmitted(input: { taskId: string; feedback: string; model?: string; timeoutSeconds?: number; acceptanceCommands?: string[] }, operation: OperationRecord, gate?: import("./auto-rework.js").ReworkGate) {
     if (!input.feedback.trim() || input.feedback.length > 20000) return fail("INVALID_FEEDBACK", "Provide bounded, concrete review feedback.");
     const task = await this.sync(input.taskId), previous = this.binding(input.taskId);
     this.store.operations.assertTaskVersion(operation);
@@ -436,8 +445,9 @@ export class DshTaskCoordinator {
     if (!same(current.selectedModel, selection(previous.execution))) return fail("MODEL_BINDING_CHANGED", "The original session model changed; rework did not change it back.");
     this.store.operations.assertTaskVersion(operation);
     const binding = { ...previous, attemptId: RunJournal.newId(), requestId: "", cursor: -1, runOpen: true, cancelRequested: false, dispatch: "preparing" as const, turnId: undefined, terminalSeq: undefined }; binding.requestId = binding.attemptId;
-    this.store.atomic(() => { if (this.task(task.taskId).revision !== task.revision) return fail("READ_CONFLICT", "The task changed during rework preparation."); this.store.dshBindings.reserve(binding); });
-    return this.dispatch(binding, input.feedback, false, scopeGuard);
+    // A permission can be withdrawn until the attempt and its debit commit together.
+    if (!gate) this.store.atomic(() => { if (this.task(task.taskId).revision !== task.revision) return fail("READ_CONFLICT", "The task changed during rework preparation."); this.store.dshBindings.reserve(binding); });
+    return this.dispatch(binding, input.feedback, false, scopeGuard, gate);
   }
   async accept(taskId: string, note: string, evidence: string[], artifactPaths: string[] = []) {
     let task = await this.sync(taskId); const binding = this.binding(taskId), state = this.executionStatus(taskId);

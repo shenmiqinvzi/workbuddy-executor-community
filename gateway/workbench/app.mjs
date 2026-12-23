@@ -4,7 +4,7 @@ import { HttpSource } from './http-source.mjs';
 import { DemoSource, SCENARIOS } from './demo-source.mjs';
 import { taskIdFromHash } from './task-link.mjs';
 import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
-import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls, renderReworkDraft } from './controls.mjs';
+import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls, renderReworkDraft, renderReworkPermission } from './controls.mjs';
 import { mountWorktrees } from './worktrees.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
@@ -372,6 +372,8 @@ function renderDetail() {
         else {
             const unavailable = renderControlUnavailable(record, { desktopAvailable: desktopControlsAvailable, live: !state.detailError, capacity: state.capacity });
             if (unavailable) el.append(unavailable);
+            const permission = renderReworkPermission(record);
+            if (permission) el.append(permission);
         }
     }
     const tabs = [['overview', '概况'], ['checks', '检查与审查'], ['files', '文件变化'], ['events', '事件历史']];

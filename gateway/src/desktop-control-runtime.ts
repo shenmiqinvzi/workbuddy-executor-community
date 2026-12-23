@@ -15,6 +15,8 @@ import { runsDirectory } from "./run-journal.js";
 import { assertDesktopDispatchDatabase, desktopJournal, desktopModelCatalog } from "./desktop-dispatch-runtime.js";
 import { DesktopControlSession, type DesktopControlSnapshot } from "./desktop-control.js";
 import { DesktopControlJournal, type DesktopControlKind } from "./desktop-control-journal.js";
+import { DesktopReworkSession } from "./desktop-rework.js";
+import { AutoRework } from "./auto-rework.js";
 
 const gateway=fileURLToPath(new URL("..",import.meta.url));
 const hash=(value:unknown)=>crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -58,9 +60,18 @@ export async function inspectDesktopControl(config:Config,taskId:string,kind:Des
       attemptLimit:saved.record.effectiveMaxAttempts,currentReviewId:reviews.at(-1)?.reviewId??null,requirements:contract.requiredChecks};
   } finally {store.close();}
 }
+function permissionEngine(config:Config,store:TaskStore,service:TaskApplicationService,env:NodeJS.ProcessEnv,inspect=inspectDesktopControl) {
+  return new AutoRework(store,service,async taskId=>(await inspect(config,taskId,"rework",env)).rate);
+}
 export function createDesktopControlSession(config:Config,env:NodeJS.ProcessEnv=process.env) {
   const journal=desktopControlJournal(config,env);
-  return new DesktopControlSession({requireConfirmation:true,inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
+  const permissions=new DesktopReworkSession(async run=>{
+    enabled(config,env);
+    const store=new TaskStore(config.dbFile);
+    try {return await run(permissionEngine(config,store,serviceFor(config,store,env).service,env));}
+    finally {store.close();}
+  });
+  return new DesktopControlSession({permissions,requireConfirmation:true,inspect:(taskId,kind)=>inspectDesktopControl(config,taskId,kind,env),receipt:id=>journal.receipt(id),forAttempt:(taskId,attemptId)=>journal.forAttempt(taskId,attemptId),observe:async(taskId,attemptId)=>{
     enabled(config,env);const store=new TaskStore(config.dbFile);
     try {const {service}=serviceFor(config,store,env);if(service.requireTask(taskId).attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");const task=await service.sync(taskId);if(task.attemptId!==attemptId)throw new AdmissionError("STALE_ATTEMPT","任务已进入其他轮次，请刷新。");return {taskId,attemptId};}
     finally {store.close();}
@@ -122,7 +133,11 @@ export async function runDesktopControlWorker(config:Config,requestId:string,env
         const inspection=service.recordInspection({...options(":inspection"),note:String(draft.parameters.feedback),files:absolute});
         evidenceId=inspection.evidenceId;revision=inspection.revision;
       }
-      service.review({...options(":review"),machineCheckIds:batch.machineCheckIds,semanticChecks:semantic.map(check=>({checkId:check.checkId,status:check.status,note:String(draft.parameters.feedback),evidenceRefs:[evidenceId!]})),note:String(draft.parameters.feedback)});
+      const review=service.review({...options(":review"),machineCheckIds:batch.machineCheckIds,semanticChecks:semantic.map(check=>({checkId:check.checkId,status:check.status,note:String(draft.parameters.feedback),evidenceRefs:[evidenceId!]})),note:String(draft.parameters.feedback)});
+      // The review already has its own durable receipt. A denied continuation
+      // cannot invalidate it or cause the checks to be repeated.
+      try {await permissionEngine(config,store,service,env,hooks.inspect).afterReview(draft.taskId,review.reviewId);}
+      catch { /* Unreadable permissions never authorize a retry. */ }
     } else service.acceptReview({taskId:draft.taskId,reviewId:String(draft.parameters.reviewId),operationId:draft.operationId,expectedRevision:draft.revision,expectedAttemptId:draft.attemptId});
     journal.finish(requestId,"succeeded",undefined,undefined);
   } catch(error) {

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { AdmissionError } from "./collaboration.js";
 import { desktopExact } from "./desktop-dispatch.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
+import type { DesktopReworkSession } from "./desktop-rework.js";
 import type { DesktopControlDraft, DesktopControlKind, DesktopControlReceipt } from "./desktop-control-journal.js";
 
 export interface DesktopControlSnapshot {
@@ -18,6 +19,7 @@ export interface DesktopControlPreview {
   draft: DesktopControlDraft; digest: string; expiresAt: string; snapshot: DesktopControlSnapshot;
 }
 export interface DesktopControlDependencies {
+  permissions?: DesktopReworkSession;
   inspect(taskId: string, kind: DesktopControlKind): Promise<DesktopControlSnapshot>;
   enqueue(draft: DesktopControlDraft): Promise<DesktopControlReceipt>;
   receipt(requestId: string): DesktopControlReceipt | null;
@@ -43,6 +45,7 @@ export class DesktopControlSession {
   /** Every identity a control confirmation window displayed, and whether it was spent. */
   private readonly confirmations:ConfirmationLedger;
   constructor(private readonly dependencies:DesktopControlDependencies) {this.now=dependencies.now??Date.now;this.confirmations=new ConfirmationLedger(this.now);}
+  get permissions() { return this.dependencies.permissions; }
   async preview(input:unknown):Promise<DesktopControlPreview> {
     desktopExact(input,["kind","taskId","attemptId","revision","feedback","reviewId","inspectionFiles","semanticChecks"]);
     const kind=value(input.kind,20) as DesktopControlKind;

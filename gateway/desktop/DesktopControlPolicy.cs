@@ -29,10 +29,13 @@ internal static class DesktopControlPolicy
         var action = root.GetProperty("action").GetString();
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
-            or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"))
+            or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"
+            or "rework_permission_preview" or "rework_permission"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
+        if (action is "rework_permission_preview" or "rework_permission")
+            ValidateReworkPermission(action, parameters);
         if (action == "preflight")
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -193,6 +196,48 @@ internal static class DesktopControlPolicy
         }
         return new DesktopWebCommand(action!, parameters.Clone());
     }
+    internal static bool IsUuid(JsonElement value)
+        => value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 36 } text
+            && Guid.TryParseExact(text, "D", out _);
+
+    internal static bool HasExactFields(JsonElement value, params string[] names)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        var remaining = new HashSet<string>(names, StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (!remaining.Remove(property.Name)) return false;
+        return remaining.Count == 0;
+    }
+
+    private static void ValidateReworkPermission(string action, JsonElement fields)
+    {
+        if (action == "rework_permission")
+        {
+            if (!HasExactFields(fields, "requestId", "digest") || !IsUuid(fields.GetProperty("requestId"))
+                || fields.GetProperty("digest").ValueKind != JsonValueKind.String
+                || !IsFingerprint(fields.GetProperty("digest").GetString()))
+                throw new ArgumentException("A rework permission request and its digest are required.");
+            return;
+        }
+        bool Identity(string field) => IsIdentity(fields.GetProperty(field))
+            && fields.GetProperty(field).GetString() is { } text && text.Trim().Length == text.Length;
+        bool Count(string field, int limit) => fields.GetProperty(field).ValueKind == JsonValueKind.Number
+            && fields.GetProperty(field).TryGetInt32(out var count) && count >= 1 && count <= limit;
+        if (!HasExactFields(fields, "taskId", "attemptId", "revision", "decision", "permissionId", "rounds", "minutes")
+            || !Identity("taskId") || !Identity("attemptId") || !Identity("revision")
+            || fields.GetProperty("decision").ValueKind != JsonValueKind.String)
+            throw new ArgumentException("The task, attempt, revision and exact permission parameters are required.");
+        var permission = fields.GetProperty("permissionId");
+        var valid = fields.GetProperty("decision").GetString() switch
+        {
+            "grant" => permission.ValueKind == JsonValueKind.Null && Count("rounds", 10) && Count("minutes", 1440),
+            "revoke" => IsUuid(permission) && fields.GetProperty("rounds").ValueKind == JsonValueKind.Null
+                && fields.GetProperty("minutes").ValueKind == JsonValueKind.Null,
+            _ => false,
+        };
+        if (!valid) throw new ArgumentException("Grant requires bounded rounds and minutes. Revoke requires the original permission ID.");
+    }
+
     // Identities are matched, never turned into paths: a template id has a fixed prefix and alphabet,
     // and a task id is a bounded string without control characters.
     private static bool IsTemplateId(JsonElement value)

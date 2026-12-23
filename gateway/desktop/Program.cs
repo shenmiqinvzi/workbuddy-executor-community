@@ -377,6 +377,28 @@ internal sealed class WorkbenchWindow : Form
                     }
                     finally { confirming = false; }
                 }
+                else if (request.Action is "rework_permission_preview" or "rework_permission")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能更改自动返工许可。");
+                    var channel = commands;
+                    bool Current() => !closing && ready && commands == channel && origin is not null
+                        && Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1"
+                        && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source);
+                    if (!Current()) throw new DesktopCommandError("CONTROL_NOT_ENABLED", "当前连接只允许读取任务，不能更改自动返工许可。");
+                    if (request.Action == "rework_permission_preview") result = await channel.CallAsync(request.Action, request.Parameters);
+                    else
+                    {
+                        confirming = true;
+                        try
+                        {
+                            result = await DesktopReworkPermissionConfirmation.RunAsync(request, channel.CallAsync, Current, this, confirmations,
+                                (grant, text, expiresAt) => DesktopReworkPermissionConfirmation.Show(this, grant, text, expiresAt));
+                        }
+                        finally { confirming = false; }
+                    }
+                }
                 else if (request.Action == "control")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");

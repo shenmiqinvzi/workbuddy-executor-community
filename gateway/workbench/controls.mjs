@@ -204,6 +204,105 @@ export function renderControlUnavailable(record,options={}) {
     return root;
 }
 
+const permissionStates = {
+    off: '已关闭', active: '已授权', revoked: '已撤销', expired: '已过期',
+    exhausted: '次数已用完', paused: '已暂停', unavailable: '不可用'
+};
+
+// The browser and stale desktop views receive only the facts already in task detail.
+export function renderReworkPermission(record) {
+    const permission = record?.reworkPermission;
+    if (!permission) return null;
+    const {state, remaining, maxRounds, expiresAt, reason, rate, lastOperationId} = permission;
+    const count = Number.isInteger(remaining) && Number.isInteger(maxRounds) && maxRounds > 0
+        ? '许可剩余 ' + remaining + ' / ' + maxRounds + ' 次' : null;
+    return el('section', {class: 'rework-permission', 'aria-label': '自动返工许可'},
+        el('h3', {}, '自动返工许可', el('span', {class: state === 'active' ? 'comparison-ok' : 'muted'}, label(permissionStates, state))),
+        el('p', {}, '默认关闭。授权后，桌面端新提交的独立审查失败时，可在原任务和会话中自动续派。不会自动发起检查、采纳或验收。'),
+        el('div', {class: 'permission-facts'},
+            count ? el('span', {}, count) : null,
+            expiresAt ? el('span', {title: expiresAt}, '到期时间 ', formatTime(expiresAt)) : null,
+            el('span', {}, '费率 ', rate || '未知，可能产生费用')),
+        reason ? el('p', {class: 'comparison-issue'}, reason) : null,
+        lastOperationId ? el('p', {class: 'muted'}, '最近操作号 ', lastOperationId) : null);
+}
+
+function attachPermissionEditor(card, record, {refresh, setBusy}) {
+    const {taskId, view, reworkPermission: permission} = record;
+    const binding = {taskId, attemptId: view.attempt.id, revision: view.revision};
+    const {state, permissionId} = permission;
+    const grant = ['off','revoked','expired','exhausted'].includes(state) && controlCandidates(record).includes('rework');
+    const revoke = ['active','paused'].includes(state) && typeof permissionId === 'string' && permissionId.trim();
+    if (!grant && !revoke) return;
+    const limit = Math.min(10, view.attempt.limit - view.attempt.number);
+    const field = max => el('input', {type: 'number', min: 1, max, step: 1, placeholder: '1 至 ' + max});
+    const rounds = grant ? field(limit) : null;
+    const minutes = grant ? field(1440) : null;
+    const button = el('button', {class: 'button task-control-button', type: 'button', onclick: () => void submitPermission()},
+        grant ? '授权自动返工' : '撤销自动返工许可');
+    const message = el('p', {class: 'task-controls-status', role: 'status'});
+    card.append(el('div', {class: 'permission-actions'},
+        grant ? el('label', {}, '最多返工次数', rounds) : null,
+        grant ? el('label', {}, '有效分钟', minutes) : null,
+        button), message);
+    let locked = false;
+    function current() {
+        return sameAttempt(record, binding) && record.reworkPermission === permission &&
+            permission.state === state && permission.permissionId === permissionId &&
+            (!grant || controlCandidates(record).includes('rework'));
+    }
+    function update(busy, canRework) {
+        button.disabled = busy || locked || !current() || (grant && !canRework);
+        if (grant) rounds.disabled = minutes.disabled = button.disabled;
+    }
+    function integer(input, max) {
+        const value = Number(input.value);
+        return /^\d+$/.test(input.value) && value >= 1 && value <= max ? value : null;
+    }
+    async function submitPermission() {
+        if (!card.isConnected || button.disabled || !current()) return;
+        const count = grant ? integer(rounds, limit) : null;
+        const duration = grant ? integer(minutes, 1440) : null;
+        if (grant && (!count || !duration)) {
+            message.textContent = '请输入整数，返工次数为 1 至 ' + limit + '，有效分钟为 1 至 1440。';
+            (count ? minutes : rounds).focus();
+            return;
+        }
+        setBusy(true);
+        message.textContent = '正在核对当前任务和许可…';
+        let confirming = false;
+        try {
+            const preview = await desktopRequest('rework_permission_preview', {
+                ...binding, decision: grant ? 'grant' : 'revoke', permissionId: grant ? null : permissionId,
+                rounds: count, minutes: duration
+            });
+            if (!card.isConnected) return;
+            if (!current() || typeof preview?.requestId !== 'string' || !preview.requestId ||
+                typeof preview.digest !== 'string' || !preview.digest) {
+                message.textContent = '无法核对许可预览，请刷新任务详情。';
+                return;
+            }
+            message.textContent = '请在本机窗口确认许可变更。';
+            confirming = true;
+            await desktopRequest('rework_permission', {requestId: preview.requestId, digest: preview.digest});
+            locked = true;
+            message.textContent = '许可已更新，正在刷新任务详情。';
+            await refresh(taskId);
+        } catch (error) {
+            if (locked) message.textContent = '许可已更新，但详情刷新失败。请重新读取任务。';
+            else if (error.code === 'CONFIRMATION_CANCELLED') message.textContent = '已取消，许可未改变。';
+            else {
+                locked = confirming;
+                message.textContent = (error.message || '许可操作未完成。') + ' 请刷新任务核对许可状态。';
+            }
+        } finally {
+            if (card.isConnected) setBusy(false);
+        }
+    }
+    update(false, false);
+    return update;
+}
+
 /** The host remains authoritative; these are candidate controls, not grants. */
 export function renderDesktopControls(record,{refresh,draftCard=null,previousFeedback=null}) {
     const view=record.view, taskId=record.taskId, attemptId=view.attempt.id, revision=view.revision;
@@ -226,7 +325,7 @@ export function renderDesktopControls(record,{refresh,draftCard=null,previousFee
     const reviewSubmit=el('button',{class:'button dispatch-primary task-control-submit',type:'button',onclick:()=>void submit('review')},'核对独立审查');
     reviewPanel.append(el('p',{class:'task-controls-note'},'请先在项目中阅读实际交付文件并完成必要检查，再逐项记录真实判断。原约定中的命令会在确认后运行。'),requirementsList,el('label',{for:'control-review-files'},'已检查文件（每行一个）'),reviewFiles,el('label',{for:'control-review-note'},'独立检查说明'),reviewNote,reviewSubmit);
     const buttons=new Map();let busy=false,receipts=[],requirements=[],observeButton;
-    let receiptsReady = false, fillDraft;
+    let receiptsReady = false, fillDraft, updatePermission;
     const draft = checkedDraft(record);
     function matchesDraft() {
         return draft && draft === checkedDraft(record) && draft.kind === 'rework' && draft.status === 'review' &&
@@ -252,6 +351,7 @@ export function renderDesktopControls(record,{refresh,draftCard=null,previousFee
         reviewPanel.querySelectorAll('textarea,select').forEach(control => control.disabled = value);
         if (observeButton) observeButton.disabled = value;
         updateDraftButton();
+        updatePermission?.(value, receiptsReady && buttons.get('rework')?.disabled === false);
     }
     function describe(receipt) {
         if(receipt.state==='succeeded')return receipt.kind==='cancel'?(view.remoteStopped===true?'原生停止已确认。':'停止请求已提交，更新执行状态以确认原生停止。'):receipt.kind==='rework'?'返工请求已提交，请更新执行状态。':receipt.kind==='review'?'独立审查已保存，请查看检查结果。':'验收操作已提交，请刷新任务查看结果。';
@@ -342,6 +442,11 @@ export function renderDesktopControls(record,{refresh,draftCard=null,previousFee
     }
     if(view.remoteStopped!==true){observeButton=el('button',{class:'text-button task-control-observe',type:'button',onclick:()=>void observe()},'更新执行状态');actions.append(observeButton);}
     root.append(heading,note,actions,feedbackPanel,reviewPanel,status);
+    const permission = renderReworkPermission(record);
+    if (permission) {
+        root.append(permission);
+        updatePermission = attachPermissionEditor(permission, record, {refresh, setBusy});
+    }
     queueMicrotask(()=>{if(root.isConnected)void loadReceipts();});
     return root;
 }

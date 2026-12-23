@@ -17,7 +17,7 @@ function el(tag, properties = {}, ...children) {
 }
 // Review and commit each have a 90 second pipe budget, in addition to
 // the five minute native confirmation window and transport overhead.
-const confirmedActions = new Set(['dispatch', 'control', 'isolate', 'worktree']);
+const confirmedActions = new Set(['dispatch', 'control', 'isolate', 'worktree', 'rework_permission']);
 export const desktopTimeout = action => confirmedActions.has(action) ? 490000 : 95000;
 export async function desktopRequest(action, parameters = {}) {
     const body=JSON.stringify({action,parameters});

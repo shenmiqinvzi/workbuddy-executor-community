@@ -6,6 +6,7 @@ import type { TaskStore, StoredTask } from "./task-store.js";
 import type { Config } from "./config.js";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest, type OperationOptions } from "./operation-admission.js";
+import { permissionView } from "./auto-rework.js";
 import { RunJournal, hasNativeStopEvidence, writePrivateJson } from "./run-journal.js";
 import { readTaskProjection, type TaskProjectionSuccess } from "./task-view-reader.js";
 import { readDraft } from "./rework-draft.js";
@@ -80,6 +81,7 @@ export class TaskReviews {
     return this.db.prepare("SELECT id FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => this.read<ReviewRecord>(String(row.id), taskId, "review"));
   }
   get(taskId: string, reviewId: string) { return this.read<ReviewRecord>(reviewId, taskId, "review"); }
+  permission(taskId: string) { return permissionView(this.db, taskId); }
   reworkDraft(snapshot: TaskProjectionSuccess, saved?: ReviewRecord[]) {
     const { row: task, workspaceScope, contract } = snapshot;
     const { taskId, attemptId, workspace, revision } = task;
@@ -439,8 +441,8 @@ export class TaskReviews {
       if (this.fileHash(file) !== hash) return fail("REVIEW_STALE", "A checked source, artifact or evidence file changed.");
     }
   }
-  /** Called again by the storage acceptance gate under the same BEGIN IMMEDIATE. */
-  assertAcceptance(task: StoredTask, reviewId?: string, expectedRevision?: string | null) {
+  /** Revalidate immutable evidence under the caller's transaction for either decision. */
+  assertCurrentReview(task: StoredTask, reviewId?: string, expectedRevision?: string | null) {
     if (!reviewId) return fail("REVIEW_REQUIRED", "A current immutable reviewId is required; legacy acceptance cannot bypass T6.");
     const record = this.get(task.taskId, reviewId), current = this.task(task.taskId);
     if (record.attemptId !== current.attemptId || record.committedRevision !== current.revision || expectedRevision !== current.revision) return fail("REVIEW_STALE", "Review or operation revision/attempt is no longer current.");
@@ -448,6 +450,10 @@ export class TaskReviews {
     if (binding.digest !== record.bindingDigest || operationDigest(binding.agreement) !== operationDigest(record.agreement)) return fail("REVIEW_STALE", "Current agreement, execution, source or report evidence differs from the review.");
     this.store.workspaceProtection.assertAcceptance(task.taskId, task.attemptId!);
     this.verifyHashes(record.checks);
+    return record;
+  }
+  assertAcceptance(task: StoredTask, reviewId?: string, expectedRevision?: string | null) {
+    const record = this.assertCurrentReview(task, reviewId, expectedRevision), current = this.task(task.taskId);
     for (const checkId of ["$provenance", "$scope", ...this.terms(current).checks.map(check => check.id)]) {
       const checks = record.checks.filter(check => check.checkId === checkId);
       if (checks.length !== 1 || checks[0]!.status !== "passed" || checks[0]!.actor === "worker") return fail("CHECKS_REQUIRED", "Every original required check must pass independently; unknown, failed, checker_error and not_applicable cannot accept.");

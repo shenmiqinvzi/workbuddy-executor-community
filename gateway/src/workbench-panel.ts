@@ -74,6 +74,11 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
     // source files, run a check, sync a worker, or decide whether accept is safe.
     const saved = detail ? store.reviews.list(taskId) : [];
     let reworkDraft = null;
+    let reworkPermission = null;
+    if (detail && contract) {
+      try { reworkPermission = store.reviews.permission(taskId); }
+      catch { /* Keep the record readable, with no controls for corrupt permissions. */ }
+    }
     if (detail) {
       try { reworkDraft = store.reviews.reworkDraft(projection, saved); }
       catch { /* Unverifiable evidence cannot supply a correction. Keep historical tasks readable. */ }
@@ -109,6 +114,7 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
       },
       reviews: detail ? reviews : null,
       reworkDraft,
+      reworkPermission,
       // Independent command evidence stays machine-readable: the exit code and
       // cleanup fact are shown next to the check instead of hiding inside a
       // record file the operator would have to find and parse by hand.

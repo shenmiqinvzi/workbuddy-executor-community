@@ -84,16 +84,22 @@ internal static class DesktopDraftConfirmation
     public static ConfirmationOutcome Ask(IWin32Window owner, ConfirmationController controller, string action,
         JsonElement review, Func<ConfirmationTicket, DateTimeOffset, DialogAnswer> show, TimeProvider? clock = null)
     {
-        var dispatch = action switch { "dispatch" => true, "control" => false, _ => throw new ArgumentException("Unknown confirmation.") };
+        var dispatch = action switch { "dispatch" => true, "control" or "rework_permission" => false, _ => throw new ArgumentException("Unknown confirmation.") };
         clock ??= TimeProvider.System;
         var received = clock.GetTimestamp();
         var now = clock.GetUtcNow();
         if (!review.TryGetProperty("expiresAt", out var deadline) || deadline.ValueKind != JsonValueKind.String
             || !deadline.TryGetDateTimeOffset(out var expiresAt) || deadline.GetString()?.EndsWith('Z') != true
             || expiresAt - now > TimeSpan.FromMinutes(5)
-            || !dispatch && (!review.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.Object
+            || action == "control" && (!review.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.Object
                 || !draft.TryGetProperty("expiresAt", out var nested) || !JsonElement.DeepEquals(nested, deadline)))
             throw new DesktopCommandError("DRAFT_CHANGED", "无法核实确认有效期，未提交操作。请返回重新核对。");
+        // A short permission can expire before its confirmation window does.
+        if (action == "rework_permission" && review.GetProperty("decision").GetString() == "grant")
+        {
+            var validUntil = review.GetProperty("validUntil").GetDateTimeOffset();
+            if (validUntil < expiresAt) expiresAt = validUntil;
+        }
 
         DesktopCommandError Expired() => new("DRAFT_EXPIRED", dispatch
             ? "派工确认已过期，请返回修改，刷新模型后重新核对约定"
@@ -191,6 +197,90 @@ internal static class DesktopControlConfirmation
         return ConfirmationDialogs.Show(owner, title, DesktopDraftConfirmation.Heading(expiresAt) + summary,
             consentText, confirmText, expiresAt: expiresAt);
     }
+}
+
+internal static class DesktopReworkPermissionConfirmation
+{
+    // The page carries only a reference. All terms shown here come from the
+    // private review response and only the native window sees the ticket.
+    public static async Task<JsonElement> RunAsync(DesktopWebCommand request,
+        Func<string, JsonElement, Task<JsonElement>> call, Func<bool> current, IWin32Window owner,
+        ConfirmationController controller, Func<bool, string, DateTimeOffset, DialogAnswer> show, TimeProvider? clock = null)
+    {
+        void CheckConnection()
+        {
+            if (!current()) throw new DesktopCommandError("CONTROL_NOT_ENABLED", "当前连接无法更改自动返工许可，请重新核对桌面连接。");
+        }
+        if (request.Action != "rework_permission") throw new ArgumentException("Unknown permission command.");
+        CheckConnection();
+        var requestId = request.Parameters.GetProperty("requestId").GetString();
+        var digest = request.Parameters.GetProperty("digest").GetString();
+        var review = await call("rework_permission_review", JsonSerializer.SerializeToElement(new { requestId, digest }));
+        CheckConnection();
+        var (grant, text) = Summary(review, requestId, digest);
+        var answer = DesktopDraftConfirmation.Ask(owner, controller, request.Action, review,
+            (ticket, expiresAt) => show(grant, DesktopDraftConfirmation.Heading(expiresAt) + text
+                + $"\r\n确认编号  {ticket.ConfirmationId}", expiresAt), clock);
+        CheckConnection();
+        return await call("rework_permission_commit", JsonSerializer.SerializeToElement(new
+        {
+            requestId, digest, confirmationId = answer.Ticket.ConfirmationId,
+        }));
+    }
+
+    private static (bool Grant, string Text) Summary(JsonElement review, string? requestId, string? digest)
+    {
+        static DesktopCommandError Changed() => new("DRAFT_CHANGED", "无法核对本次自动返工许可，请刷新任务后重试。");
+        static string Text(JsonElement value)
+        {
+            if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } text
+                || string.IsNullOrWhiteSpace(text) || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+                throw Changed();
+            return text.ReplaceLineEndings("\r\n    ");
+        }
+        string Field(string name) => Text(review.GetProperty(name));
+        string List(string name)
+        {
+            var items = review.GetProperty(name);
+            if (items.ValueKind != JsonValueKind.Array) throw Changed();
+            return items.GetArrayLength() == 0 ? "  未列出" : string.Join("\r\n", items.EnumerateArray().Select(x => "  • " + Text(x)));
+        }
+        if (!DesktopControlPolicy.HasExactFields(review, "requestId", "digest", "confirmationId", "decision", "permissionId",
+                "taskId", "attemptId", "revision", "title", "workspace", "sessionId", "execution", "rate", "scope", "checks",
+                "rounds", "validUntil", "expiresAt")
+            || !DesktopControlPolicy.IsUuid(review.GetProperty("requestId")) || Field("requestId") != requestId
+            || !DesktopControlPolicy.IsFingerprint(digest) || Field("digest") != digest
+            || !DesktopControlPolicy.IsUuid(review.GetProperty("confirmationId")) || !DesktopControlPolicy.IsUuid(review.GetProperty("permissionId"))
+            || Field("decision") is not ("grant" or "revoke"))
+            throw Changed();
+        var grant = Field("decision") == "grant";
+        var execution = review.GetProperty("execution");
+        var deadline = review.GetProperty("validUntil");
+        var count = review.GetProperty("rounds");
+        if (!DesktopControlPolicy.HasExactFields(execution, "executorId", "connectionId", "providerId", "modelId", "reasoningEffort")
+            || deadline.ValueKind != JsonValueKind.String || !deadline.TryGetDateTimeOffset(out var validUntil)
+            || deadline.GetString()?.EndsWith('Z') != true || count.ValueKind != JsonValueKind.Number
+            || !count.TryGetInt32(out var rounds) || rounds < (grant ? 1 : 0) || rounds > 10)
+            throw Changed();
+        string Model(string name) => Text(execution.GetProperty(name));
+        var effort = execution.GetProperty("reasoningEffort").ValueKind == JsonValueKind.Null ? "未指定" : Model("reasoningEffort");
+        var rate = review.GetProperty("rate").ValueKind == JsonValueKind.Null ? "未知，可能计费" : Field("rate");
+        var terms = grant
+            ? $"后续独立审查失败且原生执行已停止时，可在原会话自动续派，最多 {rounds} 次。\r\n每次续派无需另行确认，次数限制不代表费用上限。"
+            : $"撤销后，此许可不再允许自动续派。已开始的轮次不会被取消。\r\n原许可所列次数  {rounds} 次";
+        var text = $"{(grant ? "授权" : "撤销")}自动返工  {Field("title")}\r\n\r\n{terms}\r\n"
+            + $"许可有效期至  {validUntil.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}\r\n本次操作不会批准检查、验收或采纳修改。\r\n\r\n"
+            + $"项目  {Field("workspace")}\r\n原会话  {Field("sessionId")}\r\n执行器  {Model("executorId")}\r\n"
+            + $"连接  {Model("connectionId")}\r\n来源  {Model("providerId")}\r\n模型  {Model("modelId")}\r\n推理档位  {effort}\r\n"
+            + $"费率  {rate}\r\n\r\n原任务允许修改的范围\r\n{List("scope")}\r\n\r\n原约定检查\r\n{List("checks")}\r\n\r\n"
+            + $"任务编号  {Field("taskId")}\r\n轮次编号  {Field("attemptId")}\r\n任务版本  {Field("revision")}\r\n许可编号  {Field("permissionId")}";
+        return (grant, text);
+    }
+
+    public static DialogAnswer Show(IWin32Window owner, bool grant, string text, DateTimeOffset expiresAt)
+        => ConfirmationDialogs.Show(owner, grant ? "确认授权自动返工" : "确认撤销自动返工许可", text,
+            grant ? "我已核对原范围、模型、费率、自动续派次数和有效期" : "我已核对任务和要撤销的许可",
+            grant ? "授权自动返工" : "撤销许可", completeText: true, expiresAt: expiresAt);
 }
 
 internal static class DesktopWorktreeConfirmation

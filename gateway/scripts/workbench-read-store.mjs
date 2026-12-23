@@ -104,6 +104,8 @@ export function openWorkbenchReadStore(file, options = {}) {
     };
     store.reviews = { reworkDraft(snapshot, saved) {
         return reader(TaskReviews, { store }).reworkDraft(snapshot, saved);
+    }, permission(taskId) {
+        return reader(TaskReviews).permission(taskId);
     }, comparisons(taskId) {
         return reader(TaskReviews, { store }).comparisons(taskId);
     }, list(taskId) {

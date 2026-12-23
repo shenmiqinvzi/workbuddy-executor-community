@@ -46,6 +46,9 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
             return session.commit(parameters.draftId, parameters.digest, parameters.confirmationId);
         }
         if (method === 'status' || method === 'observe') { desktopExact(parameters, ['requestId']); if (typeof parameters.requestId !== 'string') throw Error('Invalid receipt identity.'); return method === 'status' ? session.receipt(parameters.requestId) : session.observe(parameters.requestId); }
+        if (controls?.permissions && method === 'rework_permission_preview') return controls.permissions.preview(parameters);
+        if (controls?.permissions && method === 'rework_permission_review') return controls.permissions.review(parameters);
+        if (controls?.permissions && method === 'rework_permission_commit') return controls.permissions.commit(parameters);
         if (controls && method === 'control_preview') return controls.preview(parameters);
         if (controls && method === 'control_requirements') return controls.requirements(parameters);
         if (controls && (method === 'control_review' || method === 'control_commit')) {
