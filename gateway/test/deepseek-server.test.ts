@@ -52,6 +52,8 @@ test("MCP evidence preserves execution identity and tool results while full reta
   assert.notEqual(response.isError, true);
   const text = (response.content as { type: string; text: string }[])[0]!.text; const value = JSON.parse(text);
   assert.equal(value.task.state, "needs_review"); assert.deepEqual(value.events.map((event: { seq: number }) => event.seq), [2, 3, 4]);
+  assert.equal(value.task.acceptanceSource, null);
+  assert.match(value.runtime.codeHash, /^[a-f0-9]{64}$/);
   assert.equal(value.events[0].requestId, "request"); assert.equal(value.events[0].turnId, "turn");
   assert.equal(value.events[0].name, "read"); assert.equal(value.events[1].callId, "call-1"); assert.equal(value.events[1].isError, false);
   assert.deepEqual(value.events[1].truncatedFields, ["result"]); assert.equal(value.events[2].endReason, "completed");
@@ -59,4 +61,12 @@ test("MCP evidence preserves execution identity and tool results while full reta
   const full = await client.callTool({ name: "deepseek_get_task", arguments: { taskId: task.taskId, detail: "full" } });
   const raw = (full.content as { type: string; text: string }[])[0]!.text;
   assert.match(raw, /SYSTEM_SENTINEL/); assert.match(raw, /REASONING_SENTINEL/); assert.ok(raw.includes("y".repeat(4000)));
+  const accepted = await client.callTool({ name: "deepseek_accept_task", arguments: {
+    taskId: task.taskId, note: "Checked synthetic report", evidence: ["Inspected recorded final result and tool call"]
+  } });
+  const result = JSON.parse((accepted.content as {text:string}[])[0]!.text);
+  assert.equal(result.task.state, "accepted");
+  assert.equal(result.task.acceptanceSource, "deepseek_caller_evidence");
+  const history = await client.callTool({ name:"deepseek_list_tasks", arguments: { detail:"full" } });
+  assert.equal(JSON.parse((history.content as {text:string}[])[0]!.text).tasks[0].acceptanceSource, "deepseek_caller_evidence");
 });

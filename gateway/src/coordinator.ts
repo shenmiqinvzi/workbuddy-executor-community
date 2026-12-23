@@ -302,6 +302,9 @@ export class TaskCoordinator {
   }
   async sync(taskId: string, limit = 100): Promise<StoredTask> {
     const task = this.requireTask(taskId);
+    // Background WorkBuddy readers share the ledger with Harness. Only the
+    // DSH adapter can advance a bound request using its native event cursor.
+    if (task.runtimeSource === "dsh" || (task.attemptId && this.store.dshBindings.get(task.attemptId))) return task;
     if (this.store.recoveries.closure(taskId)) return task;
     // Terminal business states keep their protection (no re-dispatch, no new
     // business-state writes — updateAttempt/preserveTerminal still guard

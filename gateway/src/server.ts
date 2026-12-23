@@ -12,6 +12,7 @@ import { resultForDetail, type ResultDetail, type BriefResultOptions } from "./b
 import { ensureWorkspace, listWorkspaces, listModels } from "./workspace-manager.js";
 import { loadDotEnv } from "./env.js";
 import { runtimeVersion } from "./runtime-version.js";
+import { acceptanceSource } from "./task-metrics.js";
 import { progressDelta } from "./progress-summary.js";
 import { registerTaskProjectionTool } from "./task-view-reader.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
@@ -200,7 +201,15 @@ server.tool("workbuddy_cancel_task", "Request cancellation and preserve an audit
 
 async function guard(action: () => Promise<unknown>, detail: ResultDetail = "full", options: BriefResultOptions = {}) {
   try {
-    const value={...await action() as object,runtime:runtimeVersion} as {task?:import("./task-store.js").StoredTask;delta?:unknown};
+    type Task = import("./task-store.js").StoredTask;
+    const value={...await action() as object,runtime:runtimeVersion} as {task?:Task;tasks?:Task[];delta?:unknown};
+    const present = (task: Task) => {
+      if (task.state !== "accepted") return task;
+      try { return { ...task, acceptanceSource: acceptanceSource(task, store.reviews.list(task.taskId)) }; }
+      catch { return { ...task, acceptanceSource: "unverified_history" }; }
+    };
+    if (value.task) value.task = present(value.task);
+    if (Array.isArray(value.tasks)) value.tasks = value.tasks.map(present);
     const compact=resultForDetail(value, detail, options) as {task?:{latestReport?:unknown};delta?:unknown};
     if(detail==="brief" && value.task?.attemptId) {
       const key=`${value.task.taskId}:${value.task.attemptId}`;

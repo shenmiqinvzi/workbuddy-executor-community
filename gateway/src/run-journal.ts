@@ -222,7 +222,8 @@ export class RunJournal {
   checkWorker(): void {
     const snapshot = this.snapshot();
     if (!snapshot || TERMINAL.has(snapshot.status)) return;
-    if (snapshot.driver === "desktop-queue") return; // Native helpers report into the queue; there is no detached ACP worker.
+    // Queue and Harness attempts have native owners, not a detached ACP PID.
+    if (snapshot.driver === "desktop-queue" || snapshot.driver === "dsh" || snapshot.runtimeSource === "dsh") return;
     // Never replay a prompt after losing its worker. WorkBuddy may still have
     // performed side effects; the operator must inspect the original session.
     if (snapshot.status === "queued" && Date.now() - Date.parse(snapshot.updatedAt) < 10_000) return;
@@ -275,6 +276,7 @@ export class DurableRuns {
       journal.checkWorker();
       const snapshot = journal.snapshot();
       if (!snapshot) throw new Error("Run journal was not found; refusing to report an unverified completion");
+      if (snapshot.driver === "dsh" || snapshot.runtimeSource === "dsh") return [];
       return journal.events(Number(sequence) || 0, limit).map((event) => ({
         message_id: `${attemptId}:${event.seq}`, role: event.type === "result" ? "assistant" : "system", content: [event.text], created_at: event.createdAt,
         metadata: { source: snapshot.driver === "desktop-queue" ? "workbuddy-desktop-queue" : "workbuddy-desktop-acp", attemptId, eventSeq: event.seq, type: event.type, sessionId: snapshot.sessionId, runtimeSource: snapshot.runtimeSource, ...event.metadata },

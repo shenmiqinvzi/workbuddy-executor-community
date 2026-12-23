@@ -68,11 +68,12 @@ export function executorBreakdown(records) {
 export function currentReview(record) { return record.reviews?.filter(r => r.attemptId === record.view?.attempt?.id).at(-1) ?? null; }
 export function proofs(record) {
     const report = record.presentation?.report, review = currentReview(record);
-    const passed = review?.checks?.length > 0 && review.checks.every(c => c.status === 'passed' && c.actor !== 'worker');
+    const source = record.presentation?.acceptanceSource;
+    const passed = source === 'gateway_review' && review?.checks?.length > 0 && review.checks.every(c => c.status === 'passed' && c.actor !== 'worker');
     return [
         { label: '执行报告', value: report ? '已收到' : '尚未提供', confirmed: Boolean(report), detail: report?.authentication === 'authenticated' ? '来源认证通过' : report ? '以已存报告为准' : '没有报告正文' },
         { label: '原生停止', value: record.view?.remoteStopped === true ? '已确认' : '尚未确认', confirmed: record.view?.remoteStopped === true, detail: '与执行结果分别记录' },
-        { label: '独立验收', value: record.view?.businessState === 'accepted' && passed ? '已通过' : review ? '审查已记录' : '尚无审查', confirmed: record.view?.businessState === 'accepted' && passed, detail: review ? '保存的检查与审查快照' : '不以自报完成代替验收' },
+        { label: '独立验收', value: record.view?.businessState === 'accepted' && passed ? '已通过' : review ? '审查已记录' : '尚无审查', confirmed: record.view?.businessState === 'accepted' && passed, detail: source === 'unverified_history' ? '历史验收缺少与本轮关联的审查凭据' : source === 'deepseek_caller_evidence' ? '独立 DSH 入口仅记录调用方验收说明' : review ? '保存的检查与审查快照' : '不以自报完成代替验收' },
     ];
 }
 export function filterRecords(records, { search = '', state = '', executor = '', workspace = '', group = 'all' } = {}) {

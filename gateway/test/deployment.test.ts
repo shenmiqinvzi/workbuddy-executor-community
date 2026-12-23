@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import { discoverDesktopPaths, supportedNode } from '../src/deployment-paths.js';
 import { diagnose, APPROVED_FREE_MODEL } from '../src/doctor.js';
 import { setup, assertInstallationIdle } from '../src/setup.js';
@@ -45,6 +46,26 @@ test('data directory discovery requires a native database and refuses ambiguity'
   for(const name of ['.workbuddy','.workbuddy-ai']){fs.mkdirSync(path.join(home,name),{recursive:true});fs.writeFileSync(path.join(home,name,'workbuddy.db'),'fixture');}
   const found=discoverDesktopPaths({env:{},home,platform:'win32',runningExecutables:()=>[]});
   assert.equal(found.config.source,'ambiguous');assert.equal(found.config.value,undefined);
+});
+test('version inventory compares installed skills without creating state or launching a desktop', t => {
+  const f = fixture(t);
+  const home = path.join(f.temp, 'isolated-versions');
+  const inspect = () => JSON.parse(execFileSync(process.execPath, [path.join(source,'scripts','doctor.mjs'),'--versions'], {
+    encoding: 'utf8', env: { ...process.env, CODEX_HOME: home, WORKBUDDY_DB_FILE: path.join(home,'never-open.sqlite') },
+  }));
+  const missing = inspect();
+  assert.equal(missing.source,'disk');
+  assert.equal(missing.readOnly,true);
+  assert.match(missing.gateway.codeHash,/^[a-f0-9]{64}$/);
+  assert.equal(missing.gateway.entries['server.js'].state,'present');
+  assert.equal(missing.skills['workbuddy-executor'].entry.state,'missing');
+  assert.equal(fs.existsSync(home),false);
+  const installed = path.join(home,'skills','deepseek-executor');
+  fs.cpSync(path.join(source,'skills','deepseek-executor'),installed,{recursive:true});
+  assert.equal(inspect().skills['deepseek-executor'].inSync,true);
+  fs.appendFileSync(path.join(installed,'references','setup.md'),'\nlocal edit');
+  assert.deepEqual(inspect().skills['deepseek-executor'].drift,['references/setup.md']);
+  assert.equal(fs.existsSync(path.join(home,'never-open.sqlite')),false);
 });
 test('doctor is read only, supports Windows, and never treats static setup as execution',async t=>{
   const f=fixture(t),before=fs.readdirSync(f.root);

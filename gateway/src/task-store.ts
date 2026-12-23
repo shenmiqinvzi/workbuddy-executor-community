@@ -625,7 +625,11 @@ export class TaskStore {
   listConvergenceCandidates(states: readonly TaskState[], limit: number): StoredTask[] {
     const boundedStates = states.filter((state): state is TaskState => typeof state === "string" && state.length > 0);
     if (!boundedStates.length) return [];
+    // Both background pumps call the WorkBuddy coordinator. Exclude Harness
+    // before LIMIT so a long-running DSH request never takes a desktop slot.
     const rows = this.db.prepare(`SELECT * FROM tasks WHERE state IN (${boundedStates.map(() => "?").join(",")})
+      AND runtime_source IS NOT 'dsh'
+      AND NOT EXISTS (SELECT 1 FROM dsh_attempt_bindings b WHERE b.attempt_id = tasks.attempt_id)
       ORDER BY updated_at ASC, task_id ASC LIMIT ?`).all(...boundedStates, boundedLimit(Math.max(1, limit))) as Array<Record<string, unknown>>;
     return rows.map(rowToTask);
   }

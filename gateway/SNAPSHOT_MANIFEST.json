@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "b02af8044444250a78493c7ff4ce4f2bc1915fde0d6bd2b154838f8780200347",
-      "bytes": 20767
+      "sha256": "ac9f1ada32ebb07ea0106f68ad2c1638bb1f197df959d6ce658e1ecdc658a538",
+      "bytes": 20638
     },
     {
       "path": "RELIABILITY_VERIFICATION.json",
@@ -215,8 +215,8 @@
     },
     {
       "path": "desktop/Program.cs",
-      "sha256": "1858815a67344fbd10f43250f387ca123725a42dbb795ab657fcc9faa1941087",
-      "bytes": 38078
+      "sha256": "2034ac4c774e8283a2b0382a018dbd0b82b5f9c7ccdc45a30607fe9d39f83375",
+      "bytes": 39071
     },
     {
       "path": "desktop/StartupProgress.cs",
@@ -260,8 +260,8 @@
     },
     {
       "path": "docs/AGENT_HUB.md",
-      "sha256": "d436f92bf06ef1c6c4aee1d6effd158c3671416687cbcd10f610bc52ecd02332",
-      "bytes": 9292
+      "sha256": "9b4120e3c39da7604b5c17476aa98dea20effd55b7aa57ff925178db7ff124af",
+      "bytes": 9295
     },
     {
       "path": "docs/AGENT_HUB_DESIGN.md",
@@ -295,8 +295,8 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "c04a48d2859de48375869d57f4d08c85d0bd61e4b3c3caa9e69957e92e5be040",
-      "bytes": 21072
+      "sha256": "9b6ec33e89223997a13e098b30326dc795171c5f0615115c699539e93ad2c8bb",
+      "bytes": 23454
     },
     {
       "path": "docs/OPERATION_RECOVERY.md",
@@ -445,8 +445,8 @@
     },
     {
       "path": "scripts/doctor.mjs",
-      "sha256": "05af826f8f264ad50a460fbd85326bb5e5cedd6093716f37d45e072e23238e6f",
-      "bytes": 1733
+      "sha256": "9af98604dc83a80e613df3422207ab291011f6f3a655deb044e365b75ff0d46d",
+      "bytes": 3374
     },
     {
       "path": "scripts/dsh-host-check.mjs",
@@ -545,8 +545,8 @@
     },
     {
       "path": "scripts/sync-skill.mjs",
-      "sha256": "ec321a901407a3d392381ca76166a843e93a5ee778ca3f6ac7cb8603919c1d43",
-      "bytes": 8949
+      "sha256": "0fd22fe47e631b8018774db13307b9105fb5f2e1e90d4ba2baf21a44e2375279",
+      "bytes": 8956
     },
     {
       "path": "scripts/third-party-inventory.mjs",
@@ -590,8 +590,8 @@
     },
     {
       "path": "scripts/workbench-desktop-host.mjs",
-      "sha256": "0fb7458af5d78d3a74ccc6020bdcb938a07a7a308b769ccffc8396f78e2559fc",
-      "bytes": 7970
+      "sha256": "3da18a9eab7df40a4c7936b887f133463d4752b96be9af7df6d273546cec0086",
+      "bytes": 7995
     },
     {
       "path": "scripts/workbench-dispatch-worker.mjs",
@@ -695,8 +695,8 @@
     },
     {
       "path": "src/brief-result.ts",
-      "sha256": "dcb97b2f5ad8df19dab4a80784fdbd2b37f6cbc471276b6a28af1d5ecf993d4e",
-      "bytes": 5770
+      "sha256": "b1779ad5b0d99eb4b759b5fc4ec172ec32cb90f4d7651508097cda8b17fc747b",
+      "bytes": 5790
     },
     {
       "path": "src/capacity-view.ts",
@@ -725,8 +725,8 @@
     },
     {
       "path": "src/coordinator.ts",
-      "sha256": "fcc3554810ec6fea70692ff09be12b605d327abe87093dad726e45a24518727c",
-      "bytes": 69812
+      "sha256": "46e0ef8fee7c75e6db85cd797c00c9cab7d9718135c04d2d14e57a084d326e6f",
+      "bytes": 70086
     },
     {
       "path": "src/credit-balance.ts",
@@ -750,8 +750,8 @@
     },
     {
       "path": "src/deepseek-server.ts",
-      "sha256": "406d8ada4cfbd2527db647ad835961c03ebc31d5d3b71b89cb053e30b5e48c90",
-      "bytes": 8957
+      "sha256": "4f09b631f39b4867df68a51a7f7c1576fd9efb6bc1c9fdfc133df840d9f88ad2",
+      "bytes": 9248
     },
     {
       "path": "src/deepseek-store.ts",
@@ -860,8 +860,8 @@
     },
     {
       "path": "src/dsh-coordinator.ts",
-      "sha256": "3d092c30b035ec5b154b1fa1b8bfe649f8621792bca9a41db886a657a623d4a7",
-      "bytes": 42221
+      "sha256": "14429a2a4fd12cb7b1b46d0bea5840b3f4004850133fefc8780200b6cfcab320",
+      "bytes": 43853
     },
     {
       "path": "src/dsh-discovery.ts",
@@ -1150,8 +1150,8 @@
     },
     {
       "path": "src/run-journal.ts",
-      "sha256": "9e7b0c773cead5680bb56cd6291acfd35e183c40c2d3e0a4381044c2c5ac585a",
-      "bytes": 19808
+      "sha256": "87afb8206cef4419897294d24717fea47519f184c4b463da07d216c8036e493f",
+      "bytes": 19963
     },
     {
       "path": "src/run-worker.ts",
@@ -1170,8 +1170,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "611b08e9742f4eaf274cd9eab5103c132a3d1cfea64e03e1771bf26300355ab9",
-      "bytes": 24374
+      "sha256": "e260e0310143a14122dd788f1eb3bb4990cac324b357021079fc91f04704ba7e",
+      "bytes": 24874
     },
     {
       "path": "src/service-cli.ts",
@@ -1210,8 +1210,8 @@
     },
     {
       "path": "src/statistics-service.ts",
-      "sha256": "6e79a1503dd5e23390680f760cb53255ad1e85725f4e4703091ebe3dd01bc3e3",
-      "bytes": 21756
+      "sha256": "8033f1da598ec72df917aa8dccaf2a8b8407ae59b96629f259ea3dddfb2c1b5b",
+      "bytes": 21921
     },
     {
       "path": "src/task-application-service.ts",
@@ -1230,8 +1230,8 @@
     },
     {
       "path": "src/task-metrics.ts",
-      "sha256": "33f54b8ad6bd24b31f1ab859c2d84712d7fea904e59712876c51ce282c8ef156",
-      "bytes": 18084
+      "sha256": "8fea1320307ba3bd22940084b33ea623359397900fb1b6b311ef4ff364373696",
+      "bytes": 18913
     },
     {
       "path": "src/task-reviews.ts",
@@ -1240,8 +1240,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "9454a540de1d9e61725ed0ead5342e880dd4bb71321b8b2577d4661074cec488",
-      "bytes": 61270
+      "sha256": "d43736f2ddcf33778015a15977ad4ff7c5a668118368b731bdad1a18c84e933d",
+      "bytes": 61565
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1270,8 +1270,8 @@
     },
     {
       "path": "src/task-view.ts",
-      "sha256": "349ec19506abe9c82bde180ad84da871d3977a11f840c1088d39b53dcdd78b56",
-      "bytes": 11758
+      "sha256": "02eaf46aa180a35c91233b775ff29d39b63b7de9e8a42fcb2081732c88c27614",
+      "bytes": 11827
     },
     {
       "path": "src/token-store.ts",
@@ -1305,8 +1305,8 @@
     },
     {
       "path": "src/workbench-panel.ts",
-      "sha256": "09102f88aea3af3dab672868f7303d4dfdc1365095fc4a697639d253f687a8e2",
-      "bytes": 7303
+      "sha256": "8d98ec73c6e070a621d76ad2556e6d091c04dbce467b4222c0b1a57248fcf4e3",
+      "bytes": 7437
     },
     {
       "path": "src/workbuddy-client.ts",
@@ -1480,8 +1480,8 @@
     },
     {
       "path": "test/deepseek-server.test.ts",
-      "sha256": "a41e56749f10d2307003796807c7782b71be543af14ed64257683d538519af6a",
-      "bytes": 6112
+      "sha256": "0518cae998b25030ff3e60553210926173abcc51b91a42ff6318a17f2d79b0b0",
+      "bytes": 6874
     },
     {
       "path": "test/delivery-baseline.test.ts",
@@ -1500,8 +1500,8 @@
     },
     {
       "path": "test/deployment.test.ts",
-      "sha256": "f4bc80fcdde46561620481524509567c1e4456a6b557a8afee256b729208274f",
-      "bytes": 16136
+      "sha256": "b066b45e4af3ce293851b1f32a0c8084580f0b93636bb9149a26cb4c521b253f",
+      "bytes": 17449
     },
     {
       "path": "test/desktop-catalog-diagnostics.test.ts",
@@ -1600,8 +1600,8 @@
     },
     {
       "path": "test/dsh-adapter.test.ts",
-      "sha256": "799b34dbf6fe8f2c55025cd85359c9f5f8b49caf3f80ac9bd3bd3e1f8f75a509",
-      "bytes": 48925
+      "sha256": "a211b710b8a7cafb163e1bbd995095ac78e0a749eba1c539975b8e1c09c4bab7",
+      "bytes": 53258
     },
     {
       "path": "test/dsh-discovery.test.ts",
@@ -2060,8 +2060,8 @@
     },
     {
       "path": "test/statistics.test.ts",
-      "sha256": "61af87207422c1cdea3801a34ed67a59bc072aa11015db446419055525a04d6e",
-      "bytes": 39432
+      "sha256": "1470fb7defb9976b9e8a3b93c4614d1785fec911f16ab2906d487666b0ac6179",
+      "bytes": 39545
     },
     {
       "path": "test/support/admission-race-worker.ts",
@@ -2330,8 +2330,8 @@
     },
     {
       "path": "workbench/attention.mjs",
-      "sha256": "0f2a8b1ed9e83e84760de500436941131e106a61fe99945a9966b9c6ea4a3947",
-      "bytes": 18127
+      "sha256": "bfa0239ff8c68b2523f0d4dfebadc4f72e561c8c2fff59722c0315a59f5f97d3",
+      "bytes": 18166
     },
     {
       "path": "workbench/auto-refresh.mjs",
@@ -2360,8 +2360,8 @@
     },
     {
       "path": "workbench/demo-source.mjs",
-      "sha256": "c3fcb4b26d1af8424bfc7e05d2c09ceb90786b3c55dd504537278e28c67ad4e9",
-      "bytes": 6983
+      "sha256": "230152d84192c89b1dbc32a03230afe216b46959bbef37b7a5ffed1e1c217b45",
+      "bytes": 7070
     },
     {
       "path": "workbench/dispatch.css",
@@ -2415,8 +2415,8 @@
     },
     {
       "path": "workbench/model.mjs",
-      "sha256": "5514762c9b1f14f2a491a186661dafbb2316f82089176d1ddcc492aaa9f0c259",
-      "bytes": 9596
+      "sha256": "15831c09d751a9b99b1071e67d5bfd85cf24dc5631df7a6b2ae556fbf8ab0288",
+      "bytes": 9864
     },
     {
       "path": "workbench/plan-reference.mjs",
@@ -2460,8 +2460,8 @@
     },
     {
       "path": "workbench/statistics.mjs",
-      "sha256": "35dfd877cfa31d3946e7044d350ee49b9aecdb0728f45037ae25036843fcf165",
-      "bytes": 14373
+      "sha256": "53de176210843d6f4c79838f680ff720f9d461c3e95a53877e4bcf01408a29e9",
+      "bytes": 14471
     },
     {
       "path": "workbench/style.css",
@@ -2475,8 +2475,8 @@
     },
     {
       "path": "workbench/test/attention.test.mjs",
-      "sha256": "73ef67fd3cc954005e439fb33e1abaf24f292377e52d0458c21d508a30d7c9a2",
-      "bytes": 13715
+      "sha256": "40ed90a39524cdfa0e59616c5438e3d32788ba9a43b586e810bd94774a2eb5fc",
+      "bytes": 14058
     },
     {
       "path": "workbench/test/auto-refresh.test.mjs",
@@ -2540,8 +2540,8 @@
     },
     {
       "path": "workbench/test/finish-acceptance-task-panel.test.mjs",
-      "sha256": "7f429e65c0f236a86b0676fba74c68dd8891684ca047f393735837302f570773",
-      "bytes": 12079
+      "sha256": "9fcd37c3df9f90d134164a7a9cedd23ab064456b22a6d722b2302ff202dff38e",
+      "bytes": 12471
     },
     {
       "path": "workbench/test/master-view.test.mjs",

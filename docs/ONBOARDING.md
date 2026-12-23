@@ -60,5 +60,9 @@ node verify-snapshot.mjs                   # 已跟踪文件快照哈希校验
 2. **换行符与技能同步**：仓库根目录 `.gitattributes` 统一代码与文档为 LF、`*.ps1`/`*.cmd`/`*.bat` 为 CRLF。改了 `SKILL.md` 或 `references/*.md` 后运行 `npm run skill:sync`。
 3. **测试隔离**：新写的测试若会调用 `loadConfig()` / `TaskStore`，请使用 `test/support/isolated-env.ts` 显式隔离 `WORKBUDDY_SERVICE_CONFIG` 等环境变量，避免读到本机遗留的 `gateway/data/persistent-service.json`。
 4. **已知协议边界**：
-   - DSH 当前 Harness 版本仅在打开模型的请求发送 `request/header`，因此 DSH 返工轮缺少请求级模型证据时会停在 `blocked`（属于上游协议限制，不可在网关侧伪造证据绕过）。
+   - DSH 返工时核对本轮原生请求头，或桥接为该请求保存的模型证据。缺少两者时，完成报告仍为 `blocked`。不要借用上一轮的模型选择或重派来绕过检查。
    - 自动派工默认关闭，仅 `per_task_confirmed` 模式生效；费用未知一律保持 `unknown`。
+
+## 5. 安装与验收核对
+
+首次安装或升级后，在目标网关目录执行 `node scripts/doctor.mjs --versions`。按 [Windows 安装指南](../gateway/docs/INSTALL_WINDOWS.md) 对比网关进程、桌面工作台和已安装技能。两个入口都可能返回 `accepted`，只有 `acceptanceSource` 为 `gateway_review` 的记录计入网关独立验收通过数。

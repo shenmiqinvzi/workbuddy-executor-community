@@ -228,6 +228,7 @@ export interface TaskViewCallMetric {
 
 /** Contract section 6: acceptance counters. */
 export interface TaskViewAcceptanceMetrics {
+  acceptanceSource?: "gateway_review" | "unverified_history" | null;
   reviewCount: number | null;
   acceptedAt: string | null;
   requiredCheckTotal: number | null;

@@ -107,6 +107,18 @@ internal sealed class WorkbenchWindow : Form
     private Uri? origin;
     private string? currentTask;
     private bool ready, closing;
+    private JsonElement? gatewayRuntime;
+    private readonly string? desktopHash = ReadDesktopHash();
+
+    private static string? ReadDesktopHash()
+    {
+        try
+        {
+            using var stream = File.OpenRead(typeof(WorkbenchWindow).Assembly.Location);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
 
     public WorkbenchWindow(DesktopOptions options)
     {
@@ -165,6 +177,7 @@ internal sealed class WorkbenchWindow : Form
             if (line is null || line.Length > 4096) throw new InvalidOperationException("本地记录服务启动失败，请核对数据目录和网关版本。");
             using var reply = JsonDocument.Parse(line);
             if (reply.RootElement.GetProperty("event").GetString() != "desktop_host_ready" || !reply.RootElement.GetProperty("port").TryGetInt32(out var port) || port is < 1 or > 65535) throw new InvalidOperationException("本地记录服务的启动回报无效。");
+            gatewayRuntime = reply.RootElement.TryGetProperty("runtime", out var runtime) ? runtime.Clone() : null;
             origin = new Uri("http://127.0.0.1:" + port);
             progress.Enter("webview");
             commands = new DesktopCommandChannel(ownHost);
@@ -479,7 +492,17 @@ internal sealed class WorkbenchWindow : Form
     /// <c>startup</c> adds the bounded facts (per-stage durations, the step being waited on and its
     /// bound) so a pending WebView2 step is distinguishable from a stopped shell.
     /// </summary>
-    private object Snapshot(string state) => new { status = state, pid = Environment.ProcessId, windowHandle = Handle.ToInt64(), gatewayPid = host.Current is { HasExited: false } running ? running.Id : (int?)null, ready, taskId = currentTask, page = origin is null ? null : DesktopOptions.PageUri(origin, currentTask).AbsoluteUri, startupStage = progress.Stage, failureCode = progress.FailureCode, startup = progress.Describe() };
+    private object Snapshot(string state)
+    {
+        int? gatewayPid = host.Current is { HasExited: false } running ? running.Id : null;
+        return new {
+            status = state, pid = Environment.ProcessId, windowHandle = Handle.ToInt64(), gatewayPid,
+            desktop = new { version = Application.ProductVersion, path = typeof(WorkbenchWindow).Assembly.Location, sha256 = desktopHash },
+            gatewayDirectory = options.GatewayDirectory, runtime = gatewayPid is null ? null : gatewayRuntime,
+            ready, taskId = currentTask, page = origin is null ? null : DesktopOptions.PageUri(origin, currentTask).AbsoluteUri,
+            startupStage = progress.Stage, failureCode = progress.FailureCode, startup = progress.Describe()
+        };
+    }
 
     private async Task ListenAsync()
     {

@@ -204,6 +204,17 @@ function callMetrics(events: readonly StoredTaskEvent[], changes: Set<string>): 
     CALL_CHANNELS.indexOf(a.channel) - CALL_CHANNELS.indexOf(b.channel) || CALL_OUTCOMES.indexOf(a.outcome) - CALL_OUTCOMES.indexOf(b.outcome));
 }
 
+/** Classify a saved acceptance without promoting historical status-only rows. */
+export function acceptanceSource(task: StoredTask, reviews: readonly ReviewRecord[]) {
+  if (task.state !== "accepted") return null;
+  const linked = task.attemptId && task.sessionId && task.reviewedAt && reviews.some(review =>
+    review.taskId === task.taskId && review.attemptId === task.attemptId &&
+    review.runtimeSource === task.runtimeSource && review.sessionId === task.sessionId &&
+    task.evidence?.includes(review.reviewId) && review.reviewer.actor === "independent_reviewer" &&
+    review.checks.length > 0 && review.checks.every(check => check.status === "passed" && check.actor !== "worker"));
+  return linked ? "gateway_review" as const : "unverified_history" as const;
+}
+
 /**
  * Acceptance facts.
  *
@@ -244,6 +255,7 @@ function acceptanceMetrics(
 
   return {
     reviewCount,
+    acceptanceSource: acceptanceSource(task, reviews),
     acceptedAt: task.state === "accepted" ? task.reviewedAt ?? null : null,
     requiredCheckTotal: required ? required.length : null,
     requiredCheckPassed: required ? passed : null,

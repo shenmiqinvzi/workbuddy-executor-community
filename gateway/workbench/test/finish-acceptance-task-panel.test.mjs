@@ -98,9 +98,15 @@ test("L08 a worker report is never rendered as completion or acceptance", () => 
   assert.equal(model.proofs(claimed)[2].confirmed, false, "accepted without stored reviewer checks is not proof of acceptance");
 
   const reviewed = record("accepted");
+  reviewed.presentation.acceptanceSource = "gateway_review";
   reviewed.reviews = [{ reviewId: "review-1", attemptId: reviewed.view.attempt.id, checks: [{ checkId: "semantic", status: "passed", actor: "independent_reviewer", evidenceRefs: [] }] }];
   assert.equal(model.proofs(reviewed)[2].confirmed, true);
+  for (const acceptanceSource of [undefined, 'unverified_history', 'deepseek_caller_evidence']) {
+    const historical = { ...reviewed, presentation: { ...reviewed.presentation, acceptanceSource } };
+    assert.equal(model.proofs(historical)[2].confirmed, false);
+  }
   const selfReview = record("accepted");
+  selfReview.presentation.acceptanceSource = "gateway_review";
   selfReview.reviews = [{ reviewId: "review-2", attemptId: selfReview.view.attempt.id, checks: [{ checkId: "semantic", status: "passed", actor: "worker", evidenceRefs: [] }] }];
   assert.equal(model.proofs(selfReview)[2].confirmed, false, "worker self-checks never count as independent acceptance");
 });

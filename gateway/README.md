@@ -116,7 +116,7 @@ v0.6.0 使用 `ensure_workspace` 原生创建或复用会话，并在首次需�
 
 ## 配置
 
-适用于 macOS，使用 Node.js 22.13.0 或以上（推荐 Node 24 LTS）、npm 和可用的 Codex CLI。[Node 官方文档](https://nodejs.org/api/sqlite.html)说明从 22.13.0 起本项目使用的 `node:sqlite` 不再要求额外实验开关。
+macOS 也需要 Node.js >= 24.0.0、npm 和可用的 Codex CLI。最低版本与 [package.json](package.json) 一致。
 
 公开仓库曾只提供 README 与旧 ZIP。下载后先确认完整源码目录里有 `package.json`、`src/`、`bin/`，并核对包内版本；旧 ZIP 不自动包含新修复。不要在仅有 README 的目录安装。
 

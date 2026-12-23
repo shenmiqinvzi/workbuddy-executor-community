@@ -11,6 +11,7 @@ import { RunJournal, hasNativeStopEvidence, type RunSnapshot, writePrivateJson }
 import { parseReport, runEvidenceDigestOf } from "./coordinator.js";
 import { reportDigest } from "./report-authentication.js";
 import { DeepSeekRpcError } from "./deepseek-client.js";
+import { scrubText } from "./delivery-export.js";
 import { recordRequestObservation } from "./usage-attribution.js";
 import { harnessEventLikes, recordHarnessToolCalls, type HarnessEventLike } from "./statistics-harness-calls.js";
 import { readTaskProjection } from "./task-view-reader.js";
@@ -27,6 +28,18 @@ export type DshFreeRateVerifier = DshRateObserver;
 const fail = (code: string, message: string): never => { throw new AdmissionError(code, message); };
 const same = (a: DshSelection | null | undefined, b: DshSelection) => !!a && a.providerId === b.providerId && a.modelId === b.modelId && (a.reasoningEffort ?? null) === b.reasoningEffort;
 const selection = (e: ExecutionSelection): DshSelection => ({ providerId: e.providerId, modelId: e.modelId, reasoningEffort: e.reasoningEffort });
+const MODEL_DRIFT = "The native request model differs from its immutable selection.";
+const MISSING_MODEL = "DSH stopped without request-level model evidence for this request; the turn cannot be authenticated as the immutable selection.";
+
+// Store a bounded diagnostic, never the native error object, trace or request body.
+function executionFailure(error: unknown): string {
+  const fallback = "DSH execution failed.";
+  if (typeof error !== "string") return fallback;
+  const line = error.split(/[\r\n]/, 1)[0]?.trim();
+  if (!line || line.length > 2048) return fallback;
+  const detail = scrubText(line).text.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 300);
+  return `${fallback} ${detail}`;
+}
 
 /** Shared TaskStore owns business state. The transport owns native sessions,
  * durable request events and cancellation. No workflow/Reviewer is created. */
@@ -238,7 +251,10 @@ export class DshTaskCoordinator {
       // only when this request produced no header of its own: a native header in
       // the stream always wins, and absence of both still blocks the report.
       const bridged = page.modelEvidence;
-      if (bridged && bridged.requestId === binding.requestId && Number.isSafeInteger(bridged.headerSeq) && bridged.headerSeq >= 0 && bridged.headerSeq <= page.cursor && typeof bridged.providerId === "string" && typeof bridged.modelId === "string" && (bridged.reasoningEffort == null || typeof bridged.reasoningEffort === "string") && !snapshot.dsh?.effectiveModel && page.events.every(event => event.rawType !== "request/header")) {
+      if (bridged && bridged.requestId === binding.requestId && (bridged.sessionId === undefined || bridged.sessionId === binding.sessionId) &&
+          Number.isSafeInteger(bridged.headerSeq) && bridged.headerSeq >= 0 && bridged.headerSeq <= page.cursor &&
+          typeof bridged.providerId === "string" && bridged.providerId.trim() && typeof bridged.modelId === "string" && bridged.modelId.trim() &&
+          (bridged.reasoningEffort == null || typeof bridged.reasoningEffort === "string") && !snapshot.dsh?.effectiveModel && page.events.every(event => event.rawType !== "request/header")) {
         snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: bridged.providerId, modelId: bridged.modelId, reasoningEffort: bridged.reasoningEffort ?? null, seq: bridged.headerSeq, requestId: binding.requestId } };
         this.store.appendTaskEvent({ taskId, attemptId: binding.attemptId, type: "native_request_observed", occurredAt: new Date().toISOString(), observedAt: new Date().toISOString(), actor: "dsh", payload: { requestId: binding.requestId, modelEvidenceSource: "bridge/persisted-request-header", nativeHeaderSeq: bridged.headerSeq, effectiveModel: snapshot.dsh.effectiveModel }, sourceRef: `${binding.attemptId}:dsh:header:${bridged.headerSeq}` });
       }
@@ -250,7 +266,7 @@ export class DshTaskCoordinator {
         const patch: TaskUpdate = {};
         if (event.type === "started") { patch.state = "working"; snapshot.status = "working"; if (event.turnId) current = { ...current, turnId: event.turnId }; }
         if (event.type === "waiting_input") { patch.state = "blocked"; patch.inputRequested = true; patch.blockingReason = "DSH requires user input in its native UI."; snapshot.waitingInput = true; }
-        if (config && typeof config.provider === "string" && typeof config.model === "string" && (config.reasoningEffort == null || typeof config.reasoningEffort === "string")) snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: config.provider, modelId: config.model, reasoningEffort: config.reasoningEffort ?? null, seq: event.seq, requestId: event.requestId } };
+        if (config && typeof config.provider === "string" && config.provider.trim() && typeof config.model === "string" && config.model.trim() && (config.reasoningEffort == null || typeof config.reasoningEffort === "string")) snapshot.dsh = { ...snapshot.dsh!, effectiveModel: { providerId: config.provider, modelId: config.model, reasoningEffort: config.reasoningEffort ?? null, seq: event.seq, requestId: event.requestId } };
         const effective = snapshot.dsh?.effectiveModel;
         // The Harness emits `request/header` for the request that opened the
         // model, not for every continuation turn, so a stopped attempt may carry
@@ -259,8 +275,8 @@ export class DshTaskCoordinator {
         // header, and that header names the immutable selection.
         const effectiveBelongsToRequest = Boolean(effective && effective.requestId === binding.requestId);
         const modelMatches = effectiveBelongsToRequest && same(effective!, selection(binding.execution));
-        if (effective && !modelMatches) {
-          patch.state = "blocked"; patch.blockingReason = "The native request model differs from its immutable selection."; snapshot.error = "model_binding_drift"; snapshot.status = "blocked";
+        if (effectiveBelongsToRequest && !modelMatches && snapshot.error !== "deadline") {
+          patch.state = "blocked"; patch.blockingReason = MODEL_DRIFT; snapshot.error = "model_binding_drift"; snapshot.status = "blocked";
           if (!observeOnly && !current.cancelRequested) { current = { ...current, cancelRequested: true }; cancelOriginal = true; }
         }
         if (["completed", "failed", "cancelled"].includes(event.type)) {
@@ -268,14 +284,35 @@ export class DshTaskCoordinator {
           snapshot.nativeStoppedAt = event.timestamp; snapshot.nativeStopSource = "dsh_terminal_event"; snapshot.waitingInput = false;
           snapshot.dsh = { ...snapshot.dsh!, terminal: { seq: event.seq, type: event.type as "completed" | "failed" | "cancelled", rawType: event.rawType, at: event.timestamp, ...(event.turnId ? { turnId: event.turnId } : {}) } };
           current = { ...current, runOpen: false, terminalSeq: event.seq };
-          const completed = event.type === "completed" && modelMatches && !snapshot.error && !!event.text?.trim() && !current.cancelRequested && Date.parse(event.timestamp) <= Date.parse(snapshot.deadline ?? "");
-          snapshot.status = current.cancelRequested && ["deadline", "model_binding_drift"].includes(snapshot.error ?? "") ? "blocked" : current.cancelRequested || event.type === "cancelled" ? "cancelled" : completed ? "needs_review" : event.type === "failed" ? "failed" : "blocked";
-          patch.state = snapshot.status;
-          if (completed) {
+          // A stop proves the request ended. It must not replace the reason
+          // we stopped it or authenticate a missing, late or unbound report.
+          snapshot.status = "blocked";
+          patch.inputRequested = false;
+          if (snapshot.error === "model_binding_drift") {
+            patch.blockingReason = MODEL_DRIFT;
+          } else if (snapshot.error === "deadline") {
+            patch.blockingReason = "The fixed DSH deadline elapsed. The original request has stopped.";
+          } else if (current.cancelRequested || event.type === "cancelled") {
+            snapshot.status = "cancelled";
+            patch.blockingReason = current.cancelRequested ? "Cancellation confirmed by the original native event." : "DSH cancelled the original request.";
+          } else if (event.type === "failed") {
+            snapshot.status = "failed";
+            patch.blockingReason = executionFailure(event.error);
+          } else if (!(Date.parse(event.timestamp) <= Date.parse(reserved.deadlineAt))) {
+            patch.blockingReason = "DSH did not deliver a report within the fixed deadline.";
+          } else if (!modelMatches) {
+            patch.blockingReason = MISSING_MODEL;
+          } else if (!event.text?.trim()) {
+            patch.blockingReason = "DSH completed without a delivery report.";
+          } else if (snapshot.error) {
+            patch.blockingReason = "DSH stopped with an unresolved execution error.";
+          } else {
+            snapshot.status = "needs_review";
             snapshot.text = event.text; snapshot.artifacts = []; snapshot.reportDigest = reportDigest({ status: "completed", text: event.text!, artifacts: [] });
             snapshot.reportAuthentication = { formatVersion: 2, taskId, attemptId: binding.attemptId, sessionId: binding.sessionId, runtimeSource: "dsh", reportedStatus: "completed", reportDigest: snapshot.reportDigest, authenticatedAt: new Date().toISOString(), dshProvenance: { hostId: binding.hostId, requestId: binding.requestId, eventSeq: event.seq } };
             patch.report = parseReport(event.text!); patch.artifacts = []; patch.blockingReason = null;
-          } else patch.blockingReason = current.cancelRequested ? "Cancellation confirmed by the original native event." : effective ? "The native request model differs from its immutable selection." : "DSH stopped without request-level model evidence for this request; the turn cannot be authenticated as the immutable selection.";
+          }
+          patch.state = snapshot.status;
         }
         if (Object.keys(patch).length) this.store.updateAttempt(taskId, binding.attemptId, patch);
         this.store.appendTaskEvent({ taskId, attemptId: binding.attemptId, type: config ? "native_request_observed" : `dsh_${event.type}`, occurredAt: event.timestamp ?? new Date().toISOString(), observedAt: new Date().toISOString(), actor: "dsh", payload: { nativeEventSeq: event.seq, requestId: binding.requestId, rawType: event.rawType ?? null, ...(event.text ? { text: event.text } : {}), ...(config ? { effectiveModel: snapshot.dsh?.effectiveModel ?? null } : {}) }, sourceRef: `${binding.attemptId}:dsh:${event.seq}` });

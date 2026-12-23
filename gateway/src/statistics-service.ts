@@ -267,6 +267,7 @@ export interface StatisticsTotals {
   acceptance: {
     tasksWithContract: number;
     accepted: number;
+    independentlyReviewed: number;
     reviewCount: number;
     requiredCheckTotal: number;
     requiredCheckPassed: number;
@@ -388,7 +389,7 @@ export function readStatisticsOverview(sources: StatisticsSources, query: Statis
   const totals: StatisticsTotals = {
     taskStates,
     calls: [],
-    acceptance: { tasksWithContract: 0, accepted: 0, reviewCount: 0, requiredCheckTotal: 0, requiredCheckPassed: 0, requiredCheckUnknown: 0, requiredCheckCheckerError: 0 },
+    acceptance: { tasksWithContract: 0, accepted: 0, independentlyReviewed: 0, reviewCount: 0, requiredCheckTotal: 0, requiredCheckPassed: 0, requiredCheckUnknown: 0, requiredCheckCheckerError: 0 },
     rework: { rounds: 0, tasksWithRework: 0, reasons },
     recovery: { events: 0, recoveredTasks: 0 },
     interventions: { episodes: 0, requested: 0, resolved: 0, rejected: 0, expired: 0 },
@@ -435,6 +436,7 @@ export function readStatisticsOverview(sources: StatisticsSources, query: Statis
       totals.acceptance.requiredCheckCheckerError += acceptance.requiredCheckCheckerError ?? 0;
     }
     if (acceptance.acceptedAt !== null) totals.acceptance.accepted += 1;
+    if (acceptance.acceptanceSource === "gateway_review") totals.acceptance.independentlyReviewed += 1;
     totals.acceptance.reviewCount += acceptance.reviewCount ?? 0;
 
     if (result.metrics.rework.rounds !== null) {

@@ -44,7 +44,7 @@ function messageReport(message: RecordValue, fallback: RecordValue = {}): Record
   });
 }
 function briefTask(value: RecordValue, messages: RecordValue[] = []): RecordValue {
-  const result = pick(value, ["taskId", "revision", "attemptId", "attempt", "sessionId", "runtimeSource", "state", "lastEventSeq", "lastMessageId", "workspace", "createdAt", "updatedAt", "blockingReason", "cancelNote", "reviewNote", "reviewedAt"]);
+  const result = pick(value, ["taskId", "revision", "attemptId", "attempt", "sessionId", "runtimeSource", "state", "lastEventSeq", "lastMessageId", "workspace", "createdAt", "updatedAt", "blockingReason", "cancelNote", "reviewNote", "reviewedAt", "acceptanceSource"]);
   const currentMessages = matchingMessages(messages, value.attemptId);
   // Paths are never clipped. Do not attribute earlier-attempt paths to this task.
   result.artifacts = [...new Set([...paths(value.artifacts), ...currentMessages.flatMap((message) => paths(record(message.metadata)?.artifacts))])];

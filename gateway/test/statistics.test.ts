@@ -502,6 +502,7 @@ test("metrics: timing, calls, acceptance, rework, recovery, interventions and us
   ]);
   assert.deepEqual(summary.acceptance, {
     reviewCount: 1,
+    acceptanceSource: "unverified_history",
     acceptedAt: "2026-11-05T10:10:00.000Z",
     requiredCheckTotal: 2,
     requiredCheckPassed: 2,
@@ -773,6 +774,7 @@ test("statistics overview: window bounds, totals, attribution counts and explici
   // created already "accepted" but carry no reviewedAt, so the acceptance
   // counter stays 0 instead of reading the state as a finished review.
   assert.equal(overview.totals.acceptance.accepted, 0);
+  assert.equal(overview.totals.acceptance.independentlyReviewed, 0);
   assert.equal(overview.claims.savings, null);
   assert.equal(overview.claims.superiority, null);
   assert.ok(overview.limitations.includes("savings_not_measured"));

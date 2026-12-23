@@ -2,7 +2,7 @@
 
 本机单用户聚合执行服务。当前接入 WorkBuddy 桌面执行器；DeepSeek Harness 旧桥接保持可用，但尚未加入平台适配器，qodex 尚未接入。平台不用 Codex 执行委派任务。
 
-设计依据见 [设计方案](AGENT_HUB_DESIGN.md)。需要 macOS、Node.js 22.13+、已登录且有可用额度的 WorkBuddy。`.env` 使用现有 `WORKBUDDY_BACKEND=desktop-queue`。不需要先手动打开每个业务项目的 WorkBuddy 会话。
+设计依据见 [设计方案](AGENT_HUB_DESIGN.md)。需要 macOS、Node.js >= 24.0.0、已登录且有可用额度的 WorkBuddy。`.env` 使用现有 `WORKBUDDY_BACKEND=desktop-queue`。不需要先手动打开每个业务项目的 WorkBuddy 会话。
 
 ## 启动
 

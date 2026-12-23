@@ -16,6 +16,7 @@ function fixture(i, key) {
         presentation: { title: names[i], objective: '只接受有限 number 参数，并要求 min 不大于 max；保留合法输入的原有行为。README、固定测试和原有用户改动保持不变。', allowedChanges: ['src/**', 'artifacts/DELIVERY.md'], model: 'deepseek-flash', report: stopped || state === 'waiting_stop' ? { text: '已交付 src/clamp.mjs 与 artifacts/DELIVERY.md。\n\n为三个参数增加有限数字校验，并拒绝反向边界。\n执行器自测：2 项通过，退出码 0。\n\n这是一份执行报告，独立检查与验收结论单独记录。', truncated: false, authentication: 'authenticated' } : null },
         reviews: ['needs_review', 'accepted'].includes(state) ? [{ reviewId: 'demo-review-' + i, attemptId: 'demo-attempt-' + i, createdAt: now, basisRevision: 'demo-basis', committedRevision: 'demo-committed', runtimeSource: i % 2 === 0 ? 'desktop_queue' : 'dsh', note: '演示：不可变审查记录。', checks, supersedesReviewId: null, correction: null }] : [], reviewsTruncated: false, reviewMeaning: 'stored_acceptance_snapshot',
     };
+    if (state === 'accepted') record.presentation.acceptanceSource = 'gateway_review';
     if (state === 'failed') { record.presentation.report.text = '本轮未完成。\n\n演示：输入边界测试仍有一项未通过。保留当前源码与失败记录，等待独立审查；没有自动追加执行轮次。'; record.presentation.blockingReason = '演示：固定测试仍有失败项。'; }
     if (state === 'waiting_input') record.presentation.blockingReason = '演示：执行器正在等待用户核对原生权限请求。';
     if (key === 'legacy') {

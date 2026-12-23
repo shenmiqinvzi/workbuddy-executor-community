@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path';
 const major = Number(process.versions.node.split('.')[0]);
 if (major < 24) {
   console.error('Node.js >=24.0.0 is required.'); process.exit(1);
@@ -11,10 +12,40 @@ const missingPackage = error => {
   const match = /Cannot find package '([^']+)'/.exec(text);
   return match ? match[1] : null;
 };
+// Explicit local-only output. A hash of today's files cannot identify an
+// already running process, so keep these paths out of default health reports.
+async function installedVersions() {
+  const { runtimeVersion } = await import('../dist/runtime-version.js');
+  const { inspectSkillCopies, defaultSources, hashFile } = await import('./sync-skill.mjs');
+  const root = path.resolve(import.meta.dirname, '..');
+  const skills = await inspectSkillCopies(await defaultSources());
+  const entries = {};
+  for (const name of ['server.js', 'deepseek-server.js']) {
+    const entry = path.join(root, 'dist', name);
+    entries[name] = { path: entry, ...await hashFile(entry) };
+  }
+  const assembly = path.join(root, 'desktop', 'app', 'WorkBuddy.Workbench.dll');
+  const { packageVersion, release, codeHash } = runtimeVersion;
+  return {
+    readOnly: true, source: 'disk', node: { path: process.execPath, version: process.version },
+    gateway: { root, packageVersion, release, codeHash, entries },
+    desktop: { path: assembly, ...await hashFile(assembly) },
+    skills: Object.fromEntries(['codex', 'dsh'].map(key => {
+      const copy = skills.copies[key];
+      return [path.basename(copy.directory), { directory: copy.directory, inSync: copy.inSync,
+        drift: copy.drift, entry: copy.entries['SKILL.md'] }];
+    })),
+    compareWith: ['workbuddy_health.runtime', 'deepseek_health.runtime', 'node scripts/open-workbench.mjs --status'],
+  };
+}
 try {
-  const { runDoctor } = await import('../dist/doctor.js');
-  const code = await runDoctor(process.argv.slice(2));
-  if (typeof code === 'number') process.exitCode = code;
+  if (process.argv.length === 3 && process.argv[2] === '--versions') {
+    console.log(JSON.stringify(await installedVersions(), null, 2));
+  } else {
+    const { runDoctor } = await import('../dist/doctor.js');
+    const code = await runDoctor(process.argv.slice(2));
+    if (typeof code === 'number') process.exitCode = code;
+  }
 } catch (error) {
   const code = error && error.code;
   const pkg = missingPackage(error);

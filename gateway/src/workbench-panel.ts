@@ -1,4 +1,5 @@
 import type { StoredAttempt, TaskStore } from "./task-store.js";
+import { acceptanceSource } from "./task-metrics.js";
 import type { AttemptAdmission } from "./collaboration.js";
 import { readTaskProjection } from "./task-view-reader.js";
 import { stageTaskViewFromProjection, type StageTaskView } from "./task-view-stage.js";
@@ -95,6 +96,7 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
         // silently promoted into the stage title or a fabricated registration.
         title: contract?.title ?? null, objective: task.objective,
         blockingReason: task.blockingReason ?? null,
+        ...(detail ? { acceptanceSource: acceptanceSource(task, saved) } : {}),
         ...(projection.stopWait ? { stopWait: projection.stopWait } : {}),
         allowedChanges: contract?.scope.allowedChanges ?? null,
         model: contract && "execution" in contract ? contract.execution.modelId : contract?.model ?? null,

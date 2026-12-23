@@ -7,7 +7,7 @@
 | 项 | 要求 | 本轮实测 |
 |---|---|---|
 | 系统 | Windows 10/11 x64 | Windows，x64 |
-| Node | ≥ 22.13（`engines` 声明），CI 用 24 | v24.19.0 |
+| Node | ≥ 24.0.0（`engines` 声明），CI 用 24 | v24.19.0 |
 | PowerShell | 5.1+（受限 Job Object 监督器需要） | 5.1 |
 | .NET（桌面外壳） | .NET 10 Desktop Runtime（桌面包 `net10.0-windows`，`--no-self-contained`） | 10.0.12 |
 | WebView2 | Evergreen Runtime | 随 `desktop/app/WEBVIEW2-LICENSE.txt` 记录 |

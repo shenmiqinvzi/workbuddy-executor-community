@@ -1,5 +1,32 @@
 # Windows 社区版安装
 
+## 首次安装和升级后的版本核对
+
+在目标网关目录运行以下只读检查。检查不会派工或更改安装。输出包含本机路径，分享前请隐去私人目录。
+
+```powershell
+node scripts/doctor.mjs --versions
+node scripts/open-workbench.mjs --status
+```
+
+| 核对对象 | 如何判断 | 不一致时如何定位 |
+| --- | --- | --- |
+| 网关 | 对比第一条命令的 `gateway.codeHash` 与当前客户端调用 `workbuddy_health`、`deepseek_health` 得到的 `runtime.codeHash`。同一包版本也可能有不同代码 | 按 `runtime.pid` 核对进程，并将对应 MCP 配置的启动路径与 `gateway.entries` 对照。确认没有活动任务后重启对应客户端，再读健康状态 |
+| 桌面工作台 | 第二条命令返回活动窗口的 `desktop.version`、程序集路径和启动时的 `desktop.sha256`，以及子进程的 `runtime.codeHash`。分别与第一条命令的桌面和网关指纹比较 | 检查 `gatewayDirectory` 和快捷方式目标。若窗口未运行、字段缺失或版本过旧，当前版本尚未核实。核对数据库及运行目录后再启动对应工作台 |
+| 技能 | `skills` 按技能列出安装路径、入口摘要和有差异的文件。技能以文件内容识别版本 | 核对 `CODEX_HOME` 及实际加载路径。用 `node scripts/sync-skill.mjs --check --json` 查看逐文件差异。升级前保留本地定制，更新后重新加载客户端 |
+
+磁盘检查只说明安装文件的状态。客户端已加载的技能内容、正在运行的旧进程，以及其他目录的工作台需要分别核对。
+
+## 如何理解已验收
+
+| 记录来源 | 能确认的事实 |
+| --- | --- |
+| `gateway_review` | 统一网关的 WorkBuddy 或 DSH 任务通过本轮原生停止、范围及约定检查，验收时复核并绑定独立审查的 `reviewId` |
+| `deepseek_caller_evidence` | 独立 `deepseek_accept_task` 检查原生轮次结束、验收说明，以及调用方列出的文件存在且非空。检查内容和运行测试由调用方负责 |
+| `unverified_history` 或缺少字段 | 历史状态不能单独证明本轮独立审查通过。保留原记录，按任务和轮次核查证据 |
+
+在任务查询结果中查看 `task.acceptanceSource`。统计页将已记录验收与网关独立验收通过分列。独立 DSH 任务库不会被合并到网关独立验收数。
+
 目标：使用自己的 WorkBuddy、配置与业务目录完成安装，无需修改源码。当前提供可迁移安装程序；第二台物理机器的真实验收仍待完成，不能把本机隔离测试当作跨机器通过。
 
 ## 1. 准备

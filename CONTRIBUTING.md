@@ -16,7 +16,7 @@
 
 ## 本地准备
 
-当前主要验证环境为 Windows desktop-queue。安装 Git、满足 `gateway/package.json` 要求的 Node.js（目前 >=22.13.0）和 npm。文档/UI mock/离线单元测试通常不需要登录 WorkBuddy；真实派工需要使用者自己的本机环境。
+当前主要验证环境为 Windows desktop-queue。安装 Git、Node.js >= 24.0.0 和 npm。最低版本以 [gateway/package.json](gateway/package.json) 为准。文档、界面模拟和离线单元测试通常无需登录 WorkBuddy。真实派工需要使用者自己的本机环境。
 
 ```powershell
 git clone https://github.com/shenmiqinvzi/workbuddy-executor-community.git

@@ -37,6 +37,12 @@ test('a failed turn distinguishes a missing cancellation receipt from outstandin
     }
 });
 
+test('failed turns show the persisted cause, including the original DSH failure', () => {
+    const reason = 'DSH execution failed. HTTP 429';
+    const row = record({ displayState: 'failed', businessState: 'failed' }, { presentation: { report: null, blockingReason: reason } });
+    assert.ok(attentionReason(row).why.includes(reason));
+});
+
 test('needs_review without a review is a pending duty, not a failure', () => {
     const reason = attentionReason(record({}));
     assert.equal(reason.code, 'review_pending');

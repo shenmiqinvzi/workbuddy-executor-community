@@ -80,7 +80,7 @@ const server = new WorkbenchHttpServer({
 });
 try {
     const port = await server.listen(0);
-    console.log(JSON.stringify({ event: 'desktop_host_ready', port, readOnly: true, desktopCommands: true, productivity: true }));
+    console.log(JSON.stringify({ event: 'desktop_host_ready', port, readOnly: true, desktopCommands: true, productivity: true, runtime: runtimeVersion }));
 } catch (error) { store.close(); throw error; }
 let closing;
 // Recovery evidence is read-only by construction: it reads saved records and

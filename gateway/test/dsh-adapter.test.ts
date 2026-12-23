@@ -17,6 +17,8 @@ import { discoverDshSessions, type DshTransport, type DshSelection } from "../sr
 import { defaultModelPolicy, legacyFreeModelPolicy, AdmissionError } from "../src/collaboration.js";
 import { RunJournal } from "../src/run-journal.js";
 import { readTaskProjection } from "../src/task-view-reader.js";
+import { readPanelTask } from "../src/workbench-panel.js";
+import { resultForDetail } from "../src/brief-result.js";
 import { workBuddyDshFreeRateVerifier, workBuddyDshRateObserver } from "../src/dsh-rate-verifier.js";
 import { DeepSeekRpcError, type DeepSeekEvent, type DeepSeekRequestModelEvidence } from "../src/deepseek-client.js";
 import { readUsageRecords } from "../src/usage-attribution.js";
@@ -103,6 +105,9 @@ test("DSH uses shared tasks, authenticated native report, revision and independe
   assert.equal(projection.projection.facts?.report.state, "authenticated"); assert.equal(projection.projection.displayState, "needs_review");
   assert.deepEqual(fs.readFileSync(f.store.file), before); assert.equal(f.store.get(done.taskId)!.revision, revision);
   assert.equal((await reviewAccept(f.coordinator, done.taskId, "Independent fixture verification", ["Inspected the native request model, report and stop identity"])).state, "accepted");
+  const panel = readPanelTask(f.store, f.runs, done.taskId);
+  assert.ok(panel.ok);
+  assert.equal(panel.presentation.acceptanceSource, "gateway_review");
   assert.equal(f.store.listTaskEvents(done.taskId).events.filter(e => e.type === "task_closed").length, 1);
 });
 
@@ -376,12 +381,79 @@ test("explicit native pre-admission rejection preserves the workflow without inv
   assert.equal(f.store.get("second-task"), undefined);
 });
 
+test("WorkBuddy background polling cannot turn a live DSH request into a missing ACP worker", async t => {
+  const f = fixture(t); await f.send();
+  const config = { ...loadIsolatedConfig(f.dir), backend: "desktop-queue" as const, dbFile: f.store.file, runsDir: f.runs };
+  const other = new TaskStore(f.store.file);
+  const wb = new TaskCoordinator(config, other, new WorkBuddyClient(config));
+  const task = f.store.get("dsh-task")!, journal = new RunJournal(f.runs, task.attemptId!);
+  const file = path.join(journal.dir, "state.json"), original = fs.readFileSync(file, "utf8");
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 15_000;
+    await wb.sync(task.taskId);
+    journal.checkWorker();
+    assert.equal(other.listConvergenceCandidates(["queued", "working", "blocked"], 50).some(t => t.taskId === task.taskId), false);
+  } finally { Date.now = now; other.close(); }
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+  assert.equal(f.store.get(task.taskId)?.revision, task.revision);
+  assert.equal(journal.events(0, 100).length, 0);
+  f.finish();
+  assert.equal((await f.coordinator.sync(task.taskId)).state, "needs_review");
+  assert.equal(f.coordinator.executionStatus(task.taskId).remoteStopped, true);
+  assert.deepEqual(f.counts(), { prompts: 1, selections: 1 });
+});
+
+test("terminal diagnostics survive reconnect and agree across MCP and workbench without redispatch", async t => {
+  for (const [type, text, error, state, reason] of [
+    ["failed", undefined, "HTTP 429 rate limit exceeded, token=never-print-this\nprivate trace", "failed", /failed.*429/i],
+    ["failed", undefined, undefined, "failed", /execution failed/i],
+    ["completed", " \t ", undefined, "blocked", /without a delivery report/i],
+    ["cancelled", undefined, undefined, "cancelled", /cancel/i],
+    ["completed", "valid report", undefined, "needs_review", null],
+  ] as const) {
+    const f = fixture(t);
+    await f.send(); f.event("started");
+    f.event("progress", { data: { header: { config: { provider: f.execution.providerId, model: f.execution.modelId } } } });
+    f.event(type, { text, error });
+    const task = await f.coordinator.sync("dsh-task");
+    assert.equal(task.state, state);
+    if (reason) assert.match(task.blockingReason ?? "", reason);
+    else assert.equal(task.blockingReason ?? null, null);
+    assert.doesNotMatch(task.blockingReason ?? "", /differs|never-print-this|private trace/);
+    assert.equal(f.coordinator.executionStatus(task.taskId).remoteStopped, true);
+    assert.equal(!!task.report, state === "needs_review");
+    const reopened = new TaskStore(f.store.file);
+    try {
+      const stored = await new DshTaskCoordinator(reopened, f.client, f.runs, f.free).sync(task.taskId);
+      const brief = resultForDetail({ task: stored }, "brief") as { task: { blockingReason?: string } };
+      const panel = readPanelTask(reopened, f.runs, task.taskId);
+      assert.ok(panel.ok);
+      assert.equal(panel.presentation.blockingReason, task.blockingReason ?? null);
+      assert.equal(brief.task.blockingReason ?? null, panel.presentation.blockingReason);
+      assert.deepEqual(f.counts(), { prompts: 1, selections: 1 });
+    } finally { reopened.close(); }
+  }
+});
+
+test("a foreign session's bridge header is missing evidence, not a selection conflict", async t => {
+  const f = fixture(t); await f.send(); f.event("started");
+  const binding = f.store.dshBindings.forTask("dsh-task")!;
+  f.setEvidence({ requestId: binding.requestId, sessionId: "unrelated", headerSeq: 0, ...f.execution });
+  f.event("completed", { text: "cannot authenticate" });
+  const result = await f.coordinator.sync("dsh-task");
+  assert.equal(result.state, "blocked");
+  assert.match(result.blockingReason ?? "", /without request-level model evidence/);
+  assert.equal(result.report, undefined);
+});
+
 test("one wrong request model cannot be erased by a later correct request", async t => {
   const f = fixture(t); await f.send(); f.event("started");
   f.event("progress", { data: { header: { config: { provider: f.execution.providerId, model: "wrong-model" } } } });
   f.event("progress", { data: { header: { config: { provider: f.execution.providerId, model: f.execution.modelId } } } });
   f.event("completed", { text: "plausible report after a model change" });
   assert.equal((await f.coordinator.sync("dsh-task")).state, "blocked");
+  assert.match(f.store.get("dsh-task")!.blockingReason ?? "", /model differs/);
   await assert.rejects(f.coordinator.accept("dsh-task", "review", ["evidence"]), { code: "REVIEW_REQUIRED" });
 });
 
@@ -393,6 +465,7 @@ test("elapsed fixed deadline requests stop and retains ownership until the origi
   assert.equal(f.coordinator.executionStatus("dsh-task").remoteStopped, false);
   f.event("started"); f.event("cancelled"); await f.coordinator.sync("dsh-task");
   assert.equal(f.coordinator.executionStatus("dsh-task").remoteStopped, true); assert.equal(f.store.get("dsh-task")!.state, "blocked");
+  assert.match(f.store.get("dsh-task")!.blockingReason ?? "", /deadline/i);
 });
 
 test("a report completed after the reserved deadline remains blocked", async t => {
@@ -402,6 +475,7 @@ test("a report completed after the reserved deadline remains blocked", async t =
   const now = Date.now; Date.now = () => ended;
   try { assert.equal((await f.coordinator.sync("dsh-task")).state, "blocked"); } finally { Date.now = now; }
   assert.equal(f.coordinator.executionStatus("dsh-task").remoteStopped, true);
+  assert.match(f.store.get("dsh-task")!.blockingReason ?? "", /deadline/i);
   await assert.rejects(f.coordinator.accept("dsh-task", "review", ["evidence"]), { code: "REVIEW_REQUIRED" });
 });
 

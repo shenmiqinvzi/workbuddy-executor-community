@@ -9,10 +9,11 @@ import { DeepSeekStore, type DeepSeekTask } from "./deepseek-store.js";
 import { DeepSeekCoordinator } from "./deepseek-coordinator.js";
 import { summarizeDeepSeekEvents } from "./deepseek-evidence.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
+import { runtimeVersion } from "./runtime-version.js";
 
 const dbFile = process.env.DEEPSEEK_DB_FILE ?? fileURLToPath(new URL("../data/deepseek/tasks.sqlite", import.meta.url));
 const client = new DeepSeekClient(); const store = new DeepSeekStore(dbFile); const coordinator = new DeepSeekCoordinator(store, client);
-const server = new McpServer({ name: "codex-deepseek-gateway", version: "0.1.1" });
+const server = new McpServer({ name: "codex-deepseek-gateway", version: runtimeVersion.packageVersion });
 const taskId = z.string().min(1).max(200); const hostId = z.string().min(1).max(200).optional();
 const detail = z.enum(["brief", "full"]).optional().default("brief");
 const timeoutSeconds = z.number().int().min(1).max(86400).optional();
@@ -52,10 +53,15 @@ function clip(value?: string) { return value && value.length > 2000 ? `${value.s
 async function guard(action: () => Promise<unknown>, detail: "brief" | "evidence" | "full" = "brief") {
   let result: unknown;
   try { result = await action(); } catch (error) { result = { ok: false, error: error instanceof Error ? error.message : String(error) }; }
-  if (detail !== "full" && result && typeof result === "object") {
+  if (result && typeof result === "object") {
     const value = result as Record<string, unknown>;
-    if (value.task) value.task = briefTask(value.task as DeepSeekTask);
-    if (Array.isArray(value.tasks)) value.tasks = (value.tasks as DeepSeekTask[]).map(briefTask);
+    value.runtime = runtimeVersion;
+    const present = (task: DeepSeekTask) => ({
+      ...(detail === "full" ? task : briefTask(task)),
+      acceptanceSource: task.state === "accepted" ? "deepseek_caller_evidence" : null,
+    });
+    if (value.task) value.task = present(value.task as DeepSeekTask);
+    if (Array.isArray(value.tasks)) value.tasks = (value.tasks as DeepSeekTask[]).map(present);
   }
   return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
 }

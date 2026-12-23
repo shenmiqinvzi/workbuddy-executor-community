@@ -111,7 +111,7 @@ export function updatePlan(report, options = {}) {
   return steps;
 }
 
-async function defaultSources() {
+export async function defaultSources() {
   const gateway = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const repo = path.resolve(gateway, "..");
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
