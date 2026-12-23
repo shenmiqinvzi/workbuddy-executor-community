@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
 import { DesktopDispatchSession, type DesktopCatalogSource, type DesktopDraft, type DesktopReceipt } from "../src/desktop-dispatch.js";
 import { DesktopDispatchJournal } from "../src/desktop-dispatch-journal.js";
 import { assertDesktopDispatchDatabase, sendDesktopAgreement } from "../src/desktop-dispatch-runtime.js";
@@ -117,6 +119,54 @@ test("journal reads are zero-creation, worker claims are durable and singular, a
  assert.equal(new DesktopDispatchJournal(file).receipt(value.draftId)!.operationId,value.operationId);
  const raw=new DatabaseSync(file);raw.prepare("UPDATE desktop_dispatch_requests SET body='{}'").run();raw.close();assert.throws(()=>journal.receipt(value.draftId));
 });
+test("status waits for a concurrent journal commit and reads the original submitted request", async t => {
+  const f = fixture(t), value = await draft(f);
+  const journal = new DesktopDispatchJournal(path.join(f.dir, "requests.sqlite"));
+  const receipt = journal.enqueue(value);
+  journal.claim(receipt.requestId);
+  // A separate thread can finish the commit while the synchronous reader waits.
+  const writer = new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(workerData.file);
+    db.exec("BEGIN EXCLUSIVE");
+    db.prepare("UPDATE desktop_dispatch_requests SET state='submitted' WHERE request_id=?").run(workerData.id);
+    parentPort.once("message", () => setTimeout(() => {
+      db.exec("COMMIT");
+      db.close();
+    }, 200));
+    parentPort.postMessage("locked");
+  `, {eval: true, execArgv: [], workerData: {file: journal.file, id: receipt.requestId}});
+  try {
+    assert.deepEqual(await once(writer, "message"), ["locked"]);
+    writer.postMessage("commit");
+    assert.deepEqual(journal.receipt(receipt.requestId), {...receipt, state: "submitted"});
+    assert.equal(journal.claim(receipt.requestId), null);
+  } finally {
+    await writer.terminate();
+  }
+});
+
+test("an unreleased journal lock surfaces the real refusal without replacing the receipt", async t => {
+  const f = fixture(t), value = await draft(f);
+  const journal = new DesktopDispatchJournal(path.join(f.dir, "requests.sqlite"));
+  const receipt = journal.enqueue(value);
+  const previous = process.env.WORKBUDDY_SQLITE_BUSY_TIMEOUT_MS;
+  const holder = new DatabaseSync(journal.file);
+  try {
+    holder.exec("BEGIN EXCLUSIVE");
+    process.env.WORKBUDDY_SQLITE_BUSY_TIMEOUT_MS = "1000";
+    const started = performance.now();
+    assert.throws(() => journal.receipt(receipt.requestId), {code: "ERR_SQLITE_ERROR", errcode: 5});
+    assert.ok(performance.now() - started >= 900, "the reader must wait for the configured busy budget");
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_SQLITE_BUSY_TIMEOUT_MS;
+    else process.env.WORKBUDDY_SQLITE_BUSY_TIMEOUT_MS = previous;
+    holder.close();
+  }
+  assert.deepEqual(journal.latest(), receipt);
+});
+
 test("leaseByTask reads the dispatch lease by task id without creating anything (R12)",async t=>{
  const f=fixture(t),value=await draft(f),file=path.join(f.dir,"state","requests.sqlite"),journal=new DesktopDispatchJournal(file);
  // A missing journal file is "no evidence", never an error and never a write.

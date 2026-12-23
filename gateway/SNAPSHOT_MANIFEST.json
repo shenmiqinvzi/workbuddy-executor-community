@@ -800,8 +800,8 @@
     },
     {
       "path": "src/desktop-dispatch-journal.ts",
-      "sha256": "0ab7e22130b0acd21940cb838b214c0bd15ea938b9a1f314b9ab0a40a3cae6d5",
-      "bytes": 8753
+      "sha256": "dd3784ee7142274d08fe0dae9eaf742f332838632b24cb5fa20deab5a4e95695",
+      "bytes": 9010
     },
     {
       "path": "src/desktop-dispatch-runtime.ts",
@@ -1595,8 +1595,8 @@
     },
     {
       "path": "test/desktop-dispatch.test.ts",
-      "sha256": "3635d0e20270ef7ba05d2755f395bfc08d1526b9bbf4f81450158959a9dd5caf",
-      "bytes": 16650
+      "sha256": "b489ec605f2302802b5ad1783fc69a2caced904eee7509fbeb6363fcab4e52e8",
+      "bytes": 19010
     },
     {
       "path": "test/desktop-host-wiring.test.ts",
