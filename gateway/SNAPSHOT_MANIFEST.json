@@ -230,12 +230,12 @@
     },
     {
       "path": "desktop/WorkBuddy.Workbench.csproj",
-      "sha256": "b0bd197dbd8932b4c92d63574a7885708f2e54ebbf1db0f91c270c8df47b4889",
+      "sha256": "c2b3740f501bb3716467b07f01a8a9e422c0f57e859d8e3edf6a5da2b3395710",
       "bytes": 1203
     },
     {
       "path": "desktop/app.manifest",
-      "sha256": "21803c113e3aca5fa244a3c062a43fa0ce3a7f1cdcb6faabcd179a9ed2d1f835",
+      "sha256": "a9ffc6894b82e2cf805d0a7c5872907f1482dafd8b9229755adcd5302f083b96",
       "bytes": 760
     },
     {
@@ -295,7 +295,7 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "d21463bf55afc538e415011c63c9d0578b1f8e7c8f3fa53c44bd34202853d4dd",
+      "sha256": "435afeda3af2cc423f4be207354380ce7fa97ee1d85130090ab20889a651306d",
       "bytes": 23797
     },
     {
@@ -385,12 +385,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "c3ba74bb2b07e5e371c3d38260716d7a451eb6db69ad560e2a9496d2e42e9202",
+      "sha256": "421cb23501793222ff8a5bc5075ed8860bd615d51b9849db7109a3e9edd7baea",
       "bytes": 60704
     },
     {
       "path": "package.json",
-      "sha256": "9574d83de5d629690569f00e02cf0458393c20b71b1c90bb2328f6e6d56260a8",
+      "sha256": "1f0df765d210164b45d00565c8916655cccb858cd223494964e29af768787bbf",
       "bytes": 2289
     },
     {

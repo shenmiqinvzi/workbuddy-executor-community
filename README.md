@@ -6,9 +6,11 @@
 
 项目正在整理开放协作入口；统一开源许可证尚待明确，来源与授权事实见 [授权和许可说明](AUTHORIZATION.md)。本仓库是面向社区的公开版本。
 
-> [下载 v0.7.2](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.7.2) · [更新内容与选包说明](docs/releases/v0.7.2.md)
+> [下载 v0.8.0](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.8.0) · [更新内容与选包说明](docs/releases/v0.8.0.md)
 >
 > Windows 用户可按[上手指引](docs/ONBOARDING.md)从源码启动只读工作台。部署网关 ZIP、连接 Codex MCP 或运行桌面窗口请看 [Windows 安装手册](gateway/docs/INSTALL_WINDOWS.md)。
+
+在可信的 Git 项目中，可用统一网关的[隔离派工](references/dispatch.md#用-git-worktree-隔离一次修改)让 WorkBuddy 或 DSH 在独立目录修改代码。审查差异后再选择采纳或放弃。直接派工方式保持不变。
 
 ## 当前状态（唯一现状入口）
 
