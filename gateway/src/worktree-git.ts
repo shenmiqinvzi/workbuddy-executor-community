@@ -200,8 +200,37 @@ export function applyTree(binding: TreeBinding, preview: ReturnType<typeof inspe
     refuse("WORKTREE_STALE", "Repository or isolated files changed during the decision.");
   git(binding.repo.root, ["apply", "--whitespace=nowarn", "-"], preview.config, undefined, Buffer.from(preview.diff));
 }
+// Windows can release Git's registration before the last directory handle
+// closes. A process exit can also leave a receipt after Git finished removal.
+// Only reconcile the exact old checkout. Never prune unrelated registrations
+// or recursively remove anything when the linked .git pointer is gone.
+function reconcileRemoved(binding: TreeBinding): boolean {
+  const { workspace, workspaceId, repo } = binding;
+  const stat = fs.lstatSync(workspace, { throwIfNoEntry: false });
+  if (stat && identity(workspace) !== workspaceId) refuse("WORKTREE_IDENTITY", "The isolated directory has been replaced.");
+  if (stat && fs.lstatSync(path.join(workspace, ".git"), { throwIfNoEntry: false })) return false;
+  const source = repository(repo.root);
+  if (source.rootId !== repo.rootId || source.gitDir !== repo.gitDir || source.gitId !== repo.gitId)
+    refuse("WORKTREE_IDENTITY", "Cannot confirm the original repository.");
+  const entries = split(git(repo.root, ["worktree", "list", "--porcelain", "-z"], []).toString())
+    .filter(line => line.startsWith("worktree ")).map(line => line.slice("worktree ".length));
+  if (!entries.length || entries.some(entry => key(path.resolve(entry)) === key(workspace)))
+    refuse("WORKTREE_REGISTERED", "Git still has a registration for this directory.");
+  if (stat) {
+    if (fs.readdirSync(workspace).length || identity(workspace) !== workspaceId)
+      refuse("WORKTREE_STALE", "Unregistered directory contains new files or belongs to another checkout.");
+    fs.rmdirSync(workspace);
+  }
+  return true;
+}
+
 export function removeTree(binding: TreeBinding, fingerprint: string) {
+  if (reconcileRemoved(binding)) return;
   verifyTree(binding);
   if (digest(inventory(binding.workspace)) !== fingerprint) refuse("WORKTREE_STALE", "The isolated files changed during cleanup.");
-  git(binding.repo.root, ["worktree", "remove", "--force", "--", binding.workspace], filters(binding.repo.root));
+  try {
+    git(binding.repo.root, ["worktree", "remove", "--force", "--", binding.workspace], filters(binding.repo.root));
+  } catch (error) {
+    if (!reconcileRemoved(binding)) throw error;
+  }
 }

@@ -101,6 +101,56 @@ test("replaced worktree or damaged binding can never redirect discard", t => {
   assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "base\n");
 });
 
+test("cleanup retry handles Git unregistering the worktree before Windows releases its empty directory", t => {
+  const { root, trees, db } = fixture(t);
+  const { workspace } = trees.prepare("interrupted", root);
+  const { previewId } = trees.preview("interrupted");
+  git(root, "worktree", "lock", workspace);
+  const pending = trees.finish("interrupted", "discard", previewId);
+  assert.equal(pending.cleanupPending, true);
+  git(root, "worktree", "unlock", workspace);
+  // Reproduce the partial removal without relying on OS-specific file locks.
+  // Preserve the directory identity, and simulate Git releasing its records.
+  const backup = workspace + "-backup";
+  fs.mkdirSync(backup);
+  for (const name of fs.readdirSync(workspace)) fs.renameSync(path.join(workspace, name), path.join(backup, name));
+  const retry = () => trees.finish("interrupted", "discard", previewId);
+  assert.equal(retry().cleanupCode, "WORKTREE_REGISTERED", "registration still present");
+  fs.renameSync(workspace, workspace + "-old");
+  git(root, "worktree", "prune", "--expire=now");
+  fs.mkdirSync(workspace);
+  assert.equal(retry().cleanupCode, "WORKTREE_IDENTITY", "different empty directory must survive");
+  fs.renameSync(workspace, workspace + "-other");
+  fs.renameSync(workspace + "-old", workspace);
+  fs.writeFileSync(path.join(workspace, "keep.txt"), "new user content");
+  assert.equal(retry().cleanupCode, "WORKTREE_STALE");
+  assert.equal(trees.status("interrupted").receipt?.cleanupCode, "WORKTREE_STALE");
+  assert.equal(fs.readFileSync(path.join(workspace, "keep.txt"), "utf8"), "new user content");
+  fs.renameSync(path.join(workspace, "keep.txt"), path.join(backup, "keep.txt"));
+  const reopened = new TaskStore(db);
+  try {
+    const done = reopened.worktrees.finish("interrupted", "discard", previewId);
+    assert.equal(done.cleanupPending, false);
+    assert.equal(done.cleanupCode, undefined);
+    assert.equal(done.resolvedAt, pending.resolvedAt);
+    assert.equal(fs.existsSync(workspace), false);
+    assert.equal(fs.existsSync(workspace + "-other"), true);
+    assert.deepEqual(retry(), done);
+  } finally { reopened.close(); }
+});
+
+test("a completed Git removal is reconciled after a crash before the final database update", t => {
+  const { root, trees } = fixture(t);
+  const { workspace } = trees.prepare("gone", root);
+  const { previewId } = trees.preview("gone");
+  git(root, "worktree", "lock", workspace);
+  assert.equal(trees.finish("gone", "discard", previewId).cleanupPending, true);
+  git(root, "worktree", "unlock", workspace);
+  git(root, "worktree", "remove", workspace);
+  assert.equal(trees.finish("gone", "discard", previewId).cleanupPending, false);
+  assert.equal(trees.status("gone").stage, "closed");
+});
+
 test("accepted WorkBuddy delta requires explicit adoption and preserves unrelated index and work files", async t => {
   const f = await reviewFixture(t, "workbuddy", { isolated: true });
   const { worktrees } = f.store;

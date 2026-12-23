@@ -650,8 +650,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "138c3f8f7446548b77c4c92b1cdf7bdb21f8ed4add30c377cfeee28d94e55d4b",
-      "bytes": 32762
+      "sha256": "4a0fcac735dc09c6a3e5258b4c1cc756fa18accafd94ce69a0cdb2020d1fa370",
+      "bytes": 33037
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -1275,8 +1275,8 @@
     },
     {
       "path": "src/task-worktrees.ts",
-      "sha256": "5a8504837ac4c4c5b463c5ea6f01b436c7b45435d8beed5f49b2c27233cef922",
-      "bytes": 10660
+      "sha256": "400f7fb00f0fc39f32577443d6f5471464032604def513dc0ea0d8cbdd0926ae",
+      "bytes": 10975
     },
     {
       "path": "src/token-store.ts",
@@ -1340,8 +1340,8 @@
     },
     {
       "path": "src/worktree-git.ts",
-      "sha256": "cb0b6bb296a59efc0440126cdf33dc5ea336632e2b0b7d598f0ca0d83c723eb1",
-      "bytes": 12960
+      "sha256": "40f407506748bc5242bfce22706ba5fd262f7d9fabcaf18634392af38b3e19f7",
+      "bytes": 14635
     },
     {
       "path": "test/acceptance-matrix.test.ts",
@@ -2240,8 +2240,8 @@
     },
     {
       "path": "test/task-worktrees.test.ts",
-      "sha256": "9f84ed36f8abc6ff0ea69845c43e1fb70eb1468a8477689947b535dccdca16e6",
-      "bytes": 13226
+      "sha256": "119d2d56396957e92a530a32830b9b4ef02c7891d90657b2df3709e8d4507167",
+      "bytes": 15970
     },
     {
       "path": "test/template-check-before-confirm.test.ts",

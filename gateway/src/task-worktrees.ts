@@ -5,7 +5,7 @@ import type { TaskStore, StoredTask } from "./task-store.js";
 import { applyTree, createTree, digest, inspectTree, refuse, removeTree, repository, verifyTree, type TreeBinding } from "./worktree-git.js";
 
 type Decision = "adopt" | "discard";
-type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; resolvedAt: string; cleanupPending: boolean };
+type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
 const same = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 const within = (root: string, target: string) => {
@@ -169,7 +169,12 @@ export class TaskWorktrees {
     const binding = this.load(row);
     this.closed(taskId, binding);
     try { removeTree(binding, receipt.filesDigest); }
-    catch { return receipt; }
+    catch (error) {
+      receipt.cleanupCode = (error as NodeJS.ErrnoException).code ?? "WORKTREE_CLEANUP_FAILED";
+      this.store.database.prepare("UPDATE task_worktrees SET receipt=? WHERE task_id=? AND stage='cleanup'").run(JSON.stringify(receipt), taskId);
+      return receipt;
+    }
+    delete receipt.cleanupCode;
     receipt.cleanupPending = false;
     this.store.database.prepare("UPDATE task_worktrees SET stage='closed', receipt=?, binding=NULL, checksum=NULL WHERE task_id=?").run(JSON.stringify(receipt), taskId);
     return receipt;
