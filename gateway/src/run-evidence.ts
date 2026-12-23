@@ -37,6 +37,7 @@ export function runEvidenceDigestOf(snapshot: RunSnapshot, cancellation?: { requ
     requestedAt: snapshot.stopControl.requestedAt,
     issuedAt: snapshot.stopControl.issuedAt ?? null,
     acknowledgedAt: snapshot.stopControl.acknowledgedAt ?? null,
+    ...(snapshot.stopControl.requestError !== undefined ? { requestError: snapshot.stopControl.requestError } : {}),
     error: snapshot.stopControl.error ?? null,
   } : null;
   return JSON.stringify({

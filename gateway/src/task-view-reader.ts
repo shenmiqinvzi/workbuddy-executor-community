@@ -116,6 +116,8 @@ export interface TaskProjectionSuccess {
    */
   contract: PersistedTaskContract | null;
   workspaceScope?: WorkspaceScopeView;
+  /** Only a hint about missing evidence. Never export native error text to the panel. */
+  stopWait?: "receipt" | "idle_and_cleanup";
   projection: TaskViewAdapterResult;
 }
 
@@ -251,7 +253,7 @@ function snapshotShapeProblem(value: Record<string, unknown>): string | null {
   const stopControl = value.stopControl;
   if (stopControl !== undefined && stopControl !== null) {
     if (!isRecord(stopControl)) return "stopControl";
-    for (const field of ["requestedAt", "issuedAt", "acknowledgedAt", "checkedAt", "error", "state"]) {
+    for (const field of ["requestedAt", "issuedAt", "acknowledgedAt", "checkedAt", "error", "requestError", "state"]) {
       if (!optionalText(stopControl[field])) return `stopControl.${field}`;
     }
   }
@@ -487,13 +489,21 @@ export function readTaskProjection(sources: TaskProjectionSources, taskId: strin
     snapshot: state.value,
     cancellation: cancel.value,
   });
+  const stop = projection.facts?.stop;
+  const control = state.value?.stopControl;
+  const issued = Date.parse(control?.issuedAt ?? "");
+  const stopWait = state.value?.driver === "desktop-queue"
+    && stop?.attemptId === attemptId && stop.proven === false && Number.isFinite(issued)
+    ? (Date.parse(control?.acknowledgedAt ?? "") >= issued ? "idle_and_cleanup" : "receipt")
+    : undefined;
   // `row` is the task row the projection was actually built from (`task`,
   // the first store.get). The re-read `after` row is only used for the
   // attempt-identity conflict check above: even with the same attemptId a
   // concurrent acceptance can change state/reviewedAt between the two reads,
   // and returning `after` here would mix the projected (old) facts with the
   // newer row values into one contradictory answer.
-  return { ok: true, readOnly: true, snapshotOnly: true, task: identity, row: task, contract, projection, ...(workspaceScope ? { workspaceScope } : {}) };
+  return { ok: true, readOnly: true, snapshotOnly: true, task: identity, row: task, contract, projection,
+    ...(stopWait ? { stopWait } : {}), ...(workspaceScope ? { workspaceScope } : {}) };
 }
 
 function jsonResult(value: unknown) {

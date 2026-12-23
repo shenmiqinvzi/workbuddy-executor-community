@@ -22,6 +22,21 @@ test('a stopped-but-unconfirmed report says so instead of looking finished', () 
     assert.match(reason.next, /不要重派/);
 });
 
+test('a failed turn distinguishes a missing cancellation receipt from outstanding idle proof', () => {
+    for (const [stopWait, title] of [['receipt', /尚未收到/], ['idle_and_cleanup', /已收到.*停止未确认/]]) {
+        const row = record({ businessState: 'blocked', displayState: 'waiting_stop', remoteStopped: false, timing: {} },
+            { presentation: { report: null, stopWait, blockingReason: 'raw transport failure' } });
+        const reason = attentionReason(row);
+        assert.equal(reason.code, 'stop_unconfirmed');
+        assert.match(reason.title, title);
+        assert.match(reason.next, /原会话/);
+        assert.doesNotMatch(JSON.stringify(reason), /报告已到|raw transport failure/);
+        row.view.remoteStopped = true;
+        row.view.displayState = 'blocked';
+        assert.equal(attentionReason(row).code, 'blocked');
+    }
+});
+
 test('needs_review without a review is a pending duty, not a failure', () => {
     const reason = attentionReason(record({}));
     assert.equal(reason.code, 'review_pending');

@@ -57,7 +57,7 @@ export interface RunSnapshot {
   nativeIdleSince?: string;
   nativeStoppedAt?: string;
   nativeStopSource?: "native_idle" | "not_dispatched" | "dsh_terminal_event";
-  stopControl?: { requestedAt: string; issuedAt?: string; acknowledgedAt?: string; checkedAt?: string; error?: string; state: "requested" | "stop_unconfirmed" | "stopped" };
+  stopControl?: { requestedAt: string; issuedAt?: string; acknowledgedAt?: string; checkedAt?: string; error?: string; requestError?: string; state: "requested" | "stop_unconfirmed" | "stopped" };
   progress?: { stage: string; completed: string; running: string; blocker: string; lastMeaningfulAt: string; reportedAt: string };
   reportBy?: string;
   nativeHealth?: {

@@ -11,6 +11,20 @@ import { latestNativeWake } from "./native-ownership.js";
 // The desktop route began on macOS; these branches add the Windows equivalent
 // (tasklist/netstat + WM_CLOSE relaunch) without changing the macOS behaviour.
 const WINDOWS = process.platform === "win32";
+const CANCEL_SESSION_TIMEOUT_MS = 3000;
+const CANCEL_REPLAY_TIMEOUT_MS = 3000;
+const CANCEL_EVALUATION_TIMEOUT_MS = CANCEL_SESSION_TIMEOUT_MS + CANCEL_REPLAY_TIMEOUT_MS + 7000;
+export const NATIVE_CANCELLATION_TIMEOUT_MS = CANCEL_EVALUATION_TIMEOUT_MS + 7000;
+// Keep the original daemon response listener alive beyond the caller's wait.
+// A late acknowledgement can then be read back without a second cancellation.
+const CANCEL_RECEIPT_WINDOW_MS = 60_000;
+
+interface CancellationReceipt {
+  requested: boolean;
+  sessionId: string;
+  wakeId: string;
+  issuedAt?: string;
+}
 
 // The renderer forwards requests into the desktop's existing local daemon.
 // No UI controls, account tokens, CLI host or model are created by this code.
@@ -18,7 +32,7 @@ export const RENDERER_BRIDGE = String.raw`(async function(){
   const requestedFreeModel="";
   let requestedZeroRate=true;
   const previous=globalThis.__codexNativeQueueBridgeV2;
-  if(previous?.revision===7&&previous.policyRevision===2&&previous.stopRevision===2&&previous.failureRevision===1&&previous.historyRevision===2){
+  if(previous?.revision===7&&previous.policyRevision===2&&[2,3].includes(previous.stopRevision)&&previous.failureRevision===1&&previous.historyRevision===2){
     previous.configurePolicy(requestedFreeModel,requestedZeroRate);
     return true;
   }
@@ -44,6 +58,7 @@ export const RENDERER_BRIDGE = String.raw`(async function(){
     freeModel=model;
   };
   const mc=new MessageChannel(), pending=new Map(), markers=new Map(), outgoing=new Map(), failures=new Map(), lastUser=new Map();
+  const cancellationReceipts=new Map();
   let sequence=0, openResolve, closed=false;
   const opened=new Promise(resolve=>openResolve=resolve);
   const marker=(sid,id)=>{if(typeof id==='string'&&/^wake-run-[a-f0-9-]{36}$/.test(id)){if(!markers.has(sid))markers.set(sid,new Set());markers.get(sid).add(id);}};
@@ -222,20 +237,37 @@ export const RENDERER_BRIDGE = String.raw`(async function(){
     if(title)await rpc('session:rename',[sessionId,title]);
     return {sessionId:created.sessionId,workspace:created.cwd};
   };
-  const cancelAttempt=async(sid,wakeId,workspace)=>{
+  const cancelAttempt=async(sid,wakeId,workspace,issuedAt)=>{
     if(!/^wake-run-[a-f0-9-]{36}$/.test(wakeId))throw Error('Invalid cancellation wake identity');
-    const session=await rpc('session:get',[sid],3000);
+    if(issuedAt!==undefined&&(typeof issuedAt!=='string'||!Number.isFinite(Date.parse(issuedAt))))throw Error('Invalid cancellation issue time');
+    const session=await rpc('session:get',[sid],${CANCEL_SESSION_TIMEOUT_MS});
     if((session?.sessionId||session?.id)!==sid||!samePath(session?.cwd,workspace))throw Error('Cancellation session/workspace mismatch');
     const own=outgoing.get(sid);
     if(own&&own.wakeId!==wakeId)throw Error('Another operation owns this session');
-    await rpc('session:load',[sid,{cwd:workspace,forceRendererHistoryReplay:true}],3000);
+    await rpc('session:load',[sid,{cwd:workspace,forceRendererHistoryReplay:true}],${CANCEL_REPLAY_TIMEOUT_MS});
     if(lastUser.get(sid)!==wakeId)throw Error('Latest native user turn changed; cancellation refused');
     // The host also verifies the latest persisted user turn, not just marker existence.
-    const result=await rpc('session:cancel',[sid],5000);
-    if(result?.error||result?.success===false)throw Error('Native cancellation rejected');
-    return {requested:true,sessionId:sid,wakeId};
+    const slot={workspace};
+    if(issuedAt!==undefined){
+      cancellationReceipts.delete(sid);
+      cancellationReceipts.set(sid,slot);
+      if(cancellationReceipts.size>200)cancellationReceipts.delete(cancellationReceipts.keys().next().value);
+    }
+    // Reserve the slot before awaiting. A late reply for an older turn must
+    // not overwrite the receipt for the current turn in this session.
+    const result=await rpc('session:cancel',[sid],${CANCEL_RECEIPT_WINDOW_MS});
+    if(result===false||result?.error||result?.success===false)throw Error('Native cancellation rejected');
+    if(lastUser.get(sid)!==wakeId)throw Error('Latest native user turn changed during cancellation');
+    const receipt={requested:true,sessionId:sid,wakeId,issuedAt};
+    slot.receipt=receipt;
+    return receipt;
   };
-  globalThis.__codexNativeQueueBridgeV2={revision:7,policyRevision:2,stopRevision:2,failureRevision:1,historyRevision:2,get freeModel(){return freeModel;},configurePolicy,inspect,findWake,wakeIdle,createWorker,listModels,setModel,cancelAttempt,close:()=>{mc.port1.close();legacy?.close?.();}};
+  const readCancellationReceipt=(sid,wakeId,workspace,issuedAt)=>{
+    const saved=cancellationReceipts.get(sid);
+    if(!saved?.receipt||lastUser.get(sid)!==wakeId||saved.receipt.wakeId!==wakeId||saved.receipt.issuedAt!==issuedAt||!samePath(saved.workspace,workspace))return null;
+    return saved.receipt;
+  };
+  globalThis.__codexNativeQueueBridgeV2={revision:7,policyRevision:2,stopRevision:3,failureRevision:1,historyRevision:2,get freeModel(){return freeModel;},configurePolicy,inspect,findWake,wakeIdle,createWorker,listModels,setModel,cancelAttempt,readCancellationReceipt,close:()=>{mc.port1.close();legacy?.close?.();}};
   return true;
   })();
   globalThis.__codexNativeQueueBridgeInstall=installation;
@@ -544,7 +576,7 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error("Native evaluation timed out; never replay an uncertain submission"));},timeoutMs);this.pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method:"Runtime.evaluate",params:{expression,awaitPromise:true,returnByValue:true}}));});
   }
 
-  private async call(method: "inspect"|"findWake"|"wakeIdle"|"listModels"|"setModel"|"cancelAttempt", args: Array<string|undefined>, timeoutMs = 90000): Promise<unknown> {
+  private async call(method: "inspect"|"findWake"|"wakeIdle"|"listModels"|"setModel", args: Array<string|undefined>, timeoutMs = 90000): Promise<unknown> {
     await this.connect();
     return this.evaluateConnected(`globalThis.__codexNativeQueueBridgeV2.${method}(...${JSON.stringify(args)})`,timeoutMs);
   }
@@ -578,14 +610,31 @@ export class NativeDesktopRpcTrigger implements NativeDesktopTrigger {
     catch(error){return {state:"offline",reason:error instanceof Error?error.message:String(error)};}
   }
   async findWake(sessionId: string, wakeId: string): Promise<boolean> {return await this.call("findWake",[sessionId,wakeId])===true;}
-  async cancelAttempt(sessionId: string, wakeId: string, workspace: string): Promise<void> {
+  async cancelAttempt(sessionId: string, wakeId: string, workspace: string, issuedAt: string): Promise<void> {
     // Stop never enables a debug port, restarts the app or launches a replacement.
     if (this.autoLaunch) {
       this.observer ??= new NativeDesktopRpcTrigger(this.config, this.cdpPort, false, this.processControl);
-      return this.observer.cancelAttempt(sessionId, wakeId, workspace);
+      return this.observer.cancelAttempt(sessionId, wakeId, workspace, issuedAt);
     }
+    await this.connect();
     if (latestNativeWake(this.config.workbuddyConfigDir, sessionId) !== wakeId) throw new Error("stop_unconfirmed: latest native user turn does not belong to this attempt; no session was stopped");
-    await this.call("cancelAttempt", [sessionId, wakeId, workspace], 10000);
+    const remaining = Date.parse(issuedAt) + NATIVE_CANCELLATION_TIMEOUT_MS - Date.now();
+    if (!(remaining > CANCEL_EVALUATION_TIMEOUT_MS)) throw new Error("Native cancellation window elapsed before the request was sent");
+    const receipt = await this.evaluateConnected(`globalThis.__codexNativeQueueBridgeV2.cancelAttempt(...${JSON.stringify([sessionId, wakeId, workspace, issuedAt])})`, CANCEL_EVALUATION_TIMEOUT_MS) as CancellationReceipt | undefined;
+    if (!receipt || receipt.requested !== true || receipt.sessionId !== sessionId || receipt.wakeId !== wakeId || (receipt.issuedAt !== undefined && receipt.issuedAt !== issuedAt)) {
+      throw new Error("The native cancellation acknowledgement does not match the original request");
+    }
+  }
+
+  async readCancellationAcknowledgement(sessionId: string, wakeId: string, workspace: string, issuedAt: string): Promise<boolean> {
+    if (this.autoLaunch) {
+      this.observer ??= new NativeDesktopRpcTrigger(this.config, this.cdpPort, false, this.processControl);
+      return this.observer.readCancellationAcknowledgement(sessionId, wakeId, workspace, issuedAt);
+    }
+    await this.connect(true);
+    if (latestNativeWake(this.config.workbuddyConfigDir, sessionId) !== wakeId) return false;
+    const receipt = await this.evaluateConnected(`globalThis.__codexNativeQueueBridgeV2?.readCancellationReceipt?.(...${JSON.stringify([sessionId, wakeId, workspace, issuedAt])})`, 4000) as CancellationReceipt | null | undefined;
+    return receipt?.requested === true && receipt.sessionId === sessionId && receipt.wakeId === wakeId && receipt.issuedAt === issuedAt;
   }
   async wakeIdle(sessionId: string, wakeId: string, prompt: string, model?: string): ReturnType<NativeDesktopTrigger["wakeIdle"]> {
     if(!/^wake-run-[a-f0-9-]{36}$/.test(wakeId)||!prompt.startsWith(`[CODEX_QUEUE_WAKE ${wakeId}]`))throw new Error("Wake identity must match its queue marker");

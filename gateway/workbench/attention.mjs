@@ -80,6 +80,18 @@ export function attentionReason(record) {
         const pid = Number.isInteger(view.dispatchLease?.ownerPid) ? view.dispatchLease.ownerPid : '未提供';
         return { code: 'run_orphaned', title: '运行已无人管理（派工进程已退出）', why: `派工租约显示主人进程已退出（owner_pid ${pid}，心跳 ${timeOrMissing(lease?.heartbeatAt)}），且没有任何回执。这个状态可能出现在报告已到或尚未到时；先核对证据，再决定重派或收口。`, next: near.run_orphaned };
     }
+    // A failed turn may have no report at all. A receipt alone cannot release the queue.
+    const wait = record.presentation?.stopWait;
+    if (view.remoteStopped === false && wait === 'receipt') {
+        return { code: 'stop_unconfirmed', title: '尚未收到原会话的取消回执',
+            why: '网关已记录取消请求，暂时无法确认 WorkBuddy 是否已受理。队列仍由原任务占用。',
+            next: '保留原窗口，核对 WorkBuddy 中的原会话和工作目录。恢复连接后网关会尝试读取原回执，请勿重复取消或重派。' };
+    }
+    if (view.remoteStopped === false && wait === 'idle_and_cleanup') {
+        return { code: 'stop_unconfirmed', title: '已收到取消回执，原生停止未确认',
+            why: '仍需确认原会话持续空闲、后台工具已停止、本轮命令已清理。队列仍由原任务占用。',
+            next: '检查 WorkBuddy 原会话是否有待处理的输入或运行中的工具。停止确认后，如要放弃本轮，请取消原任务再派新任务。' };
+    }
     if (display === 'waiting_stop') return { code: 'stop_unconfirmed', title: '报告已到，原生停止未确认', why: `执行报告已记录（认证：${reportAuthentication(record)}），但停止证据缺失：停止记录时间 ${timeOrMissing(view.timing?.nativeStoppedAt)}。停止未确认时，返工、审查与验收都不能提交。`, next: near.stop_unconfirmed };
     if (display === 'waiting_input') return { code: 'input_waiting', title: '执行器在等待输入', why: '原会话停在等待输入，没有继续执行；这里没有替它作答的入口。', next: near.input_waiting };
     if (info.key === 'inconsistent') return { code: 'stop_unconfirmed', title: '待验收记录缺少停止证明', why: '记录写着待验收，但原生停止没有确认；这两个事实不能互相顶替。', next: near.stop_unconfirmed };

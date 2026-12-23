@@ -295,8 +295,8 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "a17c705279adb5a614dd2b358e4ca96aaf3b09953390c86289bc63a0fbdc8cd9",
-      "bytes": 19946
+      "sha256": "c04a48d2859de48375869d57f4d08c85d0bd61e4b3c3caa9e69957e92e5be040",
+      "bytes": 21072
     },
     {
       "path": "docs/OPERATION_RECOVERY.md",
@@ -825,8 +825,8 @@
     },
     {
       "path": "src/desktop-queue.ts",
-      "sha256": "9fb8402e6e48b46ab287f1c0608b367a900fd8deee927d02d0cbeff56f9cdc9f",
-      "bytes": 60481
+      "sha256": "c5b6a85ef50e94261540739f0105fcd4db08510317ab673282e62e49ae22fca8",
+      "bytes": 60848
     },
     {
       "path": "src/desktop-runtime.ts",
@@ -940,8 +940,8 @@
     },
     {
       "path": "src/native-desktop-trigger.ts",
-      "sha256": "cc0cc2fed4864c98199b17e4edf1077edb5de286a5cae408bc2d725f5affc312",
-      "bytes": 42987
+      "sha256": "7acb31b9a21c0d40f3c2a30cff7c232b93dba91f1edb7da98db08660dcc5fe6c",
+      "bytes": 46341
     },
     {
       "path": "src/native-ownership.ts",
@@ -980,8 +980,8 @@
     },
     {
       "path": "src/persistent-service.ts",
-      "sha256": "61c1dbaaaebd53bbee9023bea20ac9bd9e11cdf81bcbb84fef664e6f3b470730",
-      "bytes": 35628
+      "sha256": "91fc6df81de09eace8046425c7900baee3111ec7f5fd28284990fa6fbc48f697",
+      "bytes": 36842
     },
     {
       "path": "src/plan-resource-reference.ts",
@@ -1145,13 +1145,13 @@
     },
     {
       "path": "src/run-evidence.ts",
-      "sha256": "77071af62a7afd9a09d59ffde29bf09378cc58d270af6d4ec742baae61585ce1",
-      "bytes": 3438
+      "sha256": "922b4abb6aa29d2ff3d2362f077aadb98fda7a1135c815f0e66c7854c2c45994",
+      "bytes": 3555
     },
     {
       "path": "src/run-journal.ts",
-      "sha256": "d0dc4dfa8d9d56a48448c41de6b70822f772d607b70d92ff33987af7054f1c99",
-      "bytes": 19785
+      "sha256": "9e7b0c773cead5680bb56cd6291acfd35e183c40c2d3e0a4381044c2c5ac585a",
+      "bytes": 19808
     },
     {
       "path": "src/run-worker.ts",
@@ -1255,8 +1255,8 @@
     },
     {
       "path": "src/task-view-reader.ts",
-      "sha256": "b7bb3703b41d8bff528b339d8873d2f8257e2253b4f756a8c208f4f93fe06479",
-      "bytes": 21771
+      "sha256": "679060523f57d9336484d70b2d38c9da1cb4e0a35e02cb787631530afeed543c",
+      "bytes": 22356
     },
     {
       "path": "src/task-view-stage.ts",
@@ -1305,8 +1305,8 @@
     },
     {
       "path": "src/workbench-panel.ts",
-      "sha256": "17535ea8bb44066be162855a505e7f84ff6562bcaa86d40440def5999aa0c068",
-      "bytes": 7228
+      "sha256": "09102f88aea3af3dab672868f7303d4dfdc1365095fc4a697639d253f687a8e2",
+      "bytes": 7303
     },
     {
       "path": "src/workbuddy-client.ts",
@@ -1735,8 +1735,8 @@
     },
     {
       "path": "test/native-desktop-trigger.test.ts",
-      "sha256": "c9c43fc1438e96f743ac457ec6f73e6fd98f6253bcb4fb1d37906971a5b7d850",
-      "bytes": 45337
+      "sha256": "7a4eb7ff1075ccc31616f533557695d6386b7d1653fc63f999664d0a63bf38f2",
+      "bytes": 49494
     },
     {
       "path": "test/native-failure-diagnostic.test.ts",
@@ -1840,8 +1840,8 @@
     },
     {
       "path": "test/persistent-service.test.ts",
-      "sha256": "6e06aab881dada4e8654c03342247691efb600887ef5b345cd322d31f47c4f97",
-      "bytes": 62928
+      "sha256": "23471990be95fb20dfab36ab1965afb0c23f7229b068dde5b9a2b549dc79ad38",
+      "bytes": 69717
     },
     {
       "path": "test/plan-cli.test.ts",
@@ -2330,8 +2330,8 @@
     },
     {
       "path": "workbench/attention.mjs",
-      "sha256": "bfd62534fc25426ec445a796c621fe41123af47e80b6cbb7f0e3300e98d20b68",
-      "bytes": 17046
+      "sha256": "0f2a8b1ed9e83e84760de500436941131e106a61fe99945a9966b9c6ea4a3947",
+      "bytes": 18127
     },
     {
       "path": "workbench/auto-refresh.mjs",
@@ -2475,8 +2475,8 @@
     },
     {
       "path": "workbench/test/attention.test.mjs",
-      "sha256": "4fbd782e554df1fc36b177ea34b0caaedfe02f8e0694fe9f241ee78e403943e7",
-      "bytes": 12835
+      "sha256": "73ef67fd3cc954005e439fb33e1abaf24f292377e52d0458c21d508a30d7c9a2",
+      "bytes": 13715
     },
     {
       "path": "workbench/test/auto-refresh.test.mjs",

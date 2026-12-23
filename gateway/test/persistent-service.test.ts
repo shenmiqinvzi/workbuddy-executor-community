@@ -10,6 +10,7 @@ import { loadIsolatedConfig } from "./support/isolated-env.js";
 import { TaskStore, type TaskState } from "../src/task-store.js";
 import { TaskConvergence } from "../src/task-convergence.js";
 import { TaskCoordinator } from "../src/coordinator.js";
+import { readPanelTask } from "../src/workbench-panel.js";
 import { SelectedModelClient as WorkBuddyClient } from "./support/selected-model-client.js";
 import { DesktopQueue } from "../src/desktop-queue.js";
 import { RunJournal, writePrivateJson, hasNativeStopEvidence } from "../src/run-journal.js";
@@ -26,6 +27,7 @@ class FakeTrigger implements NativeDesktopTrigger {
   beforeSubmit?: () => void | Promise<void>;
   failure?: NativeObservation["failure"];
   cancelAttempt?: NativeDesktopTrigger["cancelAttempt"];
+  readCancellationAcknowledgement?: NativeDesktopTrigger["readCancellationAcknowledgement"];
   async inspect() { this.inspections++; return { state: this.state, workspace: this.workspace, failure: this.failure, latestWakeId:this.wakes.at(-1)?.wakeId }; }
   async setModel(sessionId: string, model: string) { return { sessionId, model }; }
   async wakeIdle(sessionId: string, wakeId: string, prompt: string, model?:string) {
@@ -273,8 +275,136 @@ test("lost cancellation acknowledgement stays unconfirmed after restart and is n
   assert.equal(journal.snapshot()?.stopControl?.acknowledgedAt,undefined);
   // A fresh service object must use the durable issue marker, not issue again.
   assert.equal((await f.service().pump()).status,"stop_unconfirmed");
+  assert.equal(journal.snapshot()?.stopControl?.requestError,"connection lost after native cancellation");
   assert.equal(cancellations,1); assert.equal(f.trigger.wakes.length,1);
   assert.equal(f.coordinator.executionStatus(claim.taskId).remoteStopped,false);
+});
+
+test("a recovered native cancellation receipt still needs idle proof and explicit closure before the next task", async t => {
+  const f = fixture(t);
+  const journal = await f.send();
+  await f.service().pump();
+  const original = journal.request().taskId;
+  const readPanel = async () => {
+    await f.coordinator.sync(original);
+    const record = readPanelTask(f.store, f.config.runsDir!, original);
+    if (!record.ok) throw Error(record.code);
+    return record;
+  };
+  const wakeId = f.trigger.wakes[0]!.wakeId;
+  f.trigger.failure = {wakeId,error:"502 connection reset",observedAt:new Date().toISOString()};
+  f.trigger.state = "busy";
+  let cancellations = 0;
+  f.trigger.cancelAttempt = async () => {
+    cancellations++;
+    throw Error("cancellation response disconnected");
+  };
+  assert.equal((await f.service().pump()).status,"stop_unconfirmed");
+  const issuedAt = journal.snapshot()!.stopControl!.issuedAt;
+  assert.ok(issuedAt);
+  assert.equal((await readPanel()).presentation.stopWait, "receipt");
+  await assert.rejects(f.send("before-receipt"), { code: "CAPACITY_OCCUPIED" });
+  let reads = 0;
+  f.trigger.readCancellationAcknowledgement = async (sessionId,wake,workspace,issueTime) => {
+    assert.deepEqual([sessionId,wake,workspace,issueTime],[f.registration.sessionId,wakeId,f.dir,issuedAt]);
+    reads++;
+    return true;
+  };
+  assert.equal((await f.service().pump()).status,"stop_unconfirmed");
+  assert.ok(journal.snapshot()?.stopControl?.acknowledgedAt);
+  assert.equal(hasNativeStopEvidence(journal.snapshot()),false);
+  assert.equal((await readPanel()).presentation.stopWait, "idle_and_cleanup");
+  await assert.rejects(f.send("while-busy"), { code: "CAPACITY_OCCUPIED" });
+  f.trigger.state = "idle";
+  const commandDir = path.join(journal.dir, "commands");
+  fs.mkdirSync(commandDir, { recursive: true });
+  const command = path.join(commandDir, "22222222-2222-4222-8222-222222222222.json");
+  const ended = { endedAt: new Date().toISOString(), processStarted: true };
+  writePrivateJson(command, { ...ended, cleanupConfirmed: false });
+  const incomplete = await f.service().pump();
+  assert.equal(incomplete.status, "stop_unconfirmed");
+  assert.match(incomplete.reason ?? "", /cleanup lacks evidence/);
+  assert.equal(hasNativeStopEvidence(journal.snapshot()), false);
+  writePrivateJson(command, { ...ended, cleanupConfirmed: true });
+  assert.equal((await f.service().pump()).status,"native_blocked");
+  assert.equal(hasNativeStopEvidence(journal.snapshot()),true);
+  assert.equal(journal.snapshot()?.reportAuthentication,undefined);
+  assert.equal(journal.snapshot()?.stopControl?.requestError,"cancellation response disconnected");
+  const stopped = await readPanel();
+  assert.equal(stopped.presentation.stopWait, undefined);
+  assert.equal(stopped.view.remoteStopped, true);
+  assert.equal(stopped.view.businessState, "blocked");
+  await assert.rejects(f.send("before-close"), { code: "CAPACITY_OCCUPIED" });
+
+  // Finishing the original workflow is distinct from proving native idle.
+  // A new service object sees the same database and never repeats a wake/cancel.
+  const closure = await f.coordinator.cancel(original, "Close the failed turn");
+  assert.equal(closure.task.state, "cancelled");
+  await f.coordinator.sync(original);
+  assert.equal(f.store.operations.isClosed(f.store.get(original)!), true);
+  const audit = new DatabaseSync(f.store.file, { readOnly: true });
+  try {
+    const events = audit.prepare("SELECT attempt_id FROM task_events WHERE task_id=? AND type='task_closed'").all(original);
+    assert.deepEqual(events.map(e => e.attempt_id), [journal.attemptId]);
+  } finally { audit.close(); }
+  assert.equal(reads, 1);
+  assert.equal(cancellations, 1);
+  assert.equal(f.trigger.wakes.length, 1);
+  f.trigger.failure = undefined;
+  const next = await f.send("after-close");
+  assert.equal((await f.service().pump()).status, "wake_submitted");
+  assert.deepEqual(f.trigger.wakes.map(w => w.wakeId), [wakeId, `wake-${next.attemptId}`]);
+  assert.equal((await f.queue.claim(f.registration.sessionId, 0)).status, "task");
+  assert.equal(cancellations, 1);
+});
+
+test("an unreadable or unrelated cancellation receipt never releases the failed task", async t => {
+  const f = fixture(t);
+  const journal = await f.send();
+  await f.service().pump();
+  const wakeId = f.trigger.wakes[0]!.wakeId;
+  f.trigger.failure = { wakeId, error: "502", observedAt: new Date().toISOString() };
+  let cancels = 0;
+  f.trigger.cancelAttempt = async () => { cancels++; throw Error("lost response"); };
+  assert.equal((await f.service().pump()).status, "stop_unconfirmed");
+  f.trigger.failure = undefined;
+  for (const error of [true, false]) {
+    f.trigger.readCancellationAcknowledgement = async () => {
+      if (error) throw Error("renderer unavailable");
+      return false;
+    };
+    assert.equal((await f.service().pump()).status, "stop_unconfirmed");
+    assert.equal(journal.snapshot()?.stopControl?.acknowledgedAt, undefined);
+    assert.equal(hasNativeStopEvidence(journal.snapshot()), false);
+  }
+  await f.coordinator.cancel(journal.request().taskId, "Stop the failed task");
+  await assert.rejects(f.send("must-wait"), { code: "CAPACITY_OCCUPIED" });
+  assert.equal(cancels, 1);
+  assert.equal(f.trigger.wakes.length, 1);
+});
+
+test("uncertain cancellation without a provider error cannot close on idle alone", async t => {
+  const f = fixture(t);
+  const journal = await f.send();
+  await f.service().pump();
+  const claim = await f.queue.claim(f.registration.sessionId, 0);
+  if (claim.status !== "task") throw Error("Expected claim");
+  f.trigger.state = "busy";
+  let cancels = 0;
+  f.trigger.cancelAttempt = async () => { cancels++; throw Error("interrupted"); };
+  await f.coordinator.cancel(claim.taskId, "Stop requested by operator");
+  assert.equal((await f.service().pump()).status, "stop_unconfirmed");
+  f.trigger.state = "idle";
+  f.trigger.readCancellationAcknowledgement = async () => false;
+  assert.equal((await f.service().pump()).status, "stop_unconfirmed");
+  assert.equal(hasNativeStopEvidence(journal.snapshot()), false);
+  await assert.rejects(f.send("still-waiting"), { code: "CAPACITY_OCCUPIED" });
+  f.trigger.readCancellationAcknowledgement = async () => true;
+  assert.equal((await f.service().pump()).status, "stop_confirmed");
+  assert.ok(journal.snapshot()?.nativeStopCheck?.observations! >= 2);
+  assert.equal((await f.coordinator.sync(claim.taskId)).state, "cancelled");
+  assert.equal(cancels, 1);
+  await f.send("next-after-cancel");
 });
 
 test("activity or busy state between post-cancel idle observations resets the failed turn stop check", async t => {

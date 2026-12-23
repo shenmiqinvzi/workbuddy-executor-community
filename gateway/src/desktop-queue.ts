@@ -460,9 +460,14 @@ export class DesktopQueue {
       }
       if (hasNativeStopEvidence(snapshot)) return snapshot;
       let stopped = native.state === "idle";
-      if (snapshot.nativeFailure) {
+      // A user cancellation can lose its response just like a failed turn.
+      // Only an actual issue marker requires a receipt on the ordinary path.
+      if (snapshot.nativeFailure || snapshot.stopControl?.issuedAt) {
+        const issuedAt = Date.parse(snapshot.stopControl?.issuedAt ?? "");
         const acknowledgedAt = Date.parse(snapshot.stopControl?.acknowledgedAt ?? "");
-        stopped = stopped && native.latestWakeId === wake?.wakeId && Number.isFinite(acknowledgedAt) && acknowledgedAt >= Date.parse(snapshot.nativeFailure.observedAt);
+        stopped = stopped && !!wake && native.latestWakeId === wake.wakeId
+          && Number.isFinite(issuedAt) && acknowledgedAt >= issuedAt
+          && (!snapshot.nativeFailure || issuedAt >= Date.parse(snapshot.nativeFailure.observedAt));
         const prior = snapshot.nativeStopCheck;
         const now = new Date().toISOString();
         const check = stopped ? prior && prior.activityAt === native.activityAt
@@ -640,7 +645,7 @@ export class DesktopQueue {
         const cancellation = readJson<{ reason?: string }>(path.join(journal.dir, "cancel.json"));
         const deadline = Date.parse(snapshot.deadline ?? "");
         if (!Number.isFinite(deadline) || deadline > Date.now() || (cancellation && cancellation.reason !== "deadline")) throw new Error("Only an expired attempt without an operator cancellation can be recovered");
-        if (snapshot.nativeFailure && !hasNativeStopEvidence(snapshot)) throw new Error("Native failure stop is unconfirmed; a one-time idle recovery cannot bypass cancellation acknowledgement and stable idle checks");
+        if ((snapshot.nativeFailure || snapshot.stopControl?.issuedAt) && !hasNativeStopEvidence(snapshot)) throw new Error("Native stop is unconfirmed; a one-time idle recovery cannot bypass cancellation acknowledgement and stable idle checks");
         if (snapshot.stopReason === "native_idle_verified") return { ok: true, alreadyRecovered: true };
         if (snapshot.stopReason) throw new Error("This attempt already has a terminal stop reason");
         if (!input.reason.trim() || !Number.isFinite(Date.parse(input.observedAt)) || Math.abs(Date.now() - Date.parse(input.observedAt)) > 10_000) throw new Error("Recovery requires a fresh native idle observation and an inspection reason");

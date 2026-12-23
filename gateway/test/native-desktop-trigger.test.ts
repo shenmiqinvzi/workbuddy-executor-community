@@ -18,6 +18,8 @@ type Bridge = {
   createWorker(workspace:string,sessionId:string,title?:string):Promise<{sessionId:string;workspace:string}>;
   inspect(sessionId: string): Promise<{ state: string; workspace?: string; [key: string]: unknown }>;
   findWake(sessionId: string, wakeId: string): Promise<boolean>;
+  cancelAttempt(sessionId: string, wakeId: string, workspace: string, issuedAt?: string): Promise<unknown>;
+  readCancellationReceipt(sessionId: string, wakeId: string, workspace: string, issuedAt: string): { requested: boolean; sessionId: string; wakeId: string; issuedAt: string } | null;
   wakeIdle(sessionId: string, wakeId: string, prompt: string, model?:string): Promise<{ accepted: boolean; [key: string]: unknown }>;
 };
 
@@ -745,17 +747,78 @@ test('normal application restart leaves terminated sessions reusable only when n
 });
 
 
-test("native cancellation targets only the verified latest session turn",async()=>{
- const f=new NativeFixture();await f.ready;
+test("native cancellation retains only the acknowledgement for the verified latest turn",async t=>{
+ const f=await fixture(t);
  const wake="wake-run-00000000-0000-0000-0000-000000000001";
+ const issuedAt="2026-11-10T00:00:00.000Z";
  f.userEvent(wake);await new Promise(r=>setTimeout(r,0));
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,wake,f.workspace,issuedAt),null);
+ f.handler=(request)=>request.channel==="session:cancel"?{success:false}:f.defaultResponse(request);
+ await assert.rejects(()=>f.bridge.cancelAttempt(f.sessionId,wake,f.workspace,issuedAt),/cancellation rejected/);
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,wake,f.workspace,issuedAt),null);
+ const rejectedCalls=f.requests.filter(r=>r.channel==="session:cancel").length;
  f.handler=(request)=>request.channel==="session:cancel"?{success:true}:f.defaultResponse(request);
- await (f.bridge as any).cancelAttempt(f.sessionId,wake,f.workspace);
- assert.equal(JSON.stringify(f.requests.filter(r=>r.channel==="session:cancel").map(r=>r.args)),JSON.stringify([[f.sessionId]]));
- await assert.rejects(()=>(f.bridge as any).cancelAttempt(f.sessionId,wake,"/other"),/mismatch/);
+ await f.bridge.cancelAttempt(f.sessionId,wake,f.workspace,issuedAt);
+ assert.deepEqual({...f.bridge.readCancellationReceipt(f.sessionId,wake,f.workspace,issuedAt)},{requested:true,sessionId:f.sessionId,wakeId:wake,issuedAt});
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,wake,f.workspace,"2026-11-10T00:00:01.000Z"),null);
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,WAKE_B,f.workspace,issuedAt),null);
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,wake,"/other",issuedAt),null);
+ await assert.rejects(()=>f.bridge.cancelAttempt(f.sessionId,wake,"/other",issuedAt),/mismatch/);
  f.event(`session:event:${f.sessionId}`,{sessionId:f.sessionId,update:{sessionUpdate:"user_message_chunk",content:[{type:"text",text:"manual unrelated task"}]}});await new Promise(r=>setTimeout(r,0));
- await assert.rejects(()=>(f.bridge as any).cancelAttempt(f.sessionId,wake,f.workspace),/user turn changed/);
- assert.equal(f.requests.filter(r=>r.channel==="session:cancel").length,1);f.close();
+ await assert.rejects(()=>f.bridge.cancelAttempt(f.sessionId,wake,f.workspace,issuedAt),/user turn changed/);
+ assert.equal(f.bridge.readCancellationReceipt(f.sessionId,wake,f.workspace,issuedAt),null);
+ assert.deepEqual(f.requests.filter(r=>r.channel==="session:cancel").slice(rejectedCalls).map(r=>Array.from(r.args)),[[f.sessionId]]);
+});
+
+test("late cancellation response is recovered through a new observer without sending a second native request", async t => {
+  const desktop = new LifecycleFixture(t);
+  const f = await fixture(t);
+  const session = "11111111-1111-4111-8111-111111111111";
+  const issued = new Date().toISOString();
+  f.session = { id: session, sessionId: session, cwd: f.workspace };
+  const folder = path.join(desktop.dir, "projects", "test");
+  fs.mkdirSync(folder, { recursive: true });
+  const log = path.join(folder, session + ".jsonl");
+  const userMessage = (wake: string) => JSON.stringify({ type: "message", sessionId: session, role: "user", content: `[CODEX_QUEUE_WAKE ${wake}]` }) + "\n";
+  fs.writeFileSync(log, userMessage(WAKE_A));
+  f.userEvent(WAKE_A, session);
+  const pending = Promise.withResolvers<{ success: boolean }>();
+  const sent = Promise.withResolvers<void>();
+  f.handler = request => {
+    if (request.channel !== "session:cancel") return f.defaultResponse(request);
+    sent.resolve();
+    return pending.promise;
+  };
+  // Only the connection is synthetic. Exercise both the actual host expressions
+  // and renderer code, including the independent check of persisted ownership.
+  let late: Promise<unknown> | undefined;
+  function endpoint(readOnly: boolean) {
+    const client = new NativeDesktopRpcTrigger(desktop.config, 18491, false, desktop);
+    return Object.assign(client, {
+      connect: async (observe = false) => { assert.equal(observe, readOnly); },
+      evaluateConnected: async (expression: string) => {
+        if (readOnly) return f.evaluate(expression);
+        late = f.evaluate(expression);
+        await sent.promise;
+        throw Error("connection lost while waiting for cancellation");
+      },
+    }) as unknown as NativeDesktopRpcTrigger;
+  }
+  await assert.rejects(endpoint(false).cancelAttempt(session, WAKE_A, f.workspace, issued), /connection lost/);
+  const observer = endpoint(true);
+  const read = () => observer.readCancellationAcknowledgement(session, WAKE_A, f.workspace, issued);
+  assert.equal(await read(), false, "the intent alone is not a receipt");
+  pending.resolve({ success: true });
+  await late;
+  assert.equal(await read(), true);
+  assert.equal(await read(), true, "read-back must not consume the receipt");
+  assert.equal(await observer.readCancellationAcknowledgement(session, WAKE_A, "/elsewhere", issued), false);
+  assert.equal(await observer.readCancellationAcknowledgement(session, WAKE_A, f.workspace, "other"), false);
+  assert.equal(f.bridge.readCancellationReceipt(f.sessionId, WAKE_A, f.workspace, issued), null);
+  fs.appendFileSync(log, userMessage(WAKE_B));
+  assert.equal(await read(), false, "a different last persisted user turn supersedes the cached receipt");
+  assert.equal(f.requests.filter(r => r.channel === "session:cancel").length, 1);
+  assert.equal(desktop.launches.length, 0);
 });
 
 test("a desktop launch drops the CLI Electron-as-Node switch", () => {

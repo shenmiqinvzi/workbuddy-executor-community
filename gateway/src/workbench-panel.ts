@@ -95,6 +95,7 @@ export function readPanelTask(store: TaskStore, runsDir: string, taskId: string,
         // silently promoted into the stage title or a fabricated registration.
         title: contract?.title ?? null, objective: task.objective,
         blockingReason: task.blockingReason ?? null,
+        ...(projection.stopWait ? { stopWait: projection.stopWait } : {}),
         allowedChanges: contract?.scope.allowedChanges ?? null,
         model: contract && "execution" in contract ? contract.execution.modelId : contract?.model ?? null,
         report: detail && task.report ? { status: task.report.status ?? null, authentication: projection.projection.facts?.report.state ?? "unknown", text: task.report.rawText.slice(0, 64000), truncated: task.report.rawText.length > 64000 } : null,

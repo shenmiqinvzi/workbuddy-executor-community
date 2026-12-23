@@ -13,6 +13,7 @@ import { readNativeTurnFailure } from "./native-turn-failure.js";
 import {reconcileOwnedCommands} from "./command-cleanup.js";
 import { latestNativeWake } from "./native-ownership.js";
 import { sameWorkspacePath } from "./native-process.js";
+import { NATIVE_CANCELLATION_TIMEOUT_MS } from "./native-desktop-trigger.js";
 
 /** This adapter may wake the native chat; it must never execute the queue task. */
 export interface NativeObservation {
@@ -37,7 +38,8 @@ export interface NativeDesktopTrigger {
   setModel?(sessionId: string, model: string): Promise<{ sessionId: string; model: string }>;
   wakeIdle(sessionId: string, wakeId: string, prompt: string, model?:string): Promise<{ accepted: boolean; receipt?: string; error?:string }>;
   findWake?(sessionId: string, wakeId: string): Promise<boolean>;
-  cancelAttempt?(sessionId: string, wakeId: string, workspace: string): Promise<void>;
+  cancelAttempt?(sessionId: string, wakeId: string, workspace: string, issuedAt: string): Promise<void>;
+  readCancellationAcknowledgement?(sessionId: string, wakeId: string, workspace: string, issuedAt: string): Promise<boolean>;
 }
 
 export interface ServiceRegistration {
@@ -314,20 +316,34 @@ export class PersistentDesktopService {
       if (native.state === "offline" || !sameWorkspacePath(native.workspace, this.registration.workspace)) return remember(native.reason ?? "Native session unavailable or binding changed");
       if ((native.state !== "idle" || snapshot.nativeFailure) && !control.issuedAt) {
         if (!wake || !this.trigger.cancelAttempt) return remember("Native stop API or exact wake evidence unavailable");
-        control = {...control,issuedAt:new Date().toISOString(),state:"requested"};
+        const issuedAt = new Date().toISOString();
+        control = {...control,issuedAt,state:"requested"};
         queue.updateStopControl(journal.attemptId,control);
         journal.append("status", "Native cancellation issued for this task/attempt/session only.", {taskId:task.taskId,attemptId:journal.attemptId,sessionId:task.sessionId});
-        await bounded(this.trigger.cancelAttempt(task.sessionId!,wake.wakeId,this.registration.workspace),10000);
+        try {
+          await bounded(this.trigger.cancelAttempt(task.sessionId!,wake.wakeId,this.registration.workspace,issuedAt),NATIVE_CANCELLATION_TIMEOUT_MS);
+        } catch (error) {
+          control = {...control,requestError:(error instanceof Error ? error.message : String(error)).slice(0,2000)};
+          return remember(control.requestError);
+        }
         control = {...control,acknowledgedAt:new Date().toISOString()};
         queue.updateStopControl(journal.attemptId,control);
       }
-      if (snapshot.nativeFailure && !control.acknowledgedAt) return remember("Native cancellation acknowledgement is missing; the request will not be replayed");
+      // Read back the original receipt if its RPC response was lost. This path
+      // never sends another cancellation, and an acknowledgement still needs
+      // the ordinary post-cancellation native idle and command cleanup checks.
+      if (wake && control.issuedAt && !control.acknowledgedAt && this.trigger.readCancellationAcknowledgement &&
+          await bounded(this.trigger.readCancellationAcknowledgement(task.sessionId!,wake.wakeId,this.registration.workspace,control.issuedAt),7000)) {
+        control = {...control,acknowledgedAt:new Date().toISOString()};
+        queue.updateStopControl(journal.attemptId,control);
+      }
+      if ((snapshot.nativeFailure || control.issuedAt) && !control.acknowledgedAt) return remember("Native cancellation acknowledgement is missing; the request will not be replayed");
       const end = Date.now() + 3000;
       // Never count the pre-cancellation observation as post-cancellation proof.
       let observed = control.acknowledgedAt ? await this.inspectAttempt(journal) : native;
       do {
         if (observed.state === "offline" || !sameWorkspacePath(observed.workspace, this.registration.workspace)) return remember(observed.reason ?? "Native session unavailable or binding changed during stop confirmation");
-        if (snapshot.nativeFailure && observed.latestWakeId !== wake?.wakeId) return remember("Latest native turn changed or is unknown after cancellation; stop is unconfirmed");
+        if ((snapshot.nativeFailure || control.issuedAt) && (!wake || observed.latestWakeId !== wake.wakeId)) return remember("Latest native turn changed or is unknown after cancellation; stop is unconfirmed");
         if (observed.state === "idle") {
           const cleanup=reconcileOwnedCommands(path.join(journal.dir,"commands"));
           if(cleanup.recovered.length)journal.append("status","Interrupted command supervisors are absent; Windows Job handle closure proves cleanup. Exit codes remain unknown (125), never passing validations.",{recoveredCommands:cleanup.recovered,sessionId:task.sessionId});
