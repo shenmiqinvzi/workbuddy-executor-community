@@ -70,22 +70,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package the desktop shell
         run: |
-          node scripts/package-desktop.mjs "$env:RUNNER_TEMP\pair\desktop"
+          node scripts/package-desktop.mjs "$env:RUNNER_TEMP\pair"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prove both archives come from one tree
         run: |
-          $gateway = Join-Path "$env:RUNNER_TEMP\pair" 'codex-workbuddy-gateway-v0.7.1.zip'
-          $desktop = Join-Path "$env:RUNNER_TEMP\pair\desktop" 'workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip'
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $assembly = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path 'desktop/app/WorkBuddy.Workbench.dll').Path)
+          if ($assembly.Version.ToString(3) -ne $version) { throw 'Desktop assembly and gateway versions differ' }
+          $gateway = Join-Path "$env:RUNNER_TEMP\pair" "codex-workbuddy-gateway-v$version.zip"
+          $desktop = Join-Path "$env:RUNNER_TEMP\pair" "workbuddy-desktop-v$version-desktop-preview.zip"
           node scripts/verify-pairing.mjs $gateway $desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash $gateway -Algorithm SHA256).Hash.ToLower()
           node scripts/candidate-installation.mjs check --package $gateway --expect-sha256 $hash
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload both archives for inspection
+      - name: Upload the verified gateway, desktop, skills and checksums
         uses: actions/upload-artifact@v4
         with:
           name: paired-release
           path: |
-            ${{ runner.temp }}/pair/codex-workbuddy-gateway-v0.7.1.zip
-            ${{ runner.temp }}/pair/desktop/workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip
+            ${{ runner.temp }}/pair/*.zip
+            ${{ runner.temp }}/pair/*.zip.sha256
           if-no-files-found: error

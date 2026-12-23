@@ -1,0 +1,56 @@
+name: Publish verified release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+concurrency: publish-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Only download a main push's artifact. No checkout or execution of the
+      # tagged code in this write-enabled job, and no rebuild after testing.
+      - name: Require four green checks on the exact main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          for workflow in forward-gate windows-gateway posix-bridge release-pairing; do
+            run=$(gh api "repos/$GH_REPO/actions/workflows/$workflow.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" \
+              --jq '.workflow_runs[0] | select(.conclusion == "success") | .id')
+            [[ "$run" =~ ^[0-9]+$ ]] || { echo "::error::$workflow has not passed on main"; exit 1; }
+            echo "$workflow passed in run $run"
+            if [[ "$workflow" == release-pairing ]]; then
+              gh run download "$run" --name paired-release --dir assets
+            fi
+          done
+          gh api "repos/$GH_REPO/contents/docs/releases/$GITHUB_REF_NAME.md?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > notes.md
+          test -s notes.md
+      - name: Verify and publish only the four approved archives and their checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd assets
+          tag="$GITHUB_REF_NAME"
+          files=()
+          for zip in "codex-workbuddy-gateway-$tag.zip" "workbuddy-desktop-$tag-desktop-preview.zip" \
+                     "workbuddy-executor-$tag.zip" "deepseek-executor-$tag.zip"; do
+            [[ -s "$zip" && -s "$zip.sha256" ]]
+            [[ "$(sha256sum "$zip")" == "$(cat "$zip.sha256")" ]]
+            unzip -tq "$zip"
+            files+=("$zip" "$zip.sha256")
+          done
+          gh release create "$tag" --verify-tag --latest --title "WorkBuddy Executor $tag" \
+            --notes-file ../notes.md "${files[@]}"

@@ -1,5 +1,7 @@
 # Windows 社区版安装
 
+[下载 v0.7.2 与查看校验文件](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.7.2)。桌面预览包已含网关，解包后请先阅读 PREVIEW-START-HERE.md。只需要 MCP 服务时可选独立网关包。升级前请关闭活动任务，备份配置和任务库，保留原安装目录以便回退。
+
 ## 首次安装和升级后的版本核对
 
 在目标网关目录运行以下只读检查。检查不会派工或更改安装。输出包含本机路径，分享前请隐去私人目录。
@@ -89,8 +91,8 @@ node scripts/setup.mjs install --apply --workbuddy-app "D:/Apps/WorkBuddy/WorkBu
 完整发布 ZIP 可以先用只读工具核对，再决定是否解压到目标目录：
 
 ```powershell
-node scripts/candidate-installation.mjs check --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --expect-sha256 "<公布的 SHA256>"
-node scripts/candidate-installation.mjs preview --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --install-root "D:/Apps/workbuddy-gateway" --codex-home "D:/codex-home"
+node scripts/candidate-installation.mjs check --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --expect-sha256 "<公布的 SHA256>"
+node scripts/candidate-installation.mjs preview --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --install-root "D:/Apps/workbuddy-gateway" --codex-home "D:/codex-home"
 ```
 
 `check` 逐条核对包内 `RELEASE_MANIFEST.json` 的记录（路径边界、字节数、哈希），并拒绝清单外的多余文件；`preview` 只比较目标目录，列出将新建、变更、保持不变和被阻挡的文件，以及依赖条件、备份与回退步骤。两者都不写 .env、技能、任务库或安装目录。`preview` 不接受缺失的目标路径：没有显式 `--install-root` 与 `--codex-home` 就报错，不会回落到真实安装目录或用户目录。
@@ -98,7 +100,7 @@ node scripts/candidate-installation.mjs preview --package "D:/pkg/codex-workbudd
 若只想在一台机器上完整走一遍安装、重复安装、升级与卸载，而不触碰真实安装：
 
 ```powershell
-node scripts/candidate-installation.mjs drill --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --drill-root "D:/drills/candidate-20261105"
+node scripts/candidate-installation.mjs drill --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --drill-root "D:/drills/candidate-20261105"
 ```
 
 `drill` 只写入你给出的演练目录（安装目录、假 `CODEX_HOME`、合成桌面配置都建在该目录下），先输出计划；加 `--apply` 才执行 install、重复 install 与 uninstall。这是隔离演练，不是真实安装，也不代表跨机器验收。
@@ -108,7 +110,7 @@ node scripts/candidate-installation.mjs drill --package "D:/pkg/codex-workbuddy-
 发布 ZIP 只含网关程序和技能文件，不含 Node.js、.NET Desktop Runtime、WebView2 Runtime，也不含 WorkBuddy 本身。解压后可以先只读确认这台机器是否具备运行条件：
 
 ```powershell
-node scripts/candidate-installation.mjs dependencies --install-root "D:/Apps/workbuddy-gateway" --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --workbuddy-app "D:/Apps/WorkBuddy/WorkBuddyAI.exe" --workbuddy-config "D:/My WorkBuddy Data"
+node scripts/candidate-installation.mjs dependencies --install-root "D:/Apps/workbuddy-gateway" --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --workbuddy-app "D:/Apps/WorkBuddy/WorkBuddyAI.exe" --workbuddy-config "D:/My WorkBuddy Data"
 ```
 
 报告逐项给出 observed 与 expected：Node 版本、Windows 平台、x64 架构、网关构建、生产依赖（按 `package-lock.json` 声明版本比对，比较实际安装的包）、桌面壳、.NET Desktop Runtime、WebView2 Runtime、WorkBuddy 可执行文件与数据目录、代码签名状态。诊断只读，不联网、不安装、不写 .env、不启动 WorkBuddy；存在阻塞项时退出码为 1。它不会替使用者猜测 WorkBuddy 位置：未给出 `--workbuddy-app` / `--workbuddy-config` 时如实报告 missing，而不是把探测到的候选当成已确认。
@@ -118,7 +120,7 @@ node scripts/candidate-installation.mjs dependencies --install-root "D:/Apps/wor
 已安装目录是否与某个发布包同版本，可用 `version-check` 只读比对（逐文件字节数与哈希）：
 
 ```powershell
-node scripts/candidate-installation.mjs version-check --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --install-root "D:/Apps/workbuddy-gateway"
+node scripts/candidate-installation.mjs version-check --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --install-root "D:/Apps/workbuddy-gateway"
 ```
 
 `matches=true` 只说明磁盘上的托管文件与该包一致，不代表任务已执行、原生登录就绪或部署验收完成。
@@ -221,7 +223,7 @@ node scripts/doctor.mjs
 升级前可以先在隔离目录把整条链路走一遍，不触碰真实安装：
 
 ```powershell
-node scripts/candidate-installation.mjs upgrade-drill --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --drill-root "D:/drills/upgrade-20261105" --apply
+node scripts/candidate-installation.mjs upgrade-drill --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --drill-root "D:/drills/upgrade-20261105" --apply
 ```
 
 `upgrade-drill` 在演练目录里合成上一版与这一版的发行包，依次执行 install → 重复 install（应保持不变）→ 再用 install 覆盖（应被拒绝并提示用 upgrade）→ upgrade --apply → 改动托管文件（应报本地改动并拒绝）→ 还原 → 回退规划与执行 → 卸载，并复验缺构建、常驻服务、活动任务、停止不明、截断包与摘要不符等负向路径。它是合成夹具上的演练，不是真实升级，也不代表跨机器验收。
@@ -229,7 +231,7 @@ node scripts/candidate-installation.mjs upgrade-drill --package "D:/pkg/codex-wo
 回退需要明确指出目标版本，先只读生成差异计划：
 
 ```powershell
-node scripts/candidate-installation.mjs rollback-plan --package "D:/pkg/codex-workbuddy-gateway-v0.7.1.zip" --to "D:/pkg/codex-workbuddy-gateway-v0.6.0.zip" --install-root "D:/Apps/workbuddy-gateway" --codex-home "D:/codex-home" --report "D:/reports/rollback-plan.json"
+node scripts/candidate-installation.mjs rollback-plan --package "D:/pkg/codex-workbuddy-gateway-v0.7.2.zip" --to "D:/pkg/codex-workbuddy-gateway-v0.6.0.zip" --install-root "D:/Apps/workbuddy-gateway" --codex-home "D:/codex-home" --report "D:/reports/rollback-plan.json"
 ```
 
 计划列出将被替换、新建、删除、保留与阻挡的文件（含当前和目标哈希）、运行目标（哪些进程需要重启、正在运行的进程不会自动换版本）、配置影响、执行步骤和失败补救顺序。存在本地改动、路径异常或目标包未通过核对时 `safeToApply=false` 且退出码为 1，计划不写盘。

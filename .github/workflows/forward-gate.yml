@@ -96,7 +96,8 @@ jobs:
         run: |
           node scripts/package.mjs "$env:RUNNER_TEMP\forward-candidate"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $zip = Join-Path "$env:RUNNER_TEMP\forward-candidate" 'codex-workbuddy-gateway-v0.7.1.zip'
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $zip = Join-Path "$env:RUNNER_TEMP\forward-candidate" "codex-workbuddy-gateway-v$version.zip"
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "candidate sha256: $hash"
           node scripts/candidate-installation.mjs check --package $zip --expect-sha256 $hash

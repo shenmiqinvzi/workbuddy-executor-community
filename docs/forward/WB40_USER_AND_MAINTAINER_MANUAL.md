@@ -21,10 +21,11 @@
 
 ```powershell
 # 1) 校验完整性（每个 zip 旁有 .sha256）
-Get-FileHash .\codex-workbuddy-gateway-v0.7.1.zip -Algorithm SHA256
+Get-FileHash .\codex-workbuddy-gateway-v0.7.2.zip -Algorithm SHA256
 # 2) 解包
-tar -xf .\codex-workbuddy-gateway-v0.7.1.zip -C <安装根>
-cd <安装根>\codex-workbuddy-gateway-v0.7.1\gateway
+tar -xf .\codex-workbuddy-gateway-v0.7.2.zip
+cd .\codex-workbuddy-gateway-v0.7.2
+node scripts/verify-release.mjs
 # 3) 按锁文件装运行时依赖（只装生产依赖，8462ms / 本机实测）
 node scripts/bootstrap.mjs --install-root . --apply
 # 4) 首次诊断
@@ -41,21 +42,20 @@ npm run build
 node scripts/bootstrap.mjs --install-root . --apply
 ```
 
-**安装前先验包（不落地）**
+**安装前先验包**　如已检出源码，在源码的 gateway 目录使用下面的命令。把路径换成已下载的文件位置，将摘要换成同名 .sha256 文件中的值。
 
 ```powershell
 node scripts/candidate-installation.mjs check `
-  --package .\codex-workbuddy-gateway-v0.7.1.zip `
-  --expect-sha256 3897d4e2163bf3abbf6b6e1209d44eda34fd73e5890fbc23b0d6416174849a0d
-# → ok: true, 782 files, problems: []
+  --package .\codex-workbuddy-gateway-v0.7.2.zip `
+  --expect-sha256 "<本版 SHA256>"
 ```
 
-**配对包要成对使用**：桌面外壳与网关来自同一候选，共用 782 个文件逐字节相同。
+**核对配对包**　桌面预览包已含网关，可以单独使用。维护者可在源码目录运行以下命令，核对两包的共享文件及校验值。
 
 ```powershell
-node scripts/verify-pairing.mjs .\codex-workbuddy-gateway-v0.7.1.zip `
-  .\desktop\workbuddy-desktop-v0.7.1-t7d-desktop-preview.zip
-# → ok: true, shared: 782, mismatched: 0
+node scripts/verify-pairing.mjs .\codex-workbuddy-gateway-v0.7.2.zip `
+  .\workbuddy-desktop-v0.7.2-desktop-preview.zip
+# 预期 ok 为 true，mismatched 为空
 ```
 
 ## 3. 首次运行

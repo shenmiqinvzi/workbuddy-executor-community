@@ -20,7 +20,8 @@ const parameters = JSON.parse(argument.startsWith("@") ? fs.readFileSync(argumen
 const parsedTimeout = Number.parseInt(process.env.WORKBUDDY_MCP_CLIENT_TIMEOUT_MS ?? "", 10);
 const clientTimeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 900_000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const client = new Client({ name: "workbuddy-local-client", version: "0.7.1" });
+const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const client = new Client({ name: "workbuddy-local-client", version });
 // The POSIX launcher and the Node entry both load this installation's .env and
 // keep its queue/Node configuration; Windows cannot run the sh launcher.
 const launch = process.platform === "win32"

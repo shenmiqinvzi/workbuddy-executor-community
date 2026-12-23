@@ -6,6 +6,8 @@
 
 项目正在整理开放协作入口；统一开源许可证尚待明确，来源与授权事实见 [授权和许可说明](AUTHORIZATION.md)。本仓库是面向社区的公开版本。
 
+> [下载 v0.7.2](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.7.2) · [更新内容与选包说明](docs/releases/v0.7.2.md)
+>
 > Windows 用户可按[上手指引](docs/ONBOARDING.md)从源码启动只读工作台。部署网关 ZIP、连接 Codex MCP 或运行桌面窗口请看 [Windows 安装手册](gateway/docs/INSTALL_WINDOWS.md)。
 
 ## 当前状态（唯一现状入口）
@@ -34,7 +36,8 @@
 - 自动模式只有 `per_task_confirmed` 一层生效；`preauthorized_policy` 仍是提案，启用需用户明确调整规则（见 ADR-01）。
 - 费用未知一律保持 `unknown`，不补 0、不把估算当硬上限；每个新任务仍需用户实际选择执行器/来源/模型/档位。
 - 停止只认原生停止证据；报告收到、超时、页面空闲都不等于已停止。
-- 证据按维度记录，结论只跟随证据：`installed`（多轮安装，以及 drill root 内的升级/回退/卸载演练）、`live`（本轮在 `7d147b2` 构建的 `install-wb41p` 上与真实桌面复核：DSH `fc13b-dsh-calc-001` attempt 1 `accepted`；WorkBuddy `fc13b-wb-calc-003` attempt 1 `needs_review` → 同任务返工 attempt 2 `needs_review` → 独立检查 → `accepted`，两者都有 `task_closed`）、`window`（真实窗口渲染，本机确认窗口完成派工并走到 `accepted`）。`ci` 维度只保留历史记录（`626de4a` 上的 `Forward gate` 与 `Release pairing`），那是当时的 commit，不代表当前工作树；本轮以本机全量 `1618 tests / 1606 pass / 0 fail / 12 skipped` 与 `tsc --noEmit` 代替，不声称 GitHub 流水线已跑。**已知限制**：本 Harness 版本只在打开模型的那个请求发 `request/header`，返工轮没有请求级模型证据，因此 DSH 返工停在不被认证的 `blocked`（不伪造认证）；WorkBuddy 返工正常。`second_machine` 与 `release` 仍缺。验收矩阵按实际维度记 `blocked`/`unknown`/`partial`。
+- Windows 单机已验证 WorkBuddy 取消后重新派工、双端代码修改和同任务返工。DSH 每轮仍需独立的请求级模型证据。缺少证据的轮次会保持阻塞，旧版 Harness 的历史结果仍保留在[验收矩阵](docs/forward/ACCEPTANCE_MATRIX.md)。第二台 Windows 电脑验证由 [Issue #3](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3) 跟踪。
+- [GitHub Actions](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions) 按提交记录全量检查、网关测试、POSIX 桥接测试和配对包校验。
 - 配对包未做代码签名，Windows 会提示未签名；签名与第三方声明见 [WB41](docs/forward/WB41_LICENSES_AND_SIGNING.md)。
 
 常见错误与具体操作：

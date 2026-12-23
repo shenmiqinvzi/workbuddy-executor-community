@@ -1,6 +1,6 @@
 {
   "name": "codex-workbuddy-gateway",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Local Agent Hub with HTTP, MCP, SDK, CLI and a workbench; WorkBuddy executor and existing Harness bridge.",
   "type": "module",

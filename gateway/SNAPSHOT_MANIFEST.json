@@ -230,12 +230,12 @@
     },
     {
       "path": "desktop/WorkBuddy.Workbench.csproj",
-      "sha256": "e93ac74aa11033993cb6421871b9f07980528932f00df9ae297b9c74e4ef7948",
+      "sha256": "b0bd197dbd8932b4c92d63574a7885708f2e54ebbf1db0f91c270c8df47b4889",
       "bytes": 1203
     },
     {
       "path": "desktop/app.manifest",
-      "sha256": "793ed925584c374e27db2e760589eecec4e150e08713fd2b13dea0b3a7d09d24",
+      "sha256": "21803c113e3aca5fa244a3c062a43fa0ce3a7f1cdcb6faabcd179a9ed2d1f835",
       "bytes": 760
     },
     {
@@ -295,8 +295,8 @@
     },
     {
       "path": "docs/INSTALL_WINDOWS.md",
-      "sha256": "9b6ec33e89223997a13e098b30326dc795171c5f0615115c699539e93ad2c8bb",
-      "bytes": 23454
+      "sha256": "d21463bf55afc538e415011c63c9d0578b1f8e7c8f3fa53c44bd34202853d4dd",
+      "bytes": 23797
     },
     {
       "path": "docs/OPERATION_RECOVERY.md",
@@ -385,12 +385,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "1822cffb4422a5dc53d796d4f47c6e4d54c43f5d54a021c09bea38401940e6da",
+      "sha256": "c3ba74bb2b07e5e371c3d38260716d7a451eb6db69ad560e2a9496d2e42e9202",
       "bytes": 60704
     },
     {
       "path": "package.json",
-      "sha256": "e53a1443ad5fd45c3da043a382ce65ce795e8f0264edd10f61b0f2031a74c9e1",
+      "sha256": "9574d83de5d629690569f00e02cf0458393c20b71b1c90bb2328f6e6d56260a8",
       "bytes": 2289
     },
     {
@@ -505,8 +505,8 @@
     },
     {
       "path": "scripts/package-desktop.mjs",
-      "sha256": "60380fa6ae686b18c495e3d731f64c60b918da06449b28361b821c55a1974e38",
-      "bytes": 7324
+      "sha256": "bfc2546c2e2e3badb902f040a4e539d3fbb20f84f23b9d6b1add8d8f30b66ad4",
+      "bytes": 7424
     },
     {
       "path": "scripts/package.mjs",
@@ -610,8 +610,8 @@
     },
     {
       "path": "scripts/workbuddy-call.mjs",
-      "sha256": "6b5bb2bf20dab0cebc7553b7587cd39c539a926231686623c7685cf54d2f7f06",
-      "bytes": 3431
+      "sha256": "6e6588e8c70ae2e9aff8af6e24a3a8f03193cc9579561ff6f15ebc013dba75f4",
+      "bytes": 3512
     },
     {
       "path": "scripts/workbuddy-inspect.mjs",
