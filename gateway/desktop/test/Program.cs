@@ -100,6 +100,28 @@ foreach (var invalid in new object[] {
     new { reference.taskId, reference.action, previewId = "short" } })
     Reject(() => DesktopControlPolicy.Decode(WorktreeBody(invalid)), "worktree command rejects unverified parameters");
 Reject(() => DesktopControlPolicy.Decode(WorktreeBody(reference).Replace("\"adopt\"", "\"adopt\",\"action\":\"discard\"")), "duplicate decisions are refused");
+var selection = new { workspace = @"C:\项目 1", catalogId = "cat-" + new string('a', 40), modelKey = new string('b', 64) };
+var isolate = DesktopControlPolicy.Decode(WorktreeBody(selection, "isolate"));
+Check(isolate.Action == "isolate", "only an explicit project and model selection can request an isolation dialog");
+foreach (var method in new[] { "isolate_review", "isolate_commit" })
+    Reject(() => DesktopControlPolicy.Decode(WorktreeBody(selection, method)), "page cannot invoke private method " + method);
+foreach (var invalid in new object[] {
+    selection with { workspace = "relative" }, selection with { workspace = "C:/invalid\npath" },
+    selection with { catalogId = " " }, selection with { modelKey = "" },
+    new { selection.workspace, selection.catalogId },
+    new { selection.workspace, selection.catalogId, selection.modelKey, sessionId = "existing" },
+    new { selection.workspace, selection.catalogId, selection.modelKey, taskId = "already-used" },
+    new { selection.workspace, selection.catalogId, selection.modelKey, confirmationId = Guid.NewGuid() } })
+    Reject(() => DesktopControlPolicy.Decode(WorktreeBody(invalid, "isolate")), "isolation rejects missing selection, invalid path and injected fields");
+var targetDirectory = new { realPath = @"C:\synthetic\wb-tree-test" };
+var isolation = new { source = selection.workspace, @base = new string('c', 40) };
+var isolatedSummary = DesktopDispatchConfirmation.WorkspaceSummary(JsonSerializer.SerializeToElement(new { workspace = targetDirectory, isolation }));
+Check(isolatedSummary.Contains(isolation.source) && isolatedSummary.Contains(isolation.@base)
+    && isolatedSummary.Contains(targetDirectory.realPath) && isolatedSummary.Contains("单独采纳"), "dispatch confirmation names the original project, full commit and isolated target");
+Check(DesktopDispatchConfirmation.WorkspaceSummary(JsonSerializer.SerializeToElement(new { workspace = new { realPath = selection.workspace } }))
+    == "项目\r\n" + selection.workspace, "direct dispatch retains its project label");
+Reject(() => DesktopDispatchConfirmation.WorkspaceSummary(JsonSerializer.SerializeToElement(new { workspace = targetDirectory, isolation = isolation with { @base = "stale" } })),
+    "invalid isolation metadata never turns into direct dispatch");
 Check(DesktopControlPolicy.Decode("{\"action\":\"dispatch\",\"parameters\":{\"draftId\":\"11111111-1111-1111-1111-111111111111\",\"digest\":\""+new string('a',64)+"\"}}").Action=="dispatch", "page dispatch references an immutable draft only");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_catalog\",\"parameters\":{\"includeArchived\":true}}").Action=="productivity_catalog", "template catalog accepts an archived switch");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_catalog\",\"parameters\":{\"includeArchived\":\"yes\"}}"), "template catalog refuses a loose archived switch");
@@ -329,7 +351,7 @@ try
     if (!sta.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("Text control did not respond.");
     if (textFailure is not null) throw textFailure;
 
-    var fields = DesktopControlPolicy.Decode(WorktreeBody(reference)).Parameters;
+    var fields = DesktopControlPolicy.Decode(WorktreeBody(reference));
     var identity = new {
         action = "worktree", confirmationId = Guid.NewGuid().ToString("D"), subject = "adopt:" + reference.taskId,
         reference.taskId, revision = previewId, digest = new string('e', 64), consumedAt = (string?)null,
@@ -373,6 +395,49 @@ try
     var worktreeAudit = File.ReadAllText(controller.AuditPath);
     Check(worktreeAudit.Contains("worktree_adopt") && !worktreeAudit.Contains("fixture-only") && !worktreeAudit.Contains(new string('x', 80)),
         "worktree audit contains the choice and identity without review text");
+
+    async Task Prepare(bool consent, bool connected = true, bool switched = false, bool stale = false, bool mismatched = false)
+    {
+        trace.Clear();
+        const string statement = "isolation-fixture-only · 仅创建隔离目录和 DSH 空会话，尚未派工。";
+        var issued = identity with {
+            action = "isolate", confirmationId = Guid.NewGuid().ToString("D"), taskId = "desktop-new",
+            subject = mismatched ? "another-task" : "desktop-new", revision = stale ? "previous-catalog" : selection.catalogId,
+        };
+        Task<JsonElement> Send(string method, JsonElement body)
+        {
+            trace.Add(method);
+            if (method == "isolate_review")
+            {
+                Check(JsonElement.DeepEquals(body, isolate.Parameters), "review receives exactly the selected model and project");
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = issued, text = statement }));
+            }
+            Check(method == "isolate_commit" && body.EnumerateObject().Count() == 1 &&
+                body.GetProperty("confirmationId").GetString() == issued.confirmationId, "creation commits with the issued ticket alone");
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { issued.taskId, workspace = targetDirectory.realPath }));
+        }
+        var result = await DesktopWorktreeConfirmation.RunAsync(isolate, Send, () => connected,
+            (verified, text) => controller.Ask(null!, verified, _ =>
+            {
+                trace.Add("asked");
+                Check(verified.WindowKind == "isolate" && verified.TaskId == issued.taskId && text == statement,
+                    "creation has its own native consent and complete server text");
+                if (switched) connected = false;
+                return new DialogAnswer(consent, false, consent, false, consent, consent ? "Confirmed" : "UserClosing");
+            }));
+        Check(result.GetProperty("taskId").GetString() == issued.taskId && !result.TryGetProperty("confirmationId", out _),
+            "only the created directory receipt reaches the composer");
+    }
+    await StopBeforeCommit(Prepare(true, connected: false), "WORKTREE_UNAVAILABLE");
+    await StopBeforeCommit(Prepare(true, stale: true), "WORKTREE_STALE", "isolate_review");
+    await StopBeforeCommit(Prepare(true, mismatched: true), "WORKTREE_STALE", "isolate_review");
+    await StopBeforeCommit(Prepare(false), "CONFIRMATION_CANCELLED", "isolate_review", "asked");
+    await StopBeforeCommit(Prepare(true, switched: true), "WORKTREE_UNAVAILABLE", "isolate_review", "asked");
+    await Prepare(true);
+    Check(trace.SequenceEqual(["isolate_review", "asked", "isolate_commit"]), "creating an isolated directory never dispatches");
+    var isolatedAudit = File.ReadAllText(controller.AuditPath);
+    Check(isolatedAudit.Contains("\"action\":\"isolate\"") && !isolatedAudit.Contains("isolation-fixture-only")
+        && !isolatedAudit.Contains(selection.modelKey), "creation audit excludes confirmation text and catalog selection");
 }
 finally
 {

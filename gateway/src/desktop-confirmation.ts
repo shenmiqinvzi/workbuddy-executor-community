@@ -12,7 +12,7 @@ import { AdmissionError } from "./collaboration.js";
  * was shown, which window it belonged to and whether it was spent, so the action
  * chain can be reconstructed without trusting the caller.
  */
-export type ConfirmationAction = "dispatch" | "control" | "worktree";
+export type ConfirmationAction = "dispatch" | "control" | "worktree" | "isolate";
 
 export interface DesktopConfirmation {
   confirmationId: string;

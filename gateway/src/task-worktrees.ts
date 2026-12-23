@@ -7,6 +7,12 @@ import { applyTree, createTree, digest, inspectTree, refuse, removeTree, reposit
 type Decision = "adopt" | "discard";
 type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
+export function loadTreeBinding(row: Row): TreeBinding {
+  if (!row.binding || row.checksum !== digest([row.task_id, row.binding])) refuse("WORKTREE_IDENTITY", "Missing or corrupt isolated workspace binding.");
+  const binding = JSON.parse(row.binding) as TreeBinding;
+  if (binding.repo.root !== row.source || binding.workspace !== row.workspace) refuse("WORKTREE_IDENTITY", "Workspace binding does not match.");
+  return binding;
+}
 const same = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 const within = (root: string, target: string) => {
   const relative = path.relative(root, target);
@@ -27,10 +33,7 @@ export class TaskWorktrees {
     return this.store.database.prepare("SELECT * FROM task_worktrees WHERE task_id=?").get(id) as Row | undefined;
   }
   private load(row: Row): TreeBinding {
-    if (!row.binding || row.checksum !== digest([row.task_id, row.binding])) refuse("WORKTREE_IDENTITY", "Missing or corrupt isolated workspace binding.");
-    const binding = JSON.parse(row.binding) as TreeBinding;
-    if (binding.repo.root !== row.source || binding.workspace !== row.workspace) refuse("WORKTREE_IDENTITY", "Workspace binding does not match.");
-    return binding;
+    return loadTreeBinding(row);
   }
   private describe(row: Row) {
     return { taskId: row.task_id, source: row.source, workspace: row.workspace, stage: row.stage,
@@ -104,8 +107,10 @@ export class TaskWorktrees {
     }
   }
 
-  prepare(taskId: string, directory: string) {
+  prepare(taskId: string, directory: string, expectedRepoDigest?: string) {
     const repo = repository(directory);
+    if (expectedRepoDigest && expectedRepoDigest !== digest(repo))
+      refuse("WORKTREE_STALE", "原项目或基线已改变，请重新核对。");
     const existing = this.find(taskId);
     if (existing) {
       if (!same(repo.root, existing.source)) refuse("WORKTREE_BINDING", "Task ID belongs to another repository.");

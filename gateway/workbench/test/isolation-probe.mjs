@@ -66,6 +66,7 @@ async function simulateCommand(request, response, data, json) {
   for await (const chunk of request) text += chunk;
   const body = JSON.parse(text);
   data.writes.push(body);
+  if (data.command) return json(await data.command(body));
   const { taskId, action } = body.parameters ?? {};
   if (body.action !== 'worktree' || !data.rows.has(taskId)) return json({ ok: false }, 400);
   if (data.reply === 'cancel')
@@ -357,39 +358,45 @@ async function exerciseDecisions({ click, wait, evaluate, row, content, screensh
   await click('#tree-close');
 }
 
-const executable = process.env.WORKBUDDY_PAGE_PROBE_BROWSER ||
-  ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(file => fs.existsSync(file));
-if (!executable || !fs.existsSync(executable)) throw new Error('请用 WORKBUDDY_PAGE_PROBE_BROWSER 指定 Chromium 程序');
-const index = process.argv.indexOf('--out');
-const out = index > 0 ? path.resolve(process.argv[index + 1]) : fs.mkdtempSync(path.join(os.tmpdir(), 'wb-isolation-shots-'));
-fs.mkdirSync(out, { recursive: true });
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-isolation-browser-'));
-const child = spawn(executable, ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
-  '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
-let browser;
-const widths = [1280, 390, 320];
-try {
-  browser = await connect(profile, child);
-  for (const desktop of [false, true]) for (const width of widths) {
-    const data = ledger(desktop);
-    const server = await serve(data);
-    try {
-      await exercise(browser, `http://127.0.0.1:${server.address().port}/workbench/`, data, out, width);
-    } finally {
-      server.close();
-      server.closeAllConnections();
+export async function runProbe(modes, setup, exerciseScenario) {
+  const executable = process.env.WORKBUDDY_PAGE_PROBE_BROWSER ||
+    ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(file => fs.existsSync(file));
+  if (!executable || !fs.existsSync(executable)) throw new Error('请用 WORKBUDDY_PAGE_PROBE_BROWSER 指定 Chromium 程序');
+  const index = process.argv.indexOf('--out');
+  const out = index > 0 ? path.resolve(process.argv[index + 1]) : fs.mkdtempSync(path.join(os.tmpdir(), 'wb-isolation-shots-'));
+  fs.mkdirSync(out, { recursive: true });
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-isolation-browser-'));
+  const child = spawn(executable, ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  let browser;
+  const widths = [1280, 390, 320];
+  try {
+    browser = await connect(profile, child);
+    browser.wait = expression => until(() => browser.evaluate(expression), expression);
+    for (const mode of modes) for (const width of widths) {
+      const data = setup(mode);
+      const server = await serve(data);
+      try {
+        await exerciseScenario(browser, `http://127.0.0.1:${server.address().port}/workbench/`, data, out, width);
+      } finally {
+        server.close();
+        server.closeAllConnections();
+      }
     }
+    console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium', modes }));
+  } catch (error) {
+    if (browser) console.error(out, await browser.evaluate('document.body.innerText.slice(-480)').catch(() => ''));
+    throw error;
+  } finally {
+    browser?.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
-  console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium', modes: ['read-only', 'mock desktop'] }));
-} catch (error) {
-  if (browser) console.error(out, await browser.evaluate('document.body.innerText.slice(-480)').catch(() => ''));
-  throw error;
-} finally {
-  browser?.close();
-  if (child.exitCode === null && child.signalCode === null) {
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-  }
-  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
 }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
+  await runProbe(['read-only', 'mock desktop'], mode => ledger(mode === 'mock desktop'), exercise);

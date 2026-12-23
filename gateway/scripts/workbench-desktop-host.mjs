@@ -23,6 +23,7 @@ import { runsDirectory } from '../dist/run-journal.js';
 import { loadDotEnv } from '../dist/env.js';
 import { createDesktopDispatchSession, desktopJournal } from '../dist/desktop-dispatch-runtime.js';
 import { createDesktopControlSession } from '../dist/desktop-control-runtime.js';
+import { DesktopIsolationSession } from '../dist/desktop-isolation.js';
 import { DesktopWorktreeSession } from '../dist/desktop-worktrees.js';
 import { installDesktopCommands } from './workbench-desktop-commands.mjs';
 import { statisticsSources } from '../dist/statistics-http.js';
@@ -105,7 +106,9 @@ const declarations = Object.freeze({
 const productivityCommands = Object.freeze({
     run: (method, parameters) => Promise.resolve(runProductivityCommand(productivity.commands, method, parameters)),
 });
-installDesktopCommands(createDesktopDispatchSession(config),process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees);
+const dispatch = createDesktopDispatchSession(config);
+const isolation = new DesktopIsolationSession(config, dispatch);
+installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation);
 // Notification episodes are polled on a timer, never pushed by the page: the
 // centre reads saved events, dedupes by event identity and throttles per reason.
 // A failed poll leaves the ledger untouched and is retried on the next tick.

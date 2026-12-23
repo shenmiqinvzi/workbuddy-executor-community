@@ -94,7 +94,7 @@ async function fixture() {
   for (const name of ["installation-dependencies", "installation-rollback"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"], ["dist", "d.ts"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
   for (const name of ["automation", "automation-http", "automation-cli"]) for (const [prefix, suffix] of [["src", "ts"], ["dist", "js"]]) files[`${prefix}/${name}.${suffix}`] = "export {};\n";
   for (const name of ["dsh-bindings", "dsh-client", "dsh-coordinator", "dsh-runtime", "dsh-rate-verifier", "dsh-inspect", "plan"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
-  for (const name of ["desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
+  for (const name of ["desktop-isolation-checks", "desktop-isolation", "desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"]) { files[`src/${name}.ts`] = "export {};\n"; files[`dist/${name}.js`] = "export {};\n"; files[`dist/${name}.d.ts`] = "export {};\n"; }
   for (const name of ["contracts", "store", "workbuddy", "engine", "http", "client", "ui", "cli", "mcp"]) {
     files[`src/platform/${name}.ts`] = "export {};\n";
     files[`dist/platform/${name}.js`] = "export {};\n";

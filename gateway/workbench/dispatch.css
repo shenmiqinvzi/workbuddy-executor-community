@@ -1,3 +1,7 @@
+#isolation-controls[hidden], #prepare-isolation[hidden], #isolation-guide[hidden] { display: none }
+#isolation-controls { display: grid; gap: 8px; justify-items: start; margin: 10px 0; overflow-wrap: anywhere }
+#isolation-status, #isolation-status dd { min-width: 0; overflow-wrap: anywhere }
+#isolation-status .dispatch-facts { margin: 0 0 8px }
 .dispatch-workflow[hidden] {display:none}
 .sheet.composing > :not(.page-heading):not(.dispatch-workflow) {display:none}
 .dispatch-workflow {padding-top:20px;border-top:1px solid var(--border)}

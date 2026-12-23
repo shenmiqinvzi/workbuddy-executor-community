@@ -39,7 +39,7 @@ REQUIRED_FILES.push("scripts/candidate-installation.mjs", "scripts/delivery-base
 // create it on a first install has to travel with the release.
 REQUIRED_FILES.push("scripts/init-state.mjs");
 REQUIRED_FILES.push(...["installation-readiness", "installation-dependencies", "installation-rollback"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]));
-REQUIRED_FILES.push(...["desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]));
+REQUIRED_FILES.push(...["desktop-isolation-checks", "desktop-isolation", "desktop-worktrees", "desktop-dispatch", "desktop-dispatch-journal", "desktop-dispatch-runtime", "desktop-control", "desktop-control-journal", "desktop-control-runtime"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]));
 REQUIRED_FILES.push(...["workbench-assets", "workbench-panel"].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`]));
 // L07: the automation policy, its decisions and the local CLI are the only write seam for automatic
 // dispatch. The CLI is reachable only through this script, so the release must carry both halves.

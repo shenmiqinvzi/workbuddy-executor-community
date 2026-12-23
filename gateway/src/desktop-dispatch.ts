@@ -5,6 +5,7 @@ import { AdmissionError, enforceModelPolicy, type ModelPolicy } from "./collabor
 import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2, type TaskContractCheck } from "./task-contract.js";
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
+import { checkDesktopDraft, checkDesktopTarget, mapIsolatedChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
 import {
   DesktopProjectStore, desktopProjectId, matchDesktopProject, resolveDesktopProject, verifyDesktopProject,
   type DesktopProject, type DesktopProjectCandidate, type DesktopProjectIdentity, type DesktopProjectMatch,
@@ -64,6 +65,7 @@ export interface DesktopDraft {
   draftId: string; digest: string; revision: number; taskId: string; operationId: string; expiresAt: string;
   projectId: string;
   workspace: { realPath: string; device: string; inode: string };
+  isolation?: Pick<DesktopIsolation, "source" | "base">;
   contract: NormalizedTaskContractV2;
   sessionId: string | null;
   quote: { credits: string | null; pricingVerified: boolean; observedAt: string };
@@ -88,7 +90,8 @@ export interface DesktopProjectRegistry {
   issues?(): string[];
 }
 export interface DesktopDispatchDependencies {
-  catalog(): Promise<DesktopCatalogSource>;
+  catalog(preferredSessionIds?: readonly string[]): Promise<DesktopCatalogSource>;
+  isolationDatabase?: string;
   enqueue(draft: DesktopDraft): Promise<DesktopReceipt>;
   receipt(requestId: string): DesktopReceipt | null;
   latest?(): DesktopReceipt | null;
@@ -230,6 +233,7 @@ function sourceViews(source: DesktopCatalogSource, models: DesktopModel[]): Desk
 /** Drafts are memory-only. Reading choices or reviewing a proposal never opens
  * a writing executor store, prepares a model, registers a project or dispatches. */
 export class DesktopDispatchSession {
+  private readonly isolations = new Map<string, DesktopIsolation>();
   private readonly catalogs = new Map<string, DesktopCatalog>();
   private readonly drafts = new Map<string, DesktopDraft>();
   private readonly superseded = new Map<string, Set<string>>();
@@ -248,8 +252,20 @@ export class DesktopDispatchSession {
   private readonly confirmations: ConfirmationLedger;
   constructor(private readonly dependencies: DesktopDispatchDependencies) { this.now = dependencies.now ?? Date.now; this.confirmations = new ConfirmationLedger(this.now); }
   private get requireConfirmation(): boolean { return this.dependencies.requireConfirmation === true; }
+  /** Called by the private host after an explicitly confirmed creation. No
+   * web request can introduce its own task id, target path or DSH session. */
+  bindIsolation(value: DesktopIsolation): void {
+    desktopExact(value, ["taskId", "source", "workspace", "base", "sessionId", "modelKey"]);
+    const taskId = text(value.taskId, 200);
+    if (taskId !== value.taskId || this.isolations.has(taskId) || !/^[a-f0-9]{64}$/.test(value.modelKey) ||
+        (value.sessionId !== null && text(value.sessionId, 512) !== value.sessionId))
+      fail("WORKTREE_BINDING", "隔离任务身份已使用或无效，请核对原任务。");
+    checkDesktopTarget(this.dependencies.isolationDatabase, value.workspace, value);
+    this.isolations.set(taskId, structuredClone(value));
+  }
   async catalog(): Promise<DesktopCatalog> {
-    const source = normalizedDesktopCatalog(await this.dependencies.catalog());
+    const preferred = [...this.isolations.values()].reverse().flatMap(item => item.sessionId ? [item.sessionId] : []);
+    const source = normalizedDesktopCatalog(await this.dependencies.catalog(preferred));
     if (source.models.length > 1000 || source.sessions.length > 200) fail("CATALOG_TOO_LARGE", "模型或会话目录过大，请检查来源配置。");
     const observedAt = new Date(this.now()).toISOString();
     const models: DesktopModel[] = source.models.map(model => ({ ...structuredClone(model), credits: model.pricingVerified ? model.credits : null, key: hash(model.execution), blockedReason: blocked(model, source) }));
@@ -280,7 +296,7 @@ export class DesktopDispatchSession {
    */
   preview(input: unknown): DesktopDraft {
     const required = ["catalogId", "modelKey", "workspace", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"];
-    const allowed = [...required, "projectId"];
+    const allowed = [...required, "projectId", "isolationId"];
     if (input && typeof input === "object" && ("draftId" in input || "digest" in input)) {
       desktopFields(input, [...allowed, "draftId", "digest"], [...required, "draftId", "digest"]);
       const record = input as Record<string, unknown>, patch: Record<string, unknown> = {};
@@ -292,7 +308,7 @@ export class DesktopDispatchSession {
   }
   revise(draftId: unknown, digest: unknown, patch: unknown): DesktopDraft {
     const identity = { draftId: text(draftId, 100), digest: text(digest, 128) };
-    desktopKnown(patch, ["catalogId", "modelKey", "workspace", "projectId", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"]);
+    desktopKnown(patch, ["catalogId", "modelKey", "workspace", "projectId", "isolationId", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"]);
     const original = this.drafts.get(identity.draftId);
     if (!original) fail("DRAFT_CHANGED", "任务约定已失效，请重新核对。");
     if (this.superseded.get(identity.draftId)?.has(identity.digest) || original.digest !== identity.digest) fail("DRAFT_CHANGED", "该版本的任务约定已被新版本取代，请核对当前版本。");
@@ -305,11 +321,14 @@ export class DesktopDispatchSession {
     // A project is selected exactly one way: the remembered identity wins over
     // the remembered path whenever both are offered.
     const projectId = typeof patch.projectId === "string" ? patch.projectId : null;
-    const workspace = projectId ? null : typeof patch.workspace === "string" ? patch.workspace : original.workspace.realPath;
+    const workspace = projectId ? null : typeof patch.workspace === "string" ? patch.workspace : original.isolation?.source ?? original.workspace.realPath;
+    const isolationId = original.isolation ? original.taskId : undefined;
+    if (Object.hasOwn(patch, "isolationId") && patch.isolationId !== isolationId)
+      fail("WORKTREE_BINDING", "不能替换此草稿的隔离目录或改为直接派工。请新建草稿。");
     const merged: Record<string, unknown> = {
       catalogId: patch.catalogId ?? this.catalogFor(original.contract.execution, original.policyVersion)?.catalogId,
       modelKey: hash(original.contract.execution),
-      workspace, projectId,
+      workspace, projectId, isolationId,
       title: patch.title ?? original.contract.title, objective: patch.objective ?? original.contract.objective,
       allowedChanges: patch.allowedChanges ?? [...original.contract.scope.allowedChanges],
       permittedMetadata: patch.permittedMetadata ?? [...original.contract.scope.permittedMetadata],
@@ -327,7 +346,12 @@ export class DesktopDispatchSession {
     return structuredClone(value);
   }
   private create(input: Record<string, unknown>): DesktopDraft {
-    const value = this.build(input, { taskId: "desktop-" + crypto.randomUUID(), operationId: "desktop-send-" + crypto.randomUUID(), revision: 1 });
+    const taskId = Object.hasOwn(input, "isolationId") ? text(input.isolationId, 200) : "desktop-" + crypto.randomUUID();
+    if (this.consumedPlans.has("isolation:" + taskId)) fail("DRAFT_CONSUMED", "该隔离任务已有派工请求，请查看原回执。");
+    const value = this.build(input, { taskId, operationId: "desktop-send-" + crypto.randomUUID(), revision: 1 });
+    if (value.isolation) {
+      for (const old of this.drafts.values()) if (old.taskId === taskId) this.supersede(old.draftId, old.digest);
+    }
     if (this.drafts.size >= 16) {
       const oldest = [...this.drafts.keys()].find(id => !this.inFlight.has(id));
       if (!oldest) fail("DRAFT_LIMIT", "请先等待原确认请求返回。");
@@ -342,8 +366,14 @@ export class DesktopDispatchSession {
     const model = catalog.models.find(candidate => candidate.key === input.modelKey);
     if (!model) fail("MODEL_SELECTION_REQUIRED", "请选择来源、精确模型和推理档位；原档位已不在当前目录中时需要重新选择。");
     if (model.blockedReason) fail("MODEL_POLICY_BLOCKED", model.blockedReason);
-    const project = this.selectProject(input);
-    this.checkSession(catalog, model.execution, project.realPath, this.sessionId(input));
+    const source = this.selectProject(input);
+    const tree = input.isolationId === undefined ? undefined : this.isolations.get(identity.taskId);
+    if (input.isolationId !== undefined && (!tree || tree.taskId !== input.isolationId || tree.source !== source.realPath || tree.modelKey !== model.key ||
+        tree.sessionId !== this.sessionId(input) || (model.execution.executorId === "dsh") !== Boolean(tree.sessionId)))
+      fail("WORKTREE_BINDING", "请使用创建隔离目录时确认的原项目、执行器、模型、推理档位和会话。");
+    checkDesktopTarget(this.dependencies.isolationDatabase, tree?.workspace ?? source.realPath, tree);
+    const project = tree ? desktopWorkspace(tree.workspace) : source;
+    DesktopDispatchSession.checkSession(catalog, model.execution, project.realPath, this.sessionId(input));
     if (!Number.isInteger(input.maxAttempts) || Number(input.maxAttempts) < 1 || Number(input.maxAttempts) > catalog.policy.maxAttempts || !Number.isInteger(input.timeoutSeconds) || Number(input.timeoutSeconds) < 1 || Number(input.timeoutSeconds) > catalog.policy.maxTimeoutSeconds) fail("BUDGET_EXCEEDED", "轮次或执行时限超过当前部署的上限。");
     const checks = lines(input.checks, 20, 2000);
     if (!checks.length) fail("INVALID_REQUEST", "请至少填写一项独立验收要求。");
@@ -351,7 +381,7 @@ export class DesktopDispatchSession {
     // rejection happened at send — after the native confirmation, inside the
     // dispatch worker — so the user had already agreed to a contract the gate
     // would never accept.
-    const requiredChecks = panelChecks(checks);
+    const requiredChecks = tree ? mapIsolatedChecks(tree, panelChecks(checks)) : panelChecks(checks);
     const commandAdmission = admitContractCommandChecks(requiredChecks, project.realPath);
     if (commandAdmission) fail(commandAdmission.code, commandSpecAdmissionMessage(commandAdmission));
     const valid = validateSupportedTaskContract({ schemaVersion: "workbuddy-executor/vnext-2", taskId: identity.taskId, workspaceId: "desktop-" + hash(project.realPath).slice(0,32), title: text(input.title, 200), objective: text(input.objective, 8000),
@@ -360,9 +390,10 @@ export class DesktopDispatchSession {
     if (!valid.ok || !("execution" in valid.contract)) fail("INVALID_CONTRACT", "任务约定未通过校验，请检查允许修改范围和验收条目。");
     // Remembering the identity is local bookkeeping only; the next selection
     // still re-reads the directory before anything is dispatched.
-    try { this.dependencies.projects?.remember(project, typeof input.workspace === "string" ? input.workspace : null); } catch { /* the registry is a cache, never the identity */ }
+    try { this.dependencies.projects?.remember(source, typeof input.workspace === "string" ? input.workspace : null); } catch { /* the registry is a cache, never the identity */ }
     const value = { draftId: crypto.randomUUID(), taskId: identity.taskId, operationId: identity.operationId, revision: identity.revision, expiresAt: identity.expiresAt ?? catalog.expiresAt,
-      projectId: desktopProjectId(project), workspace: project, contract: valid.contract as NormalizedTaskContractV2, sessionId: this.sessionId(input),
+      projectId: desktopProjectId(source), workspace: project, contract: valid.contract as NormalizedTaskContractV2, sessionId: this.sessionId(input),
+      ...(tree ? { isolation: { source: tree.source, base: tree.base } } : {}),
       quote: { credits: model.credits, pricingVerified: model.pricingVerified, observedAt: catalog.observedAt }, policyVersion: catalog.policy.version,
       warnings: scopeWarnings((valid.contract as NormalizedTaskContractV2).objective, (valid.contract as NormalizedTaskContractV2).scope.allowedChanges) };
     return { ...value, digest: hash(value) };
@@ -401,6 +432,7 @@ export class DesktopDispatchSession {
    */
   review(draftId: string, digest: string): DesktopDraft & { confirmationId: string } {
     const draft = this.checked(draftId, digest);
+    checkDesktopDraft(this.dependencies.isolationDatabase, draft);
     const confirmation = this.confirmations.issue({ action: "dispatch", subject: draftId, digest, taskId: draft.taskId, revision: String(draft.revision) });
     return { ...structuredClone(draft), confirmationId: confirmation.confirmationId };
   }
@@ -448,6 +480,7 @@ export class DesktopDispatchSession {
    * once. Two task ids over one agreement are the same plan.
    */
   private planKey(draft: DesktopDraft): string {
+    if (draft.isolation) return "isolation:" + draft.taskId;
     // The same directory reached by path or by remembered identity is the same
     // project (workspaceId already encodes it), and a re-read of the same rate
     // is the same cost term: neither may be used to slip a second dispatch in.
@@ -477,13 +510,14 @@ export class DesktopDispatchSession {
     return receipt;
   }
   private async preflight(draft: DesktopDraft): Promise<void> {
-    const current = normalizedDesktopCatalog(await this.dependencies.catalog());
+    const current = normalizedDesktopCatalog(await this.dependencies.catalog(draft.sessionId ? [draft.sessionId] : []));
     if (!current.dispatchEnabled) fail("DISPATCH_NOT_ENABLED", "当前安装仅支持查看。派工能力需先完成网关部署核验。");
     const model = current.models.find(candidate => hash(candidate.execution) === hash(draft.contract.execution));
     if (!model || blocked(model, current)) fail("MODEL_UNVERIFIED", "所选模型或档位已不可用，或被当前政策阻止，请重新核对。");
     if (current.policy.version !== draft.policyVersion || (model.pricingVerified ? model.credits : null) !== draft.quote.credits || model.pricingVerified !== draft.quote.pricingVerified) fail("QUOTE_CHANGED", "模型政策或费率已变化，请重新核对并确认。");
     if (hash(desktopWorkspace(draft.workspace.realPath)) !== hash(draft.workspace)) fail("WORKSPACE_CONFLICT", "项目目录的身份已变化，请重新选择。");
-    this.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
+    DesktopDispatchSession.checkSession(current, draft.contract.execution, draft.workspace.realPath, draft.sessionId);
+    checkDesktopDraft(this.dependencies.isolationDatabase, draft);
     if (Date.parse(draft.expiresAt) <= this.now()) fail("DRAFT_EXPIRED", "确认时间已过，请重新生成任务约定。");
   }
   receipt(requestId: string): DesktopReceipt | null {
@@ -502,7 +536,7 @@ export class DesktopDispatchSession {
     if (!this.dependencies.observe || this.receipt(requestId)?.state !== "submitted") fail("OPERATION_PENDING", "原派工请求尚未明确，请先查询原回执，不能重派或接管。");
     return this.dependencies.observe(requestId);
   }
-  private checkSession(source: DesktopCatalogSource, execution: ExecutionSelection, workspace: string, sessionId: string | null) {
+  static checkSession(source: DesktopCatalogSource, execution: ExecutionSelection, workspace: string, sessionId: string | null) {
     if (execution.executorId === "workbuddy") { if (sessionId !== null) fail("INVALID_REQUEST", "WorkBuddy 使用本任务独立的执行身份，无需指定 DSH 会话。"); return; }
     const sameHost = source.sessions.filter(s => s.hostId === execution.connectionId);
     const candidates = sameHost.filter(s => s.sessionId === sessionId);

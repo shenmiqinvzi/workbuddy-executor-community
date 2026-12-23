@@ -333,7 +333,7 @@ internal sealed class WorkbenchWindow : Form
                     try { result = JsonSerializer.SerializeToElement(new { directory = picker.ShowDialog(this) == DialogResult.OK ? picker.SelectedPath : null }); }
                     finally { confirming = false; }
                 }
-                else if (request.Action == "worktree")
+                else if (request.Action is "worktree" or "isolate")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
                     if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
@@ -342,7 +342,7 @@ internal sealed class WorkbenchWindow : Form
                     confirming = true;
                     try
                     {
-                        result = await DesktopWorktreeConfirmation.RunAsync(request.Parameters, channel.CallAsync,
+                        result = await DesktopWorktreeConfirmation.RunAsync(request, channel.CallAsync,
                             () => !closing && ready && worktreesEnabled && commands == channel && origin is not null
                                && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source),
                             (ticket, text) => confirmations.Ask(this, ticket, value => DesktopWorktreeConfirmation.Show(this, value, text)));

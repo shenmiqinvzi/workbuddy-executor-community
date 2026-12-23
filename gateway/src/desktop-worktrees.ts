@@ -24,7 +24,7 @@ function parse(input: unknown, committing: boolean): Request {
   return { taskId, action, previewId, confirmationId };
 }
 
-function checkDatabase(config: Config) {
+export function checkDatabase(config: Config) {
   if (process.env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED !== "1")
     refuse("DISPATCH_NOT_ENABLED", "当前安装仅可查看隔离修改。");
   assertDesktopDispatchDatabase(config);

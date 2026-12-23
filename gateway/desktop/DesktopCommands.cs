@@ -78,6 +78,20 @@ internal sealed class DesktopCommandChannel : IDisposable
 
 internal static class DesktopDispatchConfirmation
 {
+    internal static string WorkspaceSummary(JsonElement draft)
+    {
+        var workspace = draft.GetProperty("workspace").GetProperty("realPath").GetString();
+        if (!draft.TryGetProperty("isolation", out var isolation) || isolation.ValueKind == JsonValueKind.Null)
+            return $"项目\r\n{workspace}";
+        var source = isolation.GetProperty("source").GetString();
+        var commit = isolation.GetProperty("base").GetString();
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(workspace)
+            || source.Equals(workspace, StringComparison.OrdinalIgnoreCase)
+            || commit is not { Length: 40 or 64 } || !commit.All(Uri.IsHexDigit))
+            throw new DesktopCommandError("WORKTREE_STALE", "隔离项目信息不完整，请返回核对原项目和基线。");
+        return $"原项目\r\n{source}\r\n\r\n基线提交\r\n{commit}\r\n\r\n隔离工作目录\r\n{workspace}\r\n验收后仍需单独采纳，修改才会写回原项目。";
+    }
+
     public static DialogAnswer Show(IWin32Window owner, JsonElement draft, ConfirmationTicket ticket)
     {
         JsonElement contract = draft.GetProperty("contract"), execution = contract.GetProperty("execution"), quote = draft.GetProperty("quote"), scope = contract.GetProperty("scope");
@@ -88,7 +102,7 @@ internal static class DesktopDispatchConfirmation
         string Checks(JsonElement value) => string.Join("\r\n", value.EnumerateArray().Select(check =>
             ((check.TryGetProperty("kind", out JsonElement kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "command") ? "[命令·审查时将真实执行] " : "[语义·由你人工核对] ") + S(check, "definition")));
         var unknown = !quote.GetProperty("pricingVerified").GetBoolean() || quote.GetProperty("credits").ValueKind == JsonValueKind.Null;
-        var summary = $"{S(contract,"title")}\r\n\r\n项目\r\n{S(draft.GetProperty("workspace"),"realPath")}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒；时限不是费用上限。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{Checks(contract.GetProperty("requiredChecks"))}\r\n\r\n任务编号：{S(draft,"taskId")}\r\n约定指纹：{S(draft,"digest")}";
+        var summary = $"{S(contract,"title")}\r\n\r\n{WorkspaceSummary(draft)}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒。时限不限制费用。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{Checks(contract.GetProperty("requiredChecks"))}\r\n\r\n任务编号  {S(draft,"taskId")}\r\n约定指纹  {S(draft,"digest")}";
         // The confirmation identity travels with the summary so the person can match the window
         // with the request that opened it, and so the audit line names the same identity.
         summary += $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
@@ -135,9 +149,9 @@ internal static class DesktopControlConfirmation
 
 internal static class DesktopWorktreeConfirmation
 {
-    // The WebView supplies only an identity. Keep the reviewed text and the
-    // one-use service ticket on the private channel, even after a reconnect.
-    public static async Task<JsonElement> RunAsync(JsonElement parameters,
+    // Keep the reviewed text and the one-use service ticket on the private
+    // channel. Both operations must finish in the window that opened them.
+    public static async Task<JsonElement> RunAsync(DesktopWebCommand request,
         Func<string, JsonElement, Task<JsonElement>> call, Func<bool> current,
         Func<ConfirmationTicket, string, ConfirmationOutcome> ask)
     {
@@ -146,29 +160,35 @@ internal static class DesktopWorktreeConfirmation
             if (!current()) throw new DesktopCommandError("WORKTREE_UNAVAILABLE", "当前连接不能处理隔离修改，请核对桌面设置后刷新回执。");
         }
         CheckConnection();
-        var taskId = parameters.GetProperty("taskId").GetString();
-        var action = parameters.GetProperty("action").GetString();
-        var previewId = parameters.GetProperty("previewId").GetString();
-        var review = await call("worktree_review", parameters);
+        var creating = request.Action switch { "isolate" => true, "worktree" => false, _ => throw new ArgumentException("Unknown worktree command.") };
+        var parameters = request.Parameters;
+        var action = creating ? null : parameters.GetProperty("action").GetString();
+        var revision = parameters.GetProperty(creating ? "catalogId" : "previewId").GetString();
+        var review = await call(creating ? "isolate_review" : "worktree_review", parameters);
         CheckConnection();
         var issued = review.GetProperty("confirmation");
-        var ticket = ConfirmationTicket.Read("worktree", issued, "worktree_" + action);
-        if (issued.GetProperty("action").GetString() != "worktree" || issued.GetProperty("subject").GetString() != action + ":" + taskId
-            || ticket.TaskId != taskId || ticket.Revision != previewId || !Guid.TryParseExact(ticket.ConfirmationId, "D", out _)
+        var ticket = ConfirmationTicket.Read(request.Action, issued, creating ? "isolate" : "worktree_" + action);
+        var taskId = (creating ? issued : parameters).GetProperty("taskId").GetString();
+        var subject = creating ? taskId : action + ":" + taskId;
+        if (issued.GetProperty("action").GetString() != request.Action || issued.GetProperty("subject").GetString() != subject
+            || string.IsNullOrWhiteSpace(taskId) || creating && !DesktopOptions.ValidTaskId(taskId)
+            || ticket.TaskId != taskId || ticket.Revision != revision || !Guid.TryParseExact(ticket.ConfirmationId, "D", out _)
             || !DesktopControlPolicy.IsFingerprint(ticket.Digest) || issued.GetProperty("consumedAt").ValueKind != JsonValueKind.Null
             || review.GetProperty("text").GetString() is not { Length: > 0 } text || text.Contains('\0'))
-            throw new DesktopCommandError("WORKTREE_STALE", "确认内容与当前预览不符，请重新查看差异。");
+            throw new DesktopCommandError("WORKTREE_STALE", "确认内容已失效，请重新核对项目和操作。");
         var answer = ask(ticket, text);
         if (answer.Ticket != ticket || !answer.Confirmed || !answer.ConsentFinal || !answer.ConfirmEnabledFinal)
             throw new DesktopCommandError("CONFIRMATION_CANCELLED", "已取消本次操作，可返回核对最新状态。");
         CheckConnection();
-        return await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId, confirmationId = ticket.ConfirmationId }));
+        if (creating) return await call("isolate_commit", JsonSerializer.SerializeToElement(new { confirmationId = ticket.ConfirmationId }));
+        return await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId = revision, confirmationId = ticket.ConfirmationId }));
     }
 
     public static DialogAnswer Show(IWin32Window owner, ConfirmationTicket ticket, string text)
     {
         var (title, consent, button) = ticket.WindowKind switch
         {
+            "isolate" => ("创建隔离目录（尚未派工）", "我同意创建隔离目录，DSH 按需创建空会话", "仅准备隔离目录"),
             "worktree_adopt" => ("采纳隔离修改", "我已核对原项目、基线和完整差异，同意写回全部文件", "确认采纳"),
             "worktree_discard" => ("放弃隔离修改", "我同意移除隔离目录，包括临时文件和忽略文件", "确认放弃"),
             "worktree_cleanup" => ("重试清理隔离目录", "我已核对原决定，同意仅清理隔离目录", "确认清理"),

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {buildIsolatedEnv} from './support/isolated-env.js';
 
@@ -28,19 +28,35 @@ function root() {
     return directory;
 }
 function childEnv(directory: string) {
-    return buildIsolatedEnv(directory, {WORKBENCH_SYNTHETIC_ROOT: directory, WORKBUDDY_CLI_ELECTRON: path.join(directory, 'env', 'WorkBuddy.exe'), WORKBUDDY_CONFIG_DIR: path.join(directory, 'env', 'config'),
+    const env = buildIsolatedEnv(directory, {WORKBENCH_SYNTHETIC_ROOT: directory, WORKBUDDY_CLI_ELECTRON: path.join(directory, 'env', 'WorkBuddy.exe'), WORKBUDDY_CONFIG_DIR: path.join(directory, 'env', 'config'),
         WORKBUDDY_DB_FILE: path.join(directory, 'tasks.sqlite'), WORKBUDDY_RUNS_DIR: path.join(directory, 'runs'), WORKBUDDY_TOKEN_FILE: path.join(directory, 'unused-credentials.json'),
-        WORKBUDDY_DESKTOP_STATE_DIR: path.join(directory, 'state')});
+        WORKBUDDY_DESKTOP_STATE_DIR: path.join(directory, 'state'), WORKBUDDY_DESKTOP_DISPATCH_ENABLED: '1'});
+    // A developer's GIT_DIR or GIT_INDEX_FILE must not redirect fixture writes.
+    for (const key of Object.keys(env)) if (/^(GIT|DSH)_/i.test(key)) delete env[key];
+    return env;
 }
 function stats(directory: string): Record<string, number> { try { return JSON.parse(fs.readFileSync(path.join(directory, 'actor-stats.json'), 'utf8')); } catch { return {}; } }
 async function host(t: test.TestContext) {
     const directory = root();
-    const child = spawn(process.execPath, [fixture], {cwd: gateway, env: childEnv(directory), stdio: ['pipe', 'pipe', 'pipe']});
+    let running = await start(directory);
+    t.after(async () => {
+        await running.close();
+        fs.rmSync(directory, {recursive: true, force: true, maxRetries: 5});
+    });
+    return {directory, ...running, async restart() {
+        await running.close();
+        running = await start(directory);
+        return running;
+    }};
+}
+async function start(directory: string) {
+    const child = spawn(process.execPath, [fixture], {cwd: directory, env: childEnv(directory), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+    const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
     const waiting = new Map<string, (reply: any) => void>();
-    let buffer = '';
+    let buffer = '', address = '', diagnostics = '';
     const ready = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(Error('synthetic host did not start: ' + buffer)), 20000);
-        child.once('exit', code => { clearTimeout(timer); reject(Error('synthetic host exited early: ' + code + ' ' + buffer)); });
+        child.once('exit', code => { clearTimeout(timer); reject(Error('synthetic host exited early: ' + code + ' ' + diagnostics)); });
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', (chunk: string) => {
             buffer += chunk;
@@ -48,14 +64,18 @@ async function host(t: test.TestContext) {
                 const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1);
                 if (!line) continue;
                 const message = JSON.parse(line);
-                if (message.event === 'desktop_host_ready') { clearTimeout(timer); resolve(); continue; }
+                if (message.event === 'desktop_host_ready') {
+                    clearTimeout(timer);
+                    address = 'http://127.0.0.1:' + message.port + '/workbench/v1/panel/';
+                    resolve(); continue;
+                }
                 if (message.event === 'desktop_command_result') waiting.get(message.id)?.(message);
             }
         });
         child.stderr.setEncoding('utf8');
-        child.stderr.on('data', (chunk: string) => { buffer += chunk; });
+        child.stderr.on('data', (chunk: string) => { diagnostics = (diagnostics + chunk).slice(-2000); });
     });
-    await ready;
+    try { await ready; } catch (error) { await close(); throw error; }
     let command: (method: string, parameters?: Record<string, unknown>) => Promise<any>;
     command = (method: string, parameters: Record<string, unknown> = {}) => new Promise((resolve, reject) => {
         const id = randomUUID();
@@ -63,8 +83,19 @@ async function host(t: test.TestContext) {
         waiting.set(id, reply => { clearTimeout(timer); waiting.delete(id); if (reply.ok === true) resolve(reply.value); else reject(Object.assign(Error(reply.error?.message ?? 'command failed'), {code: reply.error?.code})); });
         child.stdin.write(JSON.stringify({id, method, parameters}) + '\n');
     });
-    t.after(() => { try { child.stdin.end(); } catch {} try { child.kill(); } catch {} setTimeout(() => { try { fs.rmSync(directory, {recursive: true, force: true}); } catch {} }, 500).unref(); });
-    return {directory, command};
+    async function panel(route: string) {
+        const response = await fetch(address + route, {signal: AbortSignal.timeout(30_000)});
+        const body = await response.json() as any;
+        assert.equal(response.status, 200, JSON.stringify(body.error));
+        assert.equal(body.readOnly, true);
+        return body;
+    }
+    async function close() {
+        child.stdin.end();
+        const stop = setTimeout(() => child.kill(), 5000);
+        try { await exited; } finally { clearTimeout(stop); }
+    }
+    return {command, panel, close};
 }
 const terms = (catalog: any) => ({catalogId: catalog.catalogId, modelKey: catalog.models[0].key, workspace: null, projectId: null, title: 'Synthetic scoped task', objective: 'Update only the allowed files',
     allowedChanges: ['src/**'], permittedMetadata: [], checks: ['Independent check of the requested behavior'], maxAttempts: 1, timeoutSeconds: 600, sessionId: null});
@@ -108,12 +139,7 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     assert.equal(typeof shown.confirmationId, 'string');
     const receipt = await command('commit', {draftId: byIdentity.draftId, digest: byIdentity.digest, confirmationId: shown.confirmationId});
     assert.ok(['launch_requested', 'dispatching', 'submitted'].includes(receipt.state), JSON.stringify(receipt));
-    let settled = receipt;
-    for (let attempt = 0; attempt < 60 && ['launch_requested', 'dispatching'].includes(settled.state); attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        settled = (await command('status', {requestId: receipt.requestId})) ?? settled;
-    }
-    assert.equal(settled.state, 'submitted', JSON.stringify(settled));
+    await submitted(command, receipt);
     const counts = stats(directory);
     assert.equal(counts.workbuddyPreparations, 1, 'one native preparation for one agreement');
     assert.equal(counts.workbuddyPrompts, 1, 'one native attempt for one agreement');
@@ -129,4 +155,75 @@ async function previewToBoundary(t: test.TestContext): Promise<void> {
     assert.equal(revised.taskId, again.taskId, 'a revision keeps the task identity');
     assert.notEqual(revised.digest, again.digest);
     assert.equal(stats(directory).workbuddyPreparations, 1, 'revising still prepares nothing');
+}
+
+async function submitted(command: Awaited<ReturnType<typeof start>>['command'], receipt: any) {
+    let settled = receipt;
+    for (let attempt = 0; attempt < 60 && ['launch_requested', 'dispatching'].includes(settled.state); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        settled = (await command('status', {requestId: receipt.requestId})) ?? settled;
+    }
+    assert.equal(settled.state, 'submitted', JSON.stringify(settled));
+}
+
+for (const executor of ['workbuddy', 'dsh']) {
+    test(executor + ' isolated desktop dispatch keeps the original reservation through a host restart', {skip: !built, timeout: 120_000}, async t => {
+        const {directory, command, panel, restart} = await host(t);
+        const source = path.join(fs.realpathSync.native(directory), 'project');
+        const input = path.join(source, 'src', 'input.js');
+        fs.mkdirSync(path.dirname(input));
+        fs.writeFileSync(input, 'const committed = true;\n');
+        const git = (...args: string[]) => execFileSync('git', ['-C', source, '-c', 'user.name=Synthetic',
+            '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+            ...args], {encoding: 'utf8', env: childEnv(directory), windowsHide: true, stdio: 'pipe'});
+        git('init', '-q');
+        git('config', 'core.autocrlf', 'false');
+        git('add', '.');
+        git('commit', '-qm', 'baseline');
+        const base = git('rev-parse', 'HEAD').trim();
+        fs.writeFileSync(input, 'uncommitted\n');
+        const catalog = await command('catalog');
+        const model = catalog.models.find((entry: any) => entry.execution.executorId === executor);
+        const create = await command('isolate_review', {catalogId: catalog.catalogId, modelKey: model.key, workspace: source});
+        assert.ok(create.text.includes(base) && create.text.includes(model.execution.modelId));
+        assert.deepEqual((await panel('worktrees')).value.items, []);
+        assert.deepEqual(stats(directory), {});
+        const tree = await command('isolate_commit', {confirmationId: create.confirmation.confirmationId});
+        const {taskId, workspace, sessionId} = tree;
+        assert.equal(taskId, create.confirmation.taskId);
+        assert.equal(tree.source, source);
+        assert.equal(tree.base, base);
+        assert.notEqual(workspace, source);
+        assert.equal(sessionId, executor === 'dsh' ? 'synthetic-isolated-dsh' : null);
+        assert.equal(fs.readFileSync(path.join(workspace, 'src', 'input.js'), 'utf8'), 'const committed = true;\n');
+        assert.equal((await panel('worktrees')).value.items[0].taskState, null);
+        const current = await command('catalog');
+        const check = {executable: process.execPath, args: ['--check', 'input.js'], cwd: path.dirname(input), timeoutSeconds: 30, inputs: [input]};
+        const draft = await command('preview', {...terms(current), modelKey: model.key, workspace: source,
+            isolationId: taskId, sessionId, checks: [JSON.stringify(check)]});
+        const reference = {draftId: draft.draftId, digest: draft.digest};
+        const shown = await command('review', reference);
+        assert.equal(shown.taskId, taskId);
+        assert.equal(shown.workspace.realPath, workspace);
+        assert.deepEqual(shown.isolation, {source, base});
+        assert.equal(shown.sessionId, sessionId);
+        assert.equal(shown.quote.credits, executor === 'dsh' ? null : 'x0.00');
+        assert.deepEqual(JSON.parse(shown.contract.requiredChecks[0].definition),
+            {...check, cwd: path.join(workspace, 'src'), inputs: [path.join(workspace, 'src', 'input.js')]});
+        await assert.rejects(command('commit', {...reference, confirmationId: create.confirmation.confirmationId}), {code: 'CONFIRMATION_REQUIRED'});
+        assert.deepEqual(stats(directory), executor === 'dsh' ? {dshCreated: 1} : {}, 'creation does not prepare a model or dispatch');
+        const receipt = await command('commit', {...reference, confirmationId: shown.confirmationId});
+        await submitted(command, receipt);
+        const reopened = await restart();
+        assert.equal((await reopened.command('status', {requestId: receipt.requestId})).taskId, taskId);
+        const task = await reopened.panel('tasks/' + taskId);
+        assert.equal(task.view.workspace.storedPath, workspace);
+        assert.equal(task.view.binding.sessionId, sessionId ?? 'synthetic-workbuddy-session');
+        assert.equal(task.presentation.model, model.execution.modelId);
+        const summary = (await reopened.panel('worktrees')).value.items;
+        assert.deepEqual(summary, [{taskId, workspace, source, stage: 'open', decision: null, taskState: task.view.businessState}]);
+        assert.deepEqual(stats(directory), executor === 'dsh' ? {dshCreated: 1, dshSelections: 1, dshPrompts: 1}
+            : {workbuddyPreparations: 1, workbuddyPrompts: 1});
+        assert.equal(fs.readFileSync(input, 'utf8'), 'uncommitted\n');
+    });
 }
