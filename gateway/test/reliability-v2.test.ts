@@ -24,7 +24,16 @@ function fixture(t:{after:(fn:()=>void)=>void}) {
  for(const id of ["session","other"])db.prepare("INSERT INTO sessions VALUES(?,?,1,NULL)").run(id,dir);db.close();
  const store=new TaskStore(config.dbFile),queue=new DesktopQueue(config,()=>({desktopPid:process.pid})),coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));
  let state:NativeObservation["state"]="idle",stopFailure=false,stops=0,wakes=0;
- const trigger:NativeDesktopTrigger={ async setModel(sessionId: string, model: string) { return { sessionId, model }; },inspect:async()=>({state,workspace:dir}),wakeIdle:async()=>{wakes++;state="busy";return {accepted:true};},cancelAttempt:async(sid,wid,workspace)=>{assert.equal(sid,"session");assert.match(wid,/^wake-run-/);assert.equal(workspace,dir);stops++;if(stopFailure)throw Error("stop API failed");state="idle";}};
+ let latestWakeId:string|undefined;
+ const trigger:NativeDesktopTrigger={
+  async setModel(sessionId: string, model: string) { return { sessionId, model }; },
+  inspect:async()=>({state,workspace:dir,latestWakeId}),
+  wakeIdle:async(_sid,wid)=>{wakes++;latestWakeId=wid;state="busy";return {accepted:true};},
+  cancelAttempt:async(sid,wid,workspace)=>{
+   assert.equal(sid,"session");assert.match(wid,/^wake-run-/);assert.equal(wid,latestWakeId);assert.equal(workspace,dir);
+   stops++;if(stopFailure)throw Error("stop API failed");state="idle";
+  }
+ };
  const registration={version:1 as const,sessionId:"session",workspace:dir,projectDir:dir,nodeBin:process.execPath,cdpPort:18491,dbFile:config.dbFile,runsDir:config.runsDir,workbuddyConfigDir:dir,cliElectronPath:config.cliElectronPath};
  const service=()=>new PersistentDesktopService(config,registration,trigger,store);
  const send=async(scope?:{allowedChanges:string[];permittedMetadata:string[]})=>{await coordinator.send({ model: "synthetic-user-choice",taskId:"task",objective:"fixture",sessionId:"session",workspace:dir,timeoutSeconds:120,...(scope?{scope}:{})});await service().pump();const claim=await queue.claim("session",0);if(claim.status!=="task")throw Error("no claim");return {...claim,journal:new RunJournal(config.runsDir,claim.attemptId)};};
@@ -55,7 +64,10 @@ test("stop API failure is visible, not replayed, forbids new sessions/rework/acc
  assert.equal(f.store.get("other-task"),undefined);
  await assert.rejects(()=>f.coordinator.continue({taskId:"task",feedback:"retry"}),/Cancelled/);
  await assert.rejects(()=>f.coordinator.accept("task","bad",["check"]),/finish/);
- f.setState("idle");assert.equal((await f.service().pump()).status,"stop_confirmed");assert.equal(f.stops(),1);
+ f.setState("idle");assert.equal((await f.service().pump()).status,"stop_unconfirmed");assert.equal(f.stops(),1);
+ assert.equal(c.journal.snapshot()?.stopControl?.acknowledgedAt,undefined);
+ assert.equal(f.coordinator.executionStatus("task").remoteStopped,false);
+ await assert.rejects(f.coordinator.send({ model: "synthetic-user-choice",taskId:"after-idle",objective:"overlap",sessionId:"other",workspace:f.dir}),{code:"CAPACITY_OCCUPIED"});
 });
 test("offline stop never proves success or cancels another session; recovery inspects original",async t=>{
  const f=fixture(t),c=await f.send();f.setState("offline");await f.coordinator.cancel("task");
