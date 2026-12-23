@@ -69,6 +69,25 @@ test("a malformed workspace or template identity is refused before any read", as
   await assert.rejects(() => (handler(template))("productivity_template_instantiate", { templateId: template.templateId, workspaceId: "" }));
 });
 
+test("loading a template accepts only its identity and an absolute target before reading the model catalog", async () => {
+  let catalogs = 0, versions = 0;
+  const session = { catalog: async () => { catalogs++; return { policy: { maxAttempts: 2, maxTimeoutSeconds: 300 } }; } };
+  const productivity = { sources: { templates: { versions: () => { versions++; return []; } } } };
+  const route = desktopCommandHandler(session as never, null, null, null, null, productivity as never);
+  const load = { templateId: "tmpl-synthetic", workspace: process.cwd() };
+  for (const invalid of [
+    { ...load, workspaceId: "old" }, { ...load, workspace: "relative" }, { ...load, workspace: load.workspace + "\n" },
+    { ...load, templateId: "../../file" }, { ...load, modelKey: "remembered" }, { ...load, policyMaxAttempts: 5 },
+    { ...load, confirmationId: "never" }, { ...load, sessionId: "last" }, { ...load, taskId: "last" },
+  ]) await assert.rejects(() => route("productivity_template_load", invalid));
+  assert.equal(catalogs, 0);
+  assert.equal(versions, 0);
+  await assert.rejects(() => route("productivity_template_load", load), { code: "TEMPLATE_NOT_FOUND" });
+  assert.equal(versions, 1);
+  const unavailable = desktopCommandHandler(session as never);
+  await assert.rejects(() => unavailable("productivity_template_load", load), /Unsupported desktop command/);
+});
+
 test("preview and status return the session value untouched, warnings and retryable included", async () => {
   const warnings = [{ code: "scope_not_declared", message: "允许修改范围为空：派工后按只读执行。" }];
   const draft = { draftId: "draft-1", digest: "a".repeat(64), draft: { contract: { timeoutSeconds: 300 }, warnings } };

@@ -5,7 +5,7 @@ import { AdmissionError, enforceModelPolicy, type ModelPolicy } from "./collabor
 import { validateSupportedTaskContract, type ExecutionSelection, type NormalizedTaskContractV2, type TaskContractCheck } from "./task-contract.js";
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
-import { checkDesktopDraft, checkDesktopTarget, mapIsolatedChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
+import { checkDesktopDraft, checkDesktopTarget, checkTemplateScope, mapIsolatedChecks, mapTemplateChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
 import {
   DesktopProjectStore, desktopProjectId, matchDesktopProject, resolveDesktopProject, verifyDesktopProject,
   type DesktopProject, type DesktopProjectCandidate, type DesktopProjectIdentity, type DesktopProjectMatch,
@@ -66,6 +66,8 @@ export interface DesktopDraft {
   projectId: string;
   workspace: { realPath: string; device: string; inode: string };
   isolation?: Pick<DesktopIsolation, "source" | "base">;
+  /** Enables repeated path checks only. A template never grants dispatch authority. */
+  templateId?: string;
   contract: NormalizedTaskContractV2;
   sessionId: string | null;
   quote: { credits: string | null; pricingVerified: boolean; observedAt: string };
@@ -296,7 +298,7 @@ export class DesktopDispatchSession {
    */
   preview(input: unknown): DesktopDraft {
     const required = ["catalogId", "modelKey", "workspace", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"];
-    const allowed = [...required, "projectId", "isolationId"];
+    const allowed = [...required, "projectId", "isolationId", "templateId"];
     if (input && typeof input === "object" && ("draftId" in input || "digest" in input)) {
       desktopFields(input, [...allowed, "draftId", "digest"], [...required, "draftId", "digest"]);
       const record = input as Record<string, unknown>, patch: Record<string, unknown> = {};
@@ -308,7 +310,7 @@ export class DesktopDispatchSession {
   }
   revise(draftId: unknown, digest: unknown, patch: unknown): DesktopDraft {
     const identity = { draftId: text(draftId, 100), digest: text(digest, 128) };
-    desktopKnown(patch, ["catalogId", "modelKey", "workspace", "projectId", "isolationId", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"]);
+    desktopKnown(patch, ["catalogId", "modelKey", "workspace", "projectId", "isolationId", "templateId", "title", "objective", "allowedChanges", "permittedMetadata", "checks", "maxAttempts", "timeoutSeconds", "sessionId"]);
     const original = this.drafts.get(identity.draftId);
     if (!original) fail("DRAFT_CHANGED", "任务约定已失效，请重新核对。");
     if (this.superseded.get(identity.draftId)?.has(identity.digest) || original.digest !== identity.digest) fail("DRAFT_CHANGED", "该版本的任务约定已被新版本取代，请核对当前版本。");
@@ -325,10 +327,12 @@ export class DesktopDispatchSession {
     const isolationId = original.isolation ? original.taskId : undefined;
     if (Object.hasOwn(patch, "isolationId") && patch.isolationId !== isolationId)
       fail("WORKTREE_BINDING", "不能替换此草稿的隔离目录或改为直接派工。请新建草稿。");
+    if (Object.hasOwn(patch, "templateId") && patch.templateId !== original.templateId)
+      fail("DRAFT_CHANGED", "载入模板需要新建草稿，请重新核对任务。");
     const merged: Record<string, unknown> = {
       catalogId: patch.catalogId ?? this.catalogFor(original.contract.execution, original.policyVersion)?.catalogId,
       modelKey: hash(original.contract.execution),
-      workspace, projectId, isolationId,
+      workspace, projectId, isolationId, templateId: original.templateId,
       title: patch.title ?? original.contract.title, objective: patch.objective ?? original.contract.objective,
       allowedChanges: patch.allowedChanges ?? [...original.contract.scope.allowedChanges],
       permittedMetadata: patch.permittedMetadata ?? [...original.contract.scope.permittedMetadata],
@@ -381,19 +385,25 @@ export class DesktopDispatchSession {
     // rejection happened at send — after the native confirmation, inside the
     // dispatch worker — so the user had already agreed to a contract the gate
     // would never accept.
-    const requiredChecks = tree ? mapIsolatedChecks(tree, panelChecks(checks)) : panelChecks(checks);
+    const templateId = input.templateId === undefined ? undefined : text(input.templateId, 80);
+    if (templateId && !/^tmpl-[A-Za-z0-9-]{8,64}$/.test(templateId)) fail("INVALID_REQUEST", "模板编号格式不正确。");
+    let requiredChecks = panelChecks(checks);
+    if (tree) requiredChecks = mapIsolatedChecks(tree, requiredChecks);
+    if (templateId) requiredChecks = mapTemplateChecks(project.realPath, requiredChecks);
     const commandAdmission = admitContractCommandChecks(requiredChecks, project.realPath);
     if (commandAdmission) fail(commandAdmission.code, commandSpecAdmissionMessage(commandAdmission));
     const valid = validateSupportedTaskContract({ schemaVersion: "workbuddy-executor/vnext-2", taskId: identity.taskId, workspaceId: "desktop-" + hash(project.realPath).slice(0,32), title: text(input.title, 200), objective: text(input.objective, 8000),
       execution: model.execution, collaboration: { planId: "pending", expectedPlanRevision: "pending" }, timeoutSeconds: input.timeoutSeconds, maxAttempts: input.maxAttempts,
       scope: { allowedChanges: lines(input.allowedChanges, 100, 500), permittedMetadata: lines(input.permittedMetadata, 100, 500) }, requiredChecks });
     if (!valid.ok || !("execution" in valid.contract)) fail("INVALID_CONTRACT", "任务约定未通过校验，请检查允许修改范围和验收条目。");
+    if (templateId) checkTemplateScope(project.realPath, valid.contract.scope);
     // Remembering the identity is local bookkeeping only; the next selection
     // still re-reads the directory before anything is dispatched.
     try { this.dependencies.projects?.remember(source, typeof input.workspace === "string" ? input.workspace : null); } catch { /* the registry is a cache, never the identity */ }
     const value = { draftId: crypto.randomUUID(), taskId: identity.taskId, operationId: identity.operationId, revision: identity.revision, expiresAt: identity.expiresAt ?? catalog.expiresAt,
       projectId: desktopProjectId(source), workspace: project, contract: valid.contract as NormalizedTaskContractV2, sessionId: this.sessionId(input),
       ...(tree ? { isolation: { source: tree.source, base: tree.base } } : {}),
+      ...(templateId ? { templateId } : {}),
       quote: { credits: model.credits, pricingVerified: model.pricingVerified, observedAt: catalog.observedAt }, policyVersion: catalog.policy.version,
       warnings: scopeWarnings((valid.contract as NormalizedTaskContractV2).objective, (valid.contract as NormalizedTaskContractV2).scope.allowedChanges) };
     return { ...value, digest: hash(value) };

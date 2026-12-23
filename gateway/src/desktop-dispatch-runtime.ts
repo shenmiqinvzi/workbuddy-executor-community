@@ -190,7 +190,7 @@ export async function runDesktopDispatchWorker(config:Config,requestId:string,en
   } catch(error) {
     const operation=store?.operations.get(draft.operationId);
     const uncertain=!!operation&&operation.state!=="rejected";
-    const reason = error instanceof AdmissionError && ["WORKTREE_PATH", "WORKTREE_INPUT_MISSING", "WORKTREE_BINDING", "WORKTREE_STALE", "SESSION_REQUIRED"].includes(error.code)
+    const reason = error instanceof AdmissionError && ["WORKTREE_PATH", "WORKTREE_INPUT_MISSING", "WORKTREE_BINDING", "WORKTREE_STALE", "SESSION_REQUIRED", "TEMPLATE_PATH", "TEMPLATE_INPUT_MISSING"].includes(error.code)
       ? error.message : "派工未完成。请检查原任务与操作记录后处理，不会自动换模型或重试。";
     journal.finish(requestId,uncertain?"outcome_unknown":"failed",error instanceof AdmissionError?error.code:"DISPATCH_FAILED",uncertain?"派工结果尚未明确。请查询原任务和原操作，不要重复派工。":reason);
   } finally {clearInterval(beat);store?.close();}

@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmFailure, isDefiniteRefusal } from '../dispatch.mjs';
+import { desktopRequest, confirmFailure, isDefiniteRefusal } from '../dispatch.mjs';
 
 const identity = { taskId: 'desktop-task', operationId: 'desktop-send-op' };
 const at = error => confirmFailure(error, identity);
+
+test('a timed out native isolation request points to the original receipt instead of retrying', async t => {
+    const requests = t.mock.method(globalThis, 'fetch', async () => { throw new DOMException('signal timed out', 'TimeoutError'); });
+    await assert.rejects(desktopRequest('isolate'), {code:'DESKTOP_TIMEOUT', message:/隔离修改.*不要重复操作/});
+    assert.equal(requests.mock.callCount(), 1);
+    const result = at({code:'DESKTOP_TIMEOUT'});
+    assert.equal(result.receipt, true);
+    assert.equal(result.consumed, true);
+});
 
 test('a cancelled native confirmation sends nothing and keeps the agreement usable', () => {
     const outcome = at({ code: 'CONFIRMATION_CANCELLED', message: 'cancelled' });
@@ -14,7 +23,7 @@ test('a cancelled native confirmation sends nothing and keeps the agreement usab
 });
 
 test('a refusal before the hand-off is definite: same identity, correct and check again', () => {
-    for (const code of ['QUOTE_CHANGED', 'MODEL_UNVERIFIED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'DRAFT_EXPIRED', 'DISPATCH_NOT_ENABLED', 'SCOPE_NOT_DECLARED', 'PROJECT_IDENTITY_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING']) {
+    for (const code of ['QUOTE_CHANGED', 'MODEL_UNVERIFIED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'DRAFT_EXPIRED', 'DISPATCH_NOT_ENABLED', 'SCOPE_NOT_DECLARED', 'PROJECT_IDENTITY_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING', 'TEMPLATE_PATH', 'TEMPLATE_INPUT_MISSING']) {
         const outcome = at({ code, message: 'synthetic refusal' });
         assert.equal(outcome.consumed, false, code);
         assert.equal(outcome.tone, 'error');

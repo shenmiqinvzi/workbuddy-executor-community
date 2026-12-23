@@ -462,7 +462,7 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
   taskInput.addEventListener("keydown", event => { if (event.key === "Enter") loadPreview(); });
 
   root.replaceChildren(
-    section("项目模板", "模板只保存预设：名称、范围、检查定义和可选的选择建议。保存与归档交给受控桌面壳执行，页面不写文件；实例化会产生新的任务身份，旧模板不携带授权。"),
+    section("项目模板", "在桌面「新建任务 → 项目模板」可用表单保存和载入草稿。这里可以查看版本、归档或使用高级 JSON。每项新任务都需重新选择模型并单独确认。"),
     h("div", { class: "productivity-toolbar" }, refreshTemplates, h("label", { class: "productivity-check", for: "productivity-archived" }, includeArchived, " 显示已归档")),
     templateIssues,
     templateList,

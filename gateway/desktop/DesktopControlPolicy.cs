@@ -29,15 +29,28 @@ internal static class DesktopControlPolicy
         var action = root.GetProperty("action").GetString();
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
-            or "recommend" or "worktree" or "isolate"))
+            or "recommend" or "worktree" or "isolate" or "productivity_template_load"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
+        if (action == "preview" && parameters.TryGetProperty("templateId", out var previewTemplate)
+            && (!IsTemplateId(previewTemplate) || parameters.EnumerateObject().Count(p => p.Name == "templateId") != 1))
+            throw new ArgumentException("A saved template identity is required.");
+        if (action == "productivity_template_load")
+        {
+            if (parameters.EnumerateObject().Count() != 2
+                || !parameters.TryGetProperty("templateId", out var loadId) || !IsTemplateId(loadId)
+                || !parameters.TryGetProperty("workspace", out var workspace) || workspace.ValueKind != JsonValueKind.String
+                || workspace.GetString() is not { Length: > 0 } path || path.Any(char.IsControl) || !Path.IsPathFullyQualified(path))
+                throw new ArgumentException("A saved template identity and an absolute project path are required.");
+        }
         if (action == "isolate")
         {
             // Only the original project and the user's catalog selection cross
             // from the page. The host owns the new task, path and session.
-            if (parameters.EnumerateObject().Count() != 3
+            var registered = parameters.TryGetProperty("projectId", out var registeredId);
+            if (parameters.EnumerateObject().Count() != (registered ? 4 : 3)
+                || registered && (!IsIdentity(registeredId) || !System.Text.RegularExpressions.Regex.IsMatch(registeredId.GetString()!, @"^project-[a-f0-9]{32}\z"))
                 || !parameters.TryGetProperty("workspace", out var project) || project.ValueKind != JsonValueKind.String
                 || project.GetString() is not { Length: > 0 } rootPath || rootPath.Any(char.IsControl) || !Path.IsPathFullyQualified(rootPath)
                 || !parameters.TryGetProperty("catalogId", out var catalog) || !IsIdentity(catalog) || string.IsNullOrWhiteSpace(catalog.GetString())
@@ -86,7 +99,7 @@ internal static class DesktopControlPolicy
         }
         if (action == "productivity_template_instantiate")
         {
-            // A template becomes a draft only through this action, and the budget comes from the
+            // Legacy template drafts use a workspace identity. The budget comes from the
             // stored collaboration policy rather than the request.
             if (parameters.EnumerateObject().Count() != 2 || parameters.EnumerateObject().Any(p => p.Name is not ("templateId" or "workspaceId"))
                 || !parameters.TryGetProperty("templateId", out var templated) || !IsTemplateId(templated)) throw new ArgumentException("A template identity is required.");
@@ -173,7 +186,7 @@ internal static class DesktopControlPolicy
     // and a task id is a bounded string without control characters.
     private static bool IsTemplateId(JsonElement value)
         => value.ValueKind == JsonValueKind.String && value.GetString() is { } text
-        && System.Text.RegularExpressions.Regex.IsMatch(text, "^tmpl-[A-Za-z0-9-]{8,64}$");
+        && System.Text.RegularExpressions.Regex.IsMatch(text, @"^tmpl-[A-Za-z0-9-]{8,64}\z");
     private static bool IsIdentity(JsonElement value)
         => value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 200 } text && !text.Any(char.IsControl);
 }

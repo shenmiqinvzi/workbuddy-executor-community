@@ -6,9 +6,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { TaskStore } from "../src/task-store.js";
 import { DesktopIsolationSession } from "../src/desktop-isolation.js";
-import type { DesktopCatalog } from "../src/desktop-dispatch.js";
+import { desktopWorkspace, type DesktopCatalog } from "../src/desktop-dispatch.js";
 import type { Config } from "../src/config.js";
 import { applyIsolatedEnv } from "./support/isolated-env.js";
+import { desktopProjectId } from "../src/desktop-projects.js";
 
 function fixture(t: TestContext) {
   const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),"wb-isolate-")));
@@ -50,6 +51,22 @@ test("creation requires a committed Git root, explicit confirmation and the same
   f.catalog.catalogId = "cat-2";
   await assert.rejects(f.session.commit({confirmationId:second.confirmation.confirmationId}),{code:"QUOTE_CHANGED"});
   assert.deepEqual(f.store.worktrees.summaries(), []);
+  assert.equal(f.sessions(),0);
+});
+
+test("registered isolation fails closed if a path is replaced or the registration disappears before confirmation", async t => {
+  const f = fixture(t);
+  f.git("init","-q");
+  f.git("commit","-qm","base","--allow-empty");
+  const projectId = desktopProjectId(desktopWorkspace(f.workspace));
+  const item = {projectId,realPath:f.workspace,displayName:"qa",state:"unverified" as const,observedAt:new Date().toISOString()};
+  f.catalog.projects = [{ ...item, projectId:"project-"+"0".repeat(32) }];
+  await assert.rejects(f.session.review({...f.request,projectId:f.catalog.projects[0]!.projectId}),{code:"PROJECT_IDENTITY_CHANGED"});
+  f.catalog.projects = [item];
+  const {confirmation} = await f.session.review({...f.request,projectId});
+  f.catalog.projects = [];
+  await assert.rejects(f.session.commit({confirmationId:confirmation.confirmationId}),{code:"PROJECT_IDENTITY_CHANGED"});
+  assert.deepEqual(f.store.worktrees.summaries(),[]);
   assert.equal(f.sessions(),0);
 });
 

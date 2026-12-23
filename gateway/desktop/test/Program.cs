@@ -103,6 +103,9 @@ Reject(() => DesktopControlPolicy.Decode(WorktreeBody(reference).Replace("\"adop
 var selection = new { workspace = @"C:\项目 1", catalogId = "cat-" + new string('a', 40), modelKey = new string('b', 64) };
 var isolate = DesktopControlPolicy.Decode(WorktreeBody(selection, "isolate"));
 Check(isolate.Action == "isolate", "only an explicit project and model selection can request an isolation dialog");
+var rememberedSelection = new { selection.workspace, selection.catalogId, selection.modelKey, projectId = "project-" + new string('c',32) };
+Check(DesktopControlPolicy.Decode(WorktreeBody(rememberedSelection,"isolate")).Parameters.GetProperty("projectId").GetString() == rememberedSelection.projectId, "registered project identity reaches isolation review");
+Reject(() => DesktopControlPolicy.Decode(WorktreeBody(rememberedSelection with { projectId = "bad-id" }, "isolate")), "isolation rejects malformed project id");
 foreach (var method in new[] { "isolate_review", "isolate_commit" })
     Reject(() => DesktopControlPolicy.Decode(WorktreeBody(selection, method)), "page cannot invoke private method " + method);
 foreach (var invalid in new object[] {
@@ -130,6 +133,36 @@ Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_detail\",
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_detail\",\"parameters\":{\"templateId\":\"../../etc/passwd\"}}"), "template detail cannot read a path");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_archive\",\"parameters\":{\"templateId\":\"tmpl-1234abcd\",\"hard\":true}}"), "template archive refuses extra fields");
 Check(DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":{\"name\":\"draft\"}}}").Action=="productivity_template_save", "template save carries a body for native confirmation");
+{
+    const string templateId = "tmpl-1234abcd", workspace = @"C:\sample project";
+    string Body(object parameters, string action = "productivity_template_load") => JsonSerializer.Serialize(new { action, parameters });
+    Check(DesktopControlPolicy.Decode(Body(new { templateId, workspace })).Action == "productivity_template_load", "load a template into the original workspace");
+    Check(DesktopControlPolicy.Decode(Body(new { templateId, workspace }, "preview")).Action == "preview", "preview accepts the saved template identity");
+    foreach (var invalid in new object[] {
+        new { templateId }, new { workspace }, new { templateId, workspace = "relative" },
+        new { templateId, workspace = "C:\\secret\ncontrol" }, new { templateId = "tmpl-1234abcd\n", workspace },
+        new { templateId, workspace, policy = new { maxAttempts = 10 } }, new { templateId, workspace, taskId = "old" },
+        new { templateId, workspace, modelKey = "reuse" }, new { templateId, workspace, confirmationId = Guid.NewGuid() } })
+        Reject(() => DesktopControlPolicy.Decode(Body(invalid)), "load refuses malformed paths or authority in " + JsonSerializer.Serialize(invalid));
+    Reject(() => DesktopControlPolicy.Decode(Body(new { templateId = "../path" }, "preview")), "preview refuses path-shaped template ids");
+    var template = new {
+        name = "中文模板", kind = "manual",
+        project = new {
+            workspaceRoot = workspace, titleTemplate = "检查标题", objectiveTemplate = "检查项目文件",
+            timeoutSeconds = 700, maxAttempts = 2,
+            scope = new { allowedChanges = new[] { "src/**" }, permittedMetadata = new[] { "package.json" } },
+            requiredChecks = new[] {
+                new { kind = "command", definition = "{\"executable\":\"test.exe\"}" },
+                new { kind = "semantic", definition = "人工核对结果" }
+            },
+        }
+    };
+    var summary = DesktopProductivityConfirmation.TemplateSummary(DesktopControlPolicy.Decode(Body(new { templateId, template }, "productivity_template_save")).Parameters);
+    foreach (var field in new[] { templateId, "新版本", "中文模板", "检查标题", "检查项目文件", workspace, "src/**", "package.json", "700 秒", "2 轮", "审查时将真实执行", "test.exe", "人工核对结果" })
+        Check(summary.Contains(field), "template save confirmation shows " + field);
+    var fresh = DesktopProductivityConfirmation.TemplateSummary(JsonSerializer.SerializeToElement(new { template }));
+    Check(fresh.Contains("新建模板") && !fresh.Contains(templateId), "new template confirmation has no existing identity");
+}
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":{\"name\":\"draft\"},\"activate\":true}}"), "template save cannot ask for activation");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":\"not an object\"}}"), "template save needs an object body");
 Reject(()=>DesktopControlPolicy.Decode("{\"action\":\"productivity_template_save\",\"parameters\":{\"template\":{\"name\":\"draft\"},\"templateId\":\"tmpl-short\"}}"), "template save refuses a malformed identity");
@@ -343,6 +376,15 @@ try
             using var control = ConfirmationDialogs.ReviewText(summary);
             Check(control.IsHandleCreated && control.ReadOnly && !control.DetectUrls && !control.WordWrap &&
                 control.Text.ReplaceLineEndings("\n") == summary.ReplaceLineEndings("\n"), "native patch text preserves long UTF-8 lines as plain text");
+            using var dialog = new Form { ShowInTaskbar = false, Opacity = 0 };
+            using var box = new CheckBox();
+            using var confirm = new Button { Enabled = false };
+            using var cancel = new Button();
+            dialog.Controls.AddRange([box, confirm, cancel]);
+            dialog.Shown += (_, _) => { box.Checked = true; confirm.Enabled = true; };
+            var expired = ConfirmationDialogs.Answer(dialog, null!, box, confirm, cancel, DateTimeOffset.UtcNow.AddMilliseconds(450));
+            Check(expired.ClosedBy == "Expired" && !expired.Confirmed && !expired.ConfirmEnabledFinal,
+                "a checked but unattended native confirmation closes without authorizing anything");
         }
         catch (Exception error) { textFailure = error; }
     });
@@ -352,19 +394,20 @@ try
     if (textFailure is not null) throw textFailure;
 
     var fields = DesktopControlPolicy.Decode(WorktreeBody(reference));
+    string Issued(int secondsAgo) => DateTimeOffset.UtcNow.AddSeconds(-secondsAgo).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
     var identity = new {
         action = "worktree", confirmationId = Guid.NewGuid().ToString("D"), subject = "adopt:" + reference.taskId,
-        reference.taskId, revision = previewId, digest = new string('e', 64), consumedAt = (string?)null,
+        reference.taskId, revision = previewId, digest = new string('e', 64), issuedAt = Issued(0), consumedAt = (string?)null,
     };
     var trace = new List<string>();
-    async Task Decision(bool consent, bool connected = true, bool replaced = false, string? revision = null)
+    async Task Decision(bool consent, bool connected = true, bool replaced = false, string? revision = null, string? issuedAt = null, bool lateClick = false)
     {
         trace.Clear();
         Task<JsonElement> Send(string method, JsonElement body)
         {
             trace.Add(method);
             if (method == "worktree_review")
-                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = identity with { revision = revision ?? identity.revision }, text = summary }));
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = identity with { revision = revision ?? identity.revision, issuedAt = issuedAt ?? identity.issuedAt }, text = summary }));
             Check(method == "worktree_commit" && body.EnumerateObject().Count() == 4
                 && body.GetProperty("taskId").GetString() == reference.taskId && body.GetProperty("action").GetString() == reference.action
                 && body.GetProperty("previewId").GetString() == previewId && body.GetProperty("confirmationId").GetString() == identity.confirmationId,
@@ -372,10 +415,13 @@ try
             return Task.FromResult(JsonSerializer.SerializeToElement(new { accepted = true }));
         }
         var result = await DesktopWorktreeConfirmation.RunAsync(fields, Send, () => connected,
-            (verified, text) => controller.Ask(null!, verified, _ =>
+            (verified, text, expiresAt) => controller.Ask(null!, verified, _ =>
             {
                 trace.Add("asked");
                 Check(text == summary && verified.WindowKind == "worktree_adopt", "the native window receives the entire service review");
+                Check(expiresAt == DateTimeOffset.Parse(issuedAt ?? identity.issuedAt, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(300),
+                    "the window expires exactly five minutes from service issuance");
+                if (lateClick) Thread.Sleep(expiresAt - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(100));
                 if (replaced) connected = false;
                 return new DialogAnswer(consent, false, consent, false, consent, consent ? "Confirmed" : "UserClosing");
             }));
@@ -388,6 +434,9 @@ try
     }
     await StopBeforeCommit(Decision(true, connected: false), "WORKTREE_UNAVAILABLE");
     await StopBeforeCommit(Decision(true, revision: new string('f', 64)), "WORKTREE_STALE", "worktree_review");
+    foreach (var invalidTime in new[] { "", "invalid", Issued(-60), Issued(300) })
+        await StopBeforeCommit(Decision(true, issuedAt: invalidTime), "WORKTREE_STALE", "worktree_review");
+    await StopBeforeCommit(Decision(true, issuedAt: Issued(298), lateClick: true), "WORKTREE_STALE", "worktree_review", "asked");
     await StopBeforeCommit(Decision(false), "CONFIRMATION_CANCELLED", "worktree_review", "asked");
     await StopBeforeCommit(Decision(true, replaced: true), "WORKTREE_UNAVAILABLE", "worktree_review", "asked");
     await Decision(true);
@@ -396,12 +445,12 @@ try
     Check(worktreeAudit.Contains("worktree_adopt") && !worktreeAudit.Contains("fixture-only") && !worktreeAudit.Contains(new string('x', 80)),
         "worktree audit contains the choice and identity without review text");
 
-    async Task Prepare(bool consent, bool connected = true, bool switched = false, bool stale = false, bool mismatched = false)
+    async Task Prepare(bool consent, bool connected = true, bool switched = false, bool stale = false, bool mismatched = false, int age = 0)
     {
         trace.Clear();
         const string statement = "isolation-fixture-only · 仅创建隔离目录和 DSH 空会话，尚未派工。";
         var issued = identity with {
-            action = "isolate", confirmationId = Guid.NewGuid().ToString("D"), taskId = "desktop-new",
+            action = "isolate", confirmationId = Guid.NewGuid().ToString("D"), taskId = "desktop-new", issuedAt = Issued(age),
             subject = mismatched ? "another-task" : "desktop-new", revision = stale ? "previous-catalog" : selection.catalogId,
         };
         Task<JsonElement> Send(string method, JsonElement body)
@@ -417,11 +466,13 @@ try
             return Task.FromResult(JsonSerializer.SerializeToElement(new { issued.taskId, workspace = targetDirectory.realPath }));
         }
         var result = await DesktopWorktreeConfirmation.RunAsync(isolate, Send, () => connected,
-            (verified, text) => controller.Ask(null!, verified, _ =>
+            (verified, text, expiresAt) => controller.Ask(null!, verified, _ =>
             {
                 trace.Add("asked");
                 Check(verified.WindowKind == "isolate" && verified.TaskId == issued.taskId && text == statement,
                     "creation has its own native consent and complete server text");
+                Check(expiresAt == DateTimeOffset.Parse(issued.issuedAt, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(300),
+                    "creation also uses the service deadline");
                 if (switched) connected = false;
                 return new DialogAnswer(consent, false, consent, false, consent, consent ? "Confirmed" : "UserClosing");
             }));
@@ -431,6 +482,7 @@ try
     await StopBeforeCommit(Prepare(true, connected: false), "WORKTREE_UNAVAILABLE");
     await StopBeforeCommit(Prepare(true, stale: true), "WORKTREE_STALE", "isolate_review");
     await StopBeforeCommit(Prepare(true, mismatched: true), "WORKTREE_STALE", "isolate_review");
+    await StopBeforeCommit(Prepare(true, age: 300), "WORKTREE_STALE", "isolate_review");
     await StopBeforeCommit(Prepare(false), "CONFIRMATION_CANCELLED", "isolate_review", "asked");
     await StopBeforeCommit(Prepare(true, switched: true), "WORKTREE_UNAVAILABLE", "isolate_review", "asked");
     await Prepare(true);

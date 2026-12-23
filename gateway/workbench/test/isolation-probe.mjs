@@ -191,7 +191,14 @@ async function connect(profile, child) {
       for (const type of ['mousePressed', 'mouseReleased'])
         await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount });
   };
-  return { send, evaluate, click, errors, close: () => socket.close() };
+  function close() {
+    // Chromium may close the socket before it answers Browser.close. Wait for
+    // the specific child process below, not a CDP response or a fixed delay.
+    if (socket.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify({ id: ++next, method: 'Browser.close' }));
+    socket.close();
+  }
+  return { send, evaluate, click, errors, close };
 }
 
 async function exercise(browser, url, data, out, width) {
@@ -383,19 +390,24 @@ export async function runProbe(modes, setup, exerciseScenario) {
         server.closeAllConnections();
       }
     }
-    console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium', modes }));
   } catch (error) {
     if (browser) console.error(out, await browser.evaluate('document.body.innerText.slice(-480)').catch(() => ''));
     throw error;
   } finally {
-    browser?.close();
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
-      child.kill();
-      await exited;
+      // Let the browser flush and release its disposable Windows profile.
+      // On a failed startup or a stalled close, stop only our own child.
+      const fallback = setTimeout(() => child.kill(), 5000);
+      try {
+        if (browser) browser.close();
+        else child.kill();
+        await exited;
+      } finally { clearTimeout(fallback); }
     }
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+    await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
+  console.log(JSON.stringify({ ok: true, widths, out, source: 'synthetic HTTP + Chromium', modes }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)

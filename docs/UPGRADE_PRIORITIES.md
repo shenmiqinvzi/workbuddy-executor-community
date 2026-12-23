@@ -54,15 +54,16 @@
 
 - [x] 明确选择隔离后才创建工作树。派工前展示原项目、基线和隔离位置。非 Git 项目、没有提交或已有待处理工作树时，说明原因并提供下一步，不能悄悄改为直接修改。
 - [x] 派工、返工、检查工作目录和输入路径均绑定同一隔离任务。缺少依赖或路径无法映射时提示处理，不自动运行安装脚本。
-- [ ] 放弃草稿时能从 U1 找回未派工目录。两端分别走通桌面创建、派工、审查、决定和重启回读，全程无需手填工作树路径或调用 MCP 工具。直接派工回归通过。
+- [x] 放弃草稿时能从 U1 找回未派工目录。直接派工回归通过。双端合成执行器均已通过桌面私有通道的完整流程。
+- [ ] 真实双端分别走通桌面创建、派工、审查、决定和重启回读，全程无需手填工作树路径或调用 MCP 工具。
 
 ## U3　表单配置检查与复用项目模板
 
 沿用[项目模板](../gateway/src/project-template.ts)和[模板管理](../gateway/workbench/productivity.mjs)。例如，同一项目每次都只允许改 `src/`，并运行相同的测试，第二次派工只需载入模板、修改目标并核对范围。
 
-- [ ] 用表单填写程序、参数、工作目录、超时和输入文件，支持从当前草稿保存模板。保留高级 JSON 输入，两种方式生成等价的检查定义。
-- [ ] 载入模板产生新草稿。按本次目标目录校验路径，标明失效文件和越界项。切换隔离模式时不沿用上次的临时目录。
-- [ ] 从同一模板分别创建直接和隔离任务，无需手写 JSON。任务编号不同，不继承上次会话、模型选择或授权。编辑模板不改历史任务。
+- [x] 用表单填写程序、参数、工作目录、超时和输入文件，支持从当前草稿保存模板。保留高级 JSON 输入，两种方式生成等价的检查定义。
+- [x] 载入模板产生新草稿。按本次目标目录校验路径，标明失效文件和越界项。切换隔离模式时不沿用上次的临时目录。
+- [x] 从同一模板分别创建直接和隔离任务，无需手写 JSON。任务编号不同，不继承上次会话、模型选择或授权。编辑模板不改历史任务。
 
 ## 本轮边界
 
@@ -71,6 +72,16 @@
 - [第二台 Windows 电脑验收](https://github.com/shenmiqinvzi/workbuddy-executor-community/issues/3)继续独立跟踪。本机测试、模拟数据和异机结果分开记录。
 
 ## 验证记录
+
+GitHub Actions 的 Windows 回归与配对检查按提交跟踪。下表中的后端通过数不含跳过项。未合并主分支，未发布新版。
+
+| 阶段 | 回归 | 后端通过 / 跳过 / 失败 | 前端通过 | 桌面通过 | 配对 |
+| --- | --- | --- | --- | --- | --- |
+| U1.1 | [b64b4b0](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51296337264) | 1770 / 14 / 0 | 182 | 159 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51296337182) |
+| U1.2 | [9642adc](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917202) | 1777 / 14 / 0 | 183 | 190 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51298917349) |
+| U2 | [495420e](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341248) | 1785 / 14 / 0 | 183 | 221 | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51301341239) |
+
+U3 本机通过前端 187 项、桌面 265 项、验收矩阵 53 场景与 HTTP 冒烟 25 步。远端结果见[开发分支检查](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions?query=branch%3Afeat%2Fdesktop-worktree-upgrades)。
 
 ### U1.1 · 本机已验证
 
@@ -84,10 +95,18 @@
 - [桌面决策测试](../gateway/test/desktop-worktrees.test.ts)使用真实 Git、临时 SQLite 与合成执行器。采纳后在原目录复测，冲突时保留同名未跟踪文件及暂存状态。覆盖目录锁、失效审查、其他客户端抢先决定、过期和重复确认。
 - [宿主测试](../gateway/test/desktop-worktree-host.test.ts)通过实际 Node 子进程验证只读 HTTP 拒绝写入、私有命令确认、放弃和重新查询。原生策略测试覆盖长文本、默认不勾选、票据与审计脱敏。
 - Chrome 在 1280、390、320 像素下分别测试普通浏览器和模拟桌面，覆盖双击、取消、旧预览、断线后先回读、仅清理和重新进入详情。模拟桌面未调用真实模型。
-- 真实派工单列。检查发现 WorkBuddy 注册端口当前属于其他进程，未改动用户服务。DSH 真实链路与 U2 桌面入口一起跟踪。异机仍由 Issue #3 跟踪。
+- 真实派工单列。检查发现 WorkBuddy 注册端口当前属于其他进程，未改动用户服务。DSH 在真实 WebView2 验收窗口读取了来源、模型、档位和未知费率。创建目录的原生确认到期后取消，未提交派工。独立验收库中任务和工作树均为零，临时项目同名文件和暂存区哈希未变。异机仍由 Issue #3 跟踪。
 
 ### U2 · 桌面入口与合成验收
 
 - [创建测试](../gateway/test/isolation-creation.test.ts)与[绑定测试](../gateway/test/desktop-isolation.test.ts)覆盖空仓库、非 Git、已有目录、基线变化、重复提交、模型变更、输入缺失、路径越界、链接和 DSH 专属会话。在临时工作树内运行 Node 检查，区分原目录与隔离目录的内容。
-- [桌面通道测试](../gateway/test/desktop-dispatch-e2e.test.ts)使用合成 WorkBuddy 和 DSH 验证直接及隔离派工、真实 Git、SQLite、独立进程、会话与任务绑定和重启回读。审查、决定和目录占用另由 U1 测试覆盖。通过合成验证不代表真实派工闭环已通过。
+- [桌面通道测试](../gateway/test/desktop-dispatch-e2e.test.ts)使用合成 WorkBuddy 和 DSH 验证直接及隔离派工、真实 Git、SQLite、独立进程、会话与任务绑定和重启回读。两端经独立审查和验收后，WorkBuddy 采纳并在原项目复跑 Node 检查，DSH 遇到同名冲突后拒绝采纳并放弃。核对原项目暂存区、未提交内容、重复确认、决定前后的重启回读。目录占用另由 U1 测试覆盖。
 - [浏览器探针](../gateway/workbench/test/isolation-dispatch-probe.mjs)覆盖直接默认、两端隔离、模式锁定、刷新、失败恢复、错误回执拦截及窄屏提示。真实双端完整闭环与第二台电脑验证保留待验。
+
+### U3 · 表单与模板验证
+
+- [表单测试](../gateway/workbench/test/check-editor.test.mjs)把表单和高级 JSON 交给实际命令解析与模板校验，覆盖多条命令、带空格参数、非法字段、超时范围和缺少输入。无法无损转换的参数保留在高级模式。
+- [模板测试](../gateway/test/desktop-template.test.ts)验证旧格式、跨项目映射、失效路径、目录链接、版本与归档重开、语义检查类型不变，以及预览至后台交接的重新核验。模拟外部编辑和竞争保存，验证拒绝过期写入、完整备份损坏内容及失败后恢复。
+- [Chrome 探针](../gateway/workbench/test/check-editor-probe.mjs)在 1280、390、320 像素下核对普通浏览器和合成桌面。验证登记项目身份保留、预览迟到不覆盖编辑、保存取消、失败恢复、显式替换、旧会话与模型清空、同一模板生成直接和隔离两项任务、重新载入不复用旧隔离位置。
+- [同模板端到端测试](../gateway/test/desktop-dispatch-e2e.test.ts)经实际桌面私有通道，以同一模板先后执行模拟 DSH 直接任务和 WorkBuddy 隔离任务。前者运行 Node 命令并通过独立审查后才释放容量。模板升版并重开服务后，核验两次任务身份、路径、会话和历史条款。
+- [桌面策略测试](../gateway/desktop/test/Program.cs)核对模板预算与逐项检查，验证隔离确认窗口按签发时间过期自动关闭。模板验收全程使用临时存储和合成执行器。

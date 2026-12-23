@@ -29,11 +29,11 @@ function serviceFor(config:Config,store:TaskStore,env:NodeJS.ProcessEnv) {
   const coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));
   return {coordinator,service:new TaskApplicationService(coordinator,config.maxTaskAttempts??3,runsDirectory(config),configuredDshCoordinator(store,runsDirectory(config),env))};
 }
-export async function inspectDesktopControl(config:Config,taskId:string,kind:DesktopControlKind,env:NodeJS.ProcessEnv=process.env):Promise<DesktopControlSnapshot> {
+export async function inspectDesktopControl(config:Config,taskId:string,kind:DesktopControlKind,env:NodeJS.ProcessEnv=process.env,createService:typeof serviceFor=serviceFor):Promise<DesktopControlSnapshot> {
   enabled(config,env);
   const store=new TaskStore(config.dbFile);
   try {
-    const {service}=serviceFor(config,store,env),task=service.requireTask(taskId);
+    const {service}=createService(config,store,env),task=service.requireTask(taskId);
     if(!task.attemptId||!task.revision||!task.workspace)throw new AdmissionError("ACTION_UNAVAILABLE","任务缺少当前轮次或项目记录。");
     const saved=store.getContract(taskId);
     if(saved.state!=="found")throw new AdmissionError("CONTRACT_INTEGRITY","原始任务约定不可核验；历史记录保留只读。");

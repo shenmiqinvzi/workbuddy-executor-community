@@ -153,7 +153,7 @@ internal static class DesktopWorktreeConfirmation
     // channel. Both operations must finish in the window that opened them.
     public static async Task<JsonElement> RunAsync(DesktopWebCommand request,
         Func<string, JsonElement, Task<JsonElement>> call, Func<bool> current,
-        Func<ConfirmationTicket, string, ConfirmationOutcome> ask)
+        Func<ConfirmationTicket, string, DateTimeOffset, ConfirmationOutcome> ask)
     {
         void CheckConnection()
         {
@@ -176,7 +176,21 @@ internal static class DesktopWorktreeConfirmation
             || !DesktopControlPolicy.IsFingerprint(ticket.Digest) || issued.GetProperty("consumedAt").ValueKind != JsonValueKind.Null
             || review.GetProperty("text").GetString() is not { Length: > 0 } text || text.Contains('\0'))
             throw new DesktopCommandError("WORKTREE_STALE", "确认内容已失效，请重新核对项目和操作。");
-        var answer = ask(ticket, text);
+        // The five minutes start at service issuance. Transport and rendering
+        // time count, and a click queued before the timer tick cannot extend it.
+        DesktopCommandError Expired() => new("WORKTREE_STALE", creating
+            ? "本次确认已失效，未创建隔离目录，也未派工。请重新核对项目与模型。"
+            : "本次确认已失效，未提交隔离修改操作。请刷新预览后重新核对。");
+        var received = Stopwatch.GetTimestamp();
+        var now = DateTimeOffset.UtcNow;
+        if (!issued.TryGetProperty("issuedAt", out var time) || time.ValueKind != JsonValueKind.String
+            || !time.TryGetDateTimeOffset(out var issuedAt) || time.GetString()?.EndsWith('Z') != true
+            || issuedAt > now || now - issuedAt >= TimeSpan.FromMinutes(5))
+            throw Expired();
+        var expiresAt = issuedAt.AddMinutes(5);
+        var answer = ask(ticket, text, expiresAt);
+        if (answer.ClosedBy == "Expired" || DateTimeOffset.UtcNow >= expiresAt || Stopwatch.GetElapsedTime(received) >= expiresAt - now)
+            throw Expired();
         if (answer.Ticket != ticket || !answer.Confirmed || !answer.ConsentFinal || !answer.ConfirmEnabledFinal)
             throw new DesktopCommandError("CONFIRMATION_CANCELLED", "已取消本次操作，可返回核对最新状态。");
         CheckConnection();
@@ -184,7 +198,7 @@ internal static class DesktopWorktreeConfirmation
         return await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId = revision, confirmationId = ticket.ConfirmationId }));
     }
 
-    public static DialogAnswer Show(IWin32Window owner, ConfirmationTicket ticket, string text)
+    public static DialogAnswer Show(IWin32Window owner, ConfirmationTicket ticket, string text, DateTimeOffset expiresAt)
     {
         var (title, consent, button) = ticket.WindowKind switch
         {
@@ -194,7 +208,8 @@ internal static class DesktopWorktreeConfirmation
             "worktree_cleanup" => ("重试清理隔离目录", "我已核对原决定，同意仅清理隔离目录", "确认清理"),
             _ => throw new ArgumentException("Unsupported worktree decision.")
         };
-        return ConfirmationDialogs.Show(owner, title, text + $"\n\n确认编号  {ticket.ConfirmationId}", consent, button, completeText: true);
+        return ConfirmationDialogs.Show(owner, title, $"请于 {expiresAt.ToLocalTime():HH:mm:ss} 前核对确认，过期自动关闭。\n\n{text}\n\n确认编号  {ticket.ConfirmationId}",
+            consent, button, completeText: true, expiresAt: expiresAt);
     }
 }
 
@@ -221,7 +236,7 @@ internal static class ConfirmationDialogs
         catch { text.Dispose(); throw; }
     }
 
-    public static DialogAnswer Show(IWin32Window owner, string title, string summary, string consentText, string confirmText, bool completeText = false)
+    public static DialogAnswer Show(IWin32Window owner, string title, string summary, string consentText, string confirmText, bool completeText = false, DateTimeOffset? expiresAt = null)
     {
         using var dialog=new Form {Text=title,Width=720,Height=610,MinimumSize=new Size(560,440),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=Color.FromArgb(243,246,248),Font=new Font("Microsoft YaHei UI",10)};
         TextBoxBase text = completeText ? ReviewText(summary) : new TextBox {Text=summary,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=Color.White};
@@ -234,11 +249,11 @@ internal static class ConfirmationDialogs
         var content=new Panel {Dock=DockStyle.Fill,Padding=new Padding(20)};content.Controls.Add(text);
         dialog.Controls.Add(content);dialog.Controls.Add(footer);dialog.CancelButton=cancel;
         dialog.Shown+=(_,_)=>{text.SelectionStart=0;text.SelectionLength=0;text.ScrollToCaret();consent.Focus();};
-        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel);
+        return ConfirmationDialogs.Answer(dialog, owner, consent, confirm, cancel, expiresAt);
     }
 
     // All dialogs record the initial state, checkbox and closing reason.
-    public static DialogAnswer Answer(Form dialog, IWin32Window owner, CheckBox consent, Button confirm, Button cancel)
+    public static DialogAnswer Answer(Form dialog, IWin32Window owner, CheckBox consent, Button confirm, Button cancel, DateTimeOffset? expiresAt = null)
     {
         var consentInitial = consent.Checked;
         var confirmInitial = confirm.Enabled;
@@ -246,7 +261,23 @@ internal static class ConfirmationDialogs
         dialog.FormClosing += (_, e) => closedBy = e.CloseReason.ToString();
         var closedFromButton = false;
         confirm.Click += (_, _) => closedFromButton = true;
+        using var timer = expiresAt.HasValue ? new System.Windows.Forms.Timer { Interval = 200 } : null;
+        var started = Stopwatch.GetTimestamp();
+        var remaining = expiresAt - DateTimeOffset.UtcNow;
+        bool Expired() => expiresAt.HasValue && (DateTimeOffset.UtcNow >= expiresAt || Stopwatch.GetElapsedTime(started) >= remaining);
+        if (timer is not null)
+        {
+            timer.Tick += (_, _) =>
+            {
+                if (!Expired()) return;
+                timer.Stop();
+                confirm.Enabled = false;
+                dialog.DialogResult = DialogResult.Cancel;
+            };
+            timer.Start();
+        }
         var result = dialog.ShowDialog(owner);
+        if (Expired()) return new DialogAnswer(false, consentInitial, consent.Checked, confirmInitial, false, "Expired");
         // The window is closed but not yet disposed, so the final control state is still readable.
         return new DialogAnswer(result == DialogResult.OK, consentInitial, consent.Checked, confirmInitial, confirm.Enabled, closedFromButton ? "Confirmed" : closedBy);
     }

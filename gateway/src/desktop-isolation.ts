@@ -6,11 +6,12 @@ import { AdmissionError } from "./collaboration.js";
 import { ConfirmationLedger } from "./desktop-confirmation.js";
 import { desktopExact, desktopWorkspace, type DesktopDispatchSession } from "./desktop-dispatch.js";
 import { checkDatabase } from "./desktop-worktrees.js";
+import { desktopProjectId } from "./desktop-projects.js";
 import { DshClient } from "./dsh-client.js";
 import { TaskStore } from "./task-store.js";
 import { digest, refuse, repository } from "./worktree-git.js";
 
-type Selection = { workspace: string; catalogId: string; modelKey: string };
+type Selection = { workspace: string; projectId?: string; catalogId: string; modelKey: string };
 type Pending = Selection & { taskId: string; repoDigest: string; dbIdentity: string };
 type Dispatch = Pick<DesktopDispatchSession, "catalog" | "bindIsolation">;
 
@@ -37,6 +38,9 @@ export class DesktopIsolationSession {
   private async choice(input: Selection) {
     const catalog = await this.dispatch.catalog();
     if (!catalog.dispatchEnabled) refuse("DISPATCH_NOT_ENABLED", "当前安装只能查看隔离修改。");
+    if (input.projectId !== undefined && (!catalog.projects?.some(item => item.projectId === input.projectId && item.realPath === input.workspace) ||
+        desktopProjectId(desktopWorkspace(input.workspace)) !== input.projectId))
+      refuse("PROJECT_IDENTITY_CHANGED", "项目登记或目录身份已变化，请重新选择项目后再创建隔离目录。");
     const model = catalog.models.find(item => item.key === input.modelKey);
     if (catalog.catalogId !== input.catalogId || !model)
       refuse("QUOTE_CHANGED", "来源、模型、项目或费率已改变，请刷新后重新核对。");
@@ -45,16 +49,20 @@ export class DesktopIsolationSession {
   }
 
   async review(input: unknown) {
-    desktopExact(input, ["workspace", "catalogId", "modelKey"]);
+    const registered = typeof input === "object" && input !== null && Object.hasOwn(input, "projectId");
+    desktopExact(input, ["workspace", "catalogId", "modelKey", ...(registered ? ["projectId"] : [])]);
+    if (registered && (typeof input.projectId !== "string" || !/^project-[a-f0-9]{32}$/.test(input.projectId)))
+      refuse("INVALID_REQUEST", "请重新选择已登记的项目。");
+    const selected = registered ? { projectId: input.projectId as string } : {};
     const { workspace, catalogId, modelKey } = input;
     if (typeof workspace !== "string" || typeof catalogId !== "string" || typeof modelKey !== "string")
       refuse("INVALID_REQUEST", "请选择原项目和本次任务的执行模型。");
     const dbIdentity = checkDatabase(this.config);
     const repo = selectedRepository(workspace);
-    const model = await this.choice({ workspace, catalogId, modelKey });
+    const model = await this.choice({ workspace, catalogId, modelKey, ...selected });
     const { executorId, connectionId, providerId, modelId, reasoningEffort } = model.execution;
     const taskId = "desktop-" + randomUUID();
-    const pending = { taskId, catalogId, modelKey, workspace: repo.root, repoDigest: digest(repo), dbIdentity };
+    const pending = { ...selected, taskId, catalogId, modelKey, workspace: repo.root, repoDigest: digest(repo), dbIdentity };
     const confirmation = this.confirmations.issue({ action: "isolate", subject: taskId, taskId, revision: catalogId, digest: digest(pending) });
     if (this.pending.size >= 32) this.pending.delete(this.pending.keys().next().value!);
     this.pending.set(confirmation.confirmationId, pending);

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { commandSpecAdmissionMessage, insideDirectory, parseCommandSpec } from "./command-spec.js";
-import type { TaskContractCheck } from "./task-contract.js";
+import type { TaskContractCheck, TaskContractScope } from "./task-contract.js";
 import type { DesktopDraft } from "./desktop-dispatch.js";
 import { loadTreeBinding } from "./task-worktrees.js";
 import { digest, refuse, repository, verifyTree } from "./worktree-git.js";
@@ -53,27 +53,36 @@ export function checkDesktopTarget(file: string | undefined, directory: string, 
   } finally { db.close(); }
 }
 
-function mappedPath(tree: DesktopIsolation, input: string, kind: "directory" | "file" | "argument", field: string) {
-  const { source, workspace } = tree;
+interface CheckRoots { source: string; workspace: string; template?: boolean }
+
+function mappedPath(tree: CheckRoots, input: string, kind: "directory" | "file" | "argument", field: string) {
+  const { source, workspace, template } = tree;
   let mapped: string;
+  let stat: fs.Stats | undefined;
   try {
-    const root = insideDirectory(source, input) ? source : workspace;
+    const root = template || insideDirectory(source, input) ? source : workspace;
     if (!insideDirectory(root, input)) throw Error();
-    const relative = path.relative(root, resolveWorkspaceRead(root, input));
+    // A saved project may have moved. Its former location is lexical data,
+    // never a reason to access that drive or follow a link on the old host.
+    if (/^(?:[\\/]{2}[?.][\\/])|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/.test(input)) throw Error();
+    const relative = path.relative(root, template ? input : resolveWorkspaceRead(root, input));
     if (relative.split(path.sep).some(part => part.toLowerCase() === ".git")) throw Error();
     mapped = resolveWorkspaceRead(workspace, path.join(workspace, relative));
+    stat = fs.statSync(mapped, { throwIfNoEntry: false });
   } catch {
+    if (template) refuse("TEMPLATE_PATH", `${field} 无法映射到本次项目，请核对越界路径、链接和 Git 控制文件。路径为 ${input}`);
     refuse("WORKTREE_PATH", `${field} 无法映射到隔离目录，请移除链接、越界路径或 Git 控制文件。路径为 ${input}`);
   }
-  const stat = fs.statSync(mapped, { throwIfNoEntry: false });
-  if (!stat || !((kind !== "file" && stat.isDirectory()) || (kind !== "directory" && stat.isFile())))
+  if (!stat || !((kind !== "file" && stat.isDirectory()) || (kind !== "directory" && stat.isFile()))) {
+    if (template) refuse("TEMPLATE_INPUT_MISSING", `${field} 在本次项目中不存在或类型不符，请核对路径 ${mapped}`);
     refuse("WORKTREE_INPUT_MISSING", `${field} 在隔离目录中不可用。请核对提交或手动准备缺少的依赖，不会自动安装。路径为 ${mapped}`);
+  }
   return mapped;
 }
 
 // Map only structured paths. Never evaluate shell text, split an argument,
 // look up an executable through PATH or run an installer to make it exist.
-export function mapIsolatedChecks(tree: DesktopIsolation, checks: readonly TaskContractCheck[]): TaskContractCheck[] {
+function mapChecks(tree: CheckRoots, checks: readonly TaskContractCheck[]): TaskContractCheck[] {
   return checks.map((check, index) => {
     if (check.kind !== "command") return check;
     const label = `第 ${index + 1} 项检查`;
@@ -84,19 +93,26 @@ export function mapIsolatedChecks(tree: DesktopIsolation, checks: readonly TaskC
     // parseCommandSpec requires a non-empty inputs array.
     const inputs = spec.inputs!.map(file => mappedPath(tree, path.isAbsolute(file) ? file : path.resolve(spec.cwd, file), "file", label + "的输入文件"));
     let executable = spec.executable;
-    if (insideDirectory(tree.source, executable) || insideDirectory(tree.workspace, executable)) {
+    if (insideDirectory(tree.source, executable) || (!tree.template && insideDirectory(tree.workspace, executable))) {
       executable = mappedPath(tree, executable, "file", label + "的程序");
     } else {
-      if (!fs.statSync(executable, { throwIfNoEntry: false })?.isFile())
-        refuse("WORKTREE_INPUT_MISSING", `${label}的程序不存在，请核对程序路径 ${executable}`);
-      const real = fs.realpathSync.native(executable);
+      let real: string;
+      try {
+        if (tree.template && executable.split(/[\\/]/).some(part => /^wb-tree-[a-f0-9-]{36}$/i.test(part))) throw Error();
+        if (!fs.statSync(executable).isFile()) throw Error();
+        real = fs.realpathSync.native(executable);
+      } catch {
+        refuse(tree.template ? "TEMPLATE_INPUT_MISSING" : "WORKTREE_INPUT_MISSING", `${label}的程序不可用，请核对程序路径 ${executable}`);
+      }
       if (insideDirectory(tree.source, real) || insideDirectory(tree.workspace, real))
-        refuse("WORKTREE_PATH", `${label}的程序通过外部链接指向项目，请使用项目内的真实路径。`);
+        refuse(tree.template ? "TEMPLATE_PATH" : "WORKTREE_PATH", `${label}的程序通过外部路径指向项目，请使用项目内的真实路径。路径为 ${executable}`);
     }
     const args = spec.args.map(arg => {
       const flag = /^--?[\w.-]+=/.exec(arg)?.[0] ?? "";
       const value = arg.slice(flag.length);
-      if (path.isAbsolute(value) && (insideDirectory(tree.source, value) || insideDirectory(tree.workspace, value)))
+      if (tree.template && value.split(/[\\/]/).includes(".."))
+        refuse("TEMPLATE_PATH", `${label}的程序参数包含上级目录，请避免使用 .. 路径。参数为 ${arg}`);
+      if (path.isAbsolute(value) && (tree.template || insideDirectory(tree.source, value) || insideDirectory(tree.workspace, value)))
         return flag + mappedPath(tree, value, "argument", label + "的程序参数");
       return arg;
     });
@@ -104,14 +120,44 @@ export function mapIsolatedChecks(tree: DesktopIsolation, checks: readonly TaskC
   });
 }
 
+export function mapIsolatedChecks(tree: DesktopIsolation, checks: readonly TaskContractCheck[]) {
+  return mapChecks(tree, checks);
+}
+
+export function mapTemplateChecks(workspace: string, checks: readonly TaskContractCheck[], source = workspace) {
+  return mapChecks({ source, workspace, template: true }, checks);
+}
+
+// Scope may describe files that the task is expected to create. Validate the
+// existing path components without requiring those new paths to exist yet.
+export function checkTemplateScope(workspace: string, scope: TaskContractScope) {
+  for (const entry of [...scope.allowedChanges, ...scope.permittedMetadata]) {
+    const directory = entry.endsWith("/**");
+    const relative = directory ? entry.slice(0, -3) : entry;
+    try {
+      if (entry.length > 500 || relative.split("/").some(part => part.toLowerCase() === ".git")) throw Error();
+      const target = resolveWorkspaceRead(workspace, relative);
+      const stat = fs.statSync(target, { throwIfNoEntry: false });
+      if (stat && !(directory ? stat.isDirectory() : stat.isFile())) throw Error();
+    } catch {
+      refuse("TEMPLATE_PATH", `模板范围「${entry}」不可用，请检查越界路径、链接或 Git 控制文件，目录请使用 /**。`);
+    }
+  }
+}
+
 export function checkDesktopDraft(file: string | undefined, draft: DesktopDraft) {
   const workspace = draft.workspace.realPath;
   const tree = draft.isolation && { ...draft.isolation, taskId: draft.taskId, workspace, sessionId: draft.sessionId, modelKey: digest(draft.contract.execution) };
   checkDesktopTarget(file, workspace, tree);
+  const checks = draft.contract.requiredChecks;
+  if (draft.templateId) {
+    checkTemplateScope(workspace, draft.contract.scope);
+    if (digest(mapTemplateChecks(workspace, checks)) !== digest(checks))
+      refuse("TEMPLATE_PATH", "模板检查路径与确认时不一致，请重新核对。");
+  }
   if (!tree) return;
   if (draft.taskId !== draft.contract.taskId || (draft.contract.execution.executorId === "dsh") !== Boolean(draft.sessionId))
     refuse("WORKTREE_BINDING", "隔离目录、任务编号或执行器与原约定不匹配。");
-  const checks = draft.contract.requiredChecks;
   if (digest(mapIsolatedChecks(tree, checks)) !== digest(checks))
     refuse("WORKTREE_PATH", "检查路径与确认时不一致，请重新核对。");
 }

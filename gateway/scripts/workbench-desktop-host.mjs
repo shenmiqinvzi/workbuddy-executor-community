@@ -25,10 +25,9 @@ import { createDesktopDispatchSession, desktopJournal } from '../dist/desktop-di
 import { createDesktopControlSession } from '../dist/desktop-control-runtime.js';
 import { DesktopIsolationSession } from '../dist/desktop-isolation.js';
 import { DesktopWorktreeSession } from '../dist/desktop-worktrees.js';
-import { installDesktopCommands } from './workbench-desktop-commands.mjs';
+import { desktopProductivityCommands, installDesktopCommands } from './workbench-desktop-commands.mjs';
 import { statisticsSources } from '../dist/statistics-http.js';
 import { exportStatisticsFrom, openProductivityRuntime } from '../dist/productivity-runtime.js';
-import { runProductivityCommand } from '../dist/desktop-productivity.js';
 
 loadDotEnv();
 if (process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS === '1') console.error('[host] PATH=' + (process.env.PATH ?? '<unset>') + ' SystemRoot=' + (process.env.SystemRoot ?? '<unset>') + ' temp=' + (process.env.TEMP ?? '<unset>'));
@@ -103,9 +102,7 @@ const declarations = Object.freeze({
         return declarationWriter.stopDeclarations.declare({ ...input, snapshot });
     }
 });
-const productivityCommands = Object.freeze({
-    run: (method, parameters) => Promise.resolve(runProductivityCommand(productivity.commands, method, parameters)),
-});
+const productivityCommands = desktopProductivityCommands(productivity);
 const dispatch = createDesktopDispatchSession(config);
 const isolation = new DesktopIsolationSession(config, dispatch);
 installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation);

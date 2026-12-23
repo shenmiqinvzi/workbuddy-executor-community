@@ -345,7 +345,7 @@ internal sealed class WorkbenchWindow : Form
                         result = await DesktopWorktreeConfirmation.RunAsync(request, channel.CallAsync,
                             () => !closing && ready && worktreesEnabled && commands == channel && origin is not null
                                && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source),
-                            (ticket, text) => confirmations.Ask(this, ticket, value => DesktopWorktreeConfirmation.Show(this, value, text)));
+                            (ticket, text, expiresAt) => confirmations.Ask(this, ticket, value => DesktopWorktreeConfirmation.Show(this, value, text, expiresAt)));
                     }
                     finally { confirming = false; }
                 }
