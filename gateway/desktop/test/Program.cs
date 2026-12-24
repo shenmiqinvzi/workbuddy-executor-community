@@ -581,6 +581,7 @@ try
     Check(isolatedAudit.Contains("\"action\":\"isolate\"") && !isolatedAudit.Contains("isolation-fixture-only")
         && !isolatedAudit.Contains(selection.modelKey), "creation audit excludes confirmation text and catalog selection");
     await ReworkPermissionTests.RunAsync(controller, Check);
+    await MemoryTests.RunAsync(controller, Check);
 }
 finally
 {

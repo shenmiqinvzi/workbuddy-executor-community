@@ -45,6 +45,21 @@
 .dispatch-field textarea:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
 .dispatch-field input::placeholder,.dispatch-field textarea::placeholder {color:var(--muted);opacity:1}
 .dispatch-field select:disabled {color:var(--muted);background:var(--raised)}
+.project-memory {margin:0 0 16px;overflow-wrap:anywhere;font-size:13px}
+.project-memory [hidden],.project-memory[hidden],#memory-panel[hidden] {display:none}
+#memory-panel {display:grid;gap:8px;padding:14px;background:var(--raised);border-radius:var(--radius)}
+#memory-panel [role=status]:empty {display:none}
+.memory-heading,.memory-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.memory-heading {justify-content:space-between;margin-bottom:6px}
+.memory-actions {margin-top:10px}
+.memory-actions .button,.memory-heading .button {min-height:34px;font-size:13px}
+.memory-list {max-height:32rem;overflow:auto;margin-top:10px}
+.memory-entry {padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:13px}
+.memory-editor {padding:10px 0}
+.memory-editor .dispatch-field {margin-bottom:8px}
+.memory-editor .dispatch-field :is(input,textarea,select) {margin-top:5px;font-weight:400}
+.memory-approved {color:var(--positive)}
+.memory-expired,.memory-revoked,.memory-warning {color:var(--warning);font-weight:600;overflow-wrap:anywhere}
 .dispatch-inline {display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .dispatch-hint {font-size:12px;line-height:1.65;color:var(--muted);margin:8px 0 0;overflow-wrap:anywhere}
 .dispatch-rate {font-size:16px;line-height:1.5;font-weight:500;margin:8px 0 16px;color:var(--warning);overflow-wrap:anywhere}

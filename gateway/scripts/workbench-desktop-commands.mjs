@@ -30,6 +30,10 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (worktrees && method === 'worktree_review') return worktrees.review(parameters);
         if (worktrees && method === 'worktree_commit') return worktrees.commit(parameters);
         if (method === 'latest') { desktopExact(parameters, []); return session.latest(); }
+        if (method === 'memory_list' && session?.memory) return session.memory.list(parameters);
+        if (method === 'memory_preview' && session?.memory) return session.memory.preview(parameters);
+        if (method === 'memory_review' && session?.memory) return session.memory.review(parameters);
+        if (method === 'memory_commit' && session?.memory) return session.memory.commit(parameters);
         if (method === 'preflight') return session.inspect(parameters);
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {

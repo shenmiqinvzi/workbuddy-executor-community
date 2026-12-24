@@ -30,12 +30,14 @@ internal static class DesktopControlPolicy
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
             or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"
-            or "rework_permission_preview" or "rework_permission"))
+            or "rework_permission_preview" or "rework_permission" or "memory_list" or "memory_preview" or "memory"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
         if (action is "rework_permission_preview" or "rework_permission")
             ValidateReworkPermission(action, parameters);
+        if (action is "memory_list" or "memory_preview" or "memory")
+            ValidateMemory(action, parameters);
         if (action == "preflight")
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -209,13 +211,53 @@ internal static class DesktopControlPolicy
         return remaining.Count == 0;
     }
 
+    internal static bool IsDraftReference(JsonElement fields)
+        => HasExactFields(fields, "requestId", "digest") && IsUuid(fields.GetProperty("requestId"))
+            && fields.GetProperty("digest").ValueKind == JsonValueKind.String && IsFingerprint(fields.GetProperty("digest").GetString());
+
+    internal static bool IsMemoryWorkspace(JsonElement value)
+        => value.ValueKind == JsonValueKind.String && value.GetString() is { } directory
+            && Path.IsPathFullyQualified(directory) && !directory.Any(char.IsControl);
+
+    internal static bool IsMemoryAction(JsonElement value)
+        => value.ValueKind == JsonValueKind.String
+            && value.GetString() is "enable" or "disable" or "approve" or "edit" or "revoke" or "clear" or "export";
+
+    private static void ValidateMemory(string method, JsonElement fields)
+    {
+        if (method == "memory")
+        {
+            if (!IsDraftReference(fields)) throw new ArgumentException("A memory request and its digest are required.");
+            return;
+        }
+        if (method == "memory_list")
+        {
+            if (!HasExactFields(fields, "workspace") || !IsMemoryWorkspace(fields.GetProperty("workspace")))
+                throw new ArgumentException("Select an absolute project path.");
+            return;
+        }
+        if (!HasExactFields(fields, "workspace", "revision", "action", "entryId", "category", "summary", "appliesTo")
+            || !IsMemoryWorkspace(fields.GetProperty("workspace")) || !IsMemoryAction(fields.GetProperty("action"))
+            || fields.GetProperty("revision").ValueKind != JsonValueKind.String || !IsFingerprint(fields.GetProperty("revision").GetString()))
+            throw new ArgumentException("A project, exact revision and memory decision are required.");
+        var action = fields.GetProperty("action").GetString();
+        foreach (var name in new[] { "entryId", "category", "summary", "appliesTo" })
+        {
+            var value = fields.GetProperty(name);
+            var required = action is "approve" or "edit" || action == "revoke" && name == "entryId";
+            if (required
+                ? value.ValueKind != JsonValueKind.String || value.GetString() is not { } text || string.IsNullOrWhiteSpace(text)
+                    || name == "summary" && text.Length > 4096 || text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')
+                : value.ValueKind != JsonValueKind.Null)
+                throw new ArgumentException("Invalid memory preview field: " + name);
+        }
+    }
+
     private static void ValidateReworkPermission(string action, JsonElement fields)
     {
         if (action == "rework_permission")
         {
-            if (!HasExactFields(fields, "requestId", "digest") || !IsUuid(fields.GetProperty("requestId"))
-                || fields.GetProperty("digest").ValueKind != JsonValueKind.String
-                || !IsFingerprint(fields.GetProperty("digest").GetString()))
+            if (!IsDraftReference(fields))
                 throw new ArgumentException("A rework permission request and its digest are required.");
             return;
         }

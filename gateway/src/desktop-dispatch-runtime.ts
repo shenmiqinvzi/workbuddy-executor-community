@@ -21,6 +21,7 @@ import { runsDirectory } from "./run-journal.js";
 import { DesktopDispatchSession, desktopCapabilityId, desktopWorkspace, normalizedDesktopCatalog, type DesktopCatalogSource, type DesktopDraft } from "./desktop-dispatch.js";
 import { verifyDraftObservation } from "./dispatch-preflight.js";
 import { DesktopProjectStore } from "./desktop-projects.js";
+import { DesktopMemory } from "./desktop-memory.js";
 import { DesktopDispatchJournal } from "./desktop-dispatch-journal.js";
 import { collaborationTermsHash } from "./task-contract.js";
 
@@ -149,9 +150,13 @@ export function desktopJournal(config: Config, env: NodeJS.ProcessEnv = process.
 export function desktopProjects(config: Config, env: NodeJS.ProcessEnv = process.env) {
   return new DesktopProjectStore({file:path.join(desktopStateDir(config,env),"projects.json")});
 }
+export function desktopMemory(config: Config, env: NodeJS.ProcessEnv=process.env) {
+  return new DesktopMemory(path.join(desktopStateDir(config, env), "memory.sqlite"), config.dbFile,
+    env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED === "1");
+}
 export function createDesktopDispatchSession(config: Config, env: NodeJS.ProcessEnv=process.env) {
   const journal=desktopJournal(config,env),projects=desktopProjects(config,env);
-  return new DesktopDispatchSession({requireConfirmation:true,isolationDatabase:config.dbFile,
+  return new DesktopDispatchSession({requireConfirmation:true,isolationDatabase:config.dbFile,memory:desktopMemory(config,env),
     catalog:(preferred,mode)=>desktopModelCatalog(config,env,readOnlyCatalogReaders(),preferred,mode),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
     assertDesktopDispatchDatabase(config);
     const draft=journal.request(id);if(!draft||journal.receipt(id)?.state!=="submitted")throw new AdmissionError("OPERATION_PENDING","请先核对原派工回执。");
@@ -178,8 +183,10 @@ export function createDesktopDispatchSession(config: Config, env: NodeJS.Process
 }
 /** Trusted worker composition after native confirmation. Existing backend
  * remains the sole owner of admission, preparation, execution and deadlines. */
-export async function sendDesktopAgreement(service: TaskApplicationService,draft: DesktopDraft) {
+export async function sendDesktopAgreement(service: TaskApplicationService,draft: DesktopDraft,memory?: DesktopMemory) {
   if(sha(desktopWorkspace(draft.workspace.realPath))!==sha(draft.workspace))throw new AdmissionError("WORKSPACE_CONFLICT","项目目录身份已变化。");
+  if((draft.memory||draft.originalObjective!==undefined)&&!memory)throw new AdmissionError("MEMORY_STALE","项目记忆不可核验，请重新预览。");
+  memory?.assertCurrent(draft);
   service.registerWorkspace(draft.contract.workspaceId,draft.workspace.realPath,path.basename(draft.workspace.realPath));
   const plan=service.createCollaborationPlan(draft.contract,{mode:"manual",reason:"User reviewed the exact task, scope, selection and rate in the native desktop confirmation.",ttlSeconds:300,operationId:draft.operationId+":plan"});
   const authorized=service.authorizeCollaborationPlan(plan.planId,plan.revision,"desktop-native-confirmation",{operationId:draft.operationId+":authorize"});
@@ -207,7 +214,7 @@ export async function runDesktopDispatchWorker(config:Config,requestId:string,en
     store=new TaskStore(config.dbFile);
     const coordinator=new TaskCoordinator(config,store,new WorkBuddyClient(config));
     const service=new TaskApplicationService(coordinator,config.maxTaskAttempts??3,runsDirectory(config),configuredDshCoordinator(store,runsDirectory(config),env));
-    const result=await sendDesktopAgreement(service,draft);
+    const result=await sendDesktopAgreement(service,draft,desktopMemory(config,env));
     if(!result.ok)throw new AdmissionError("DISPATCH_NOT_ACCEPTED","The original backend did not accept this dispatch.");
     journal.finish(requestId,"submitted");
   } catch(error) {

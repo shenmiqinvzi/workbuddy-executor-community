@@ -13,7 +13,7 @@ MiniElement.prototype.remove=function(){if(this.parent)this.parent.children=this
 MiniElement.prototype.focus=function(){document.activeElement=this};
 globalThis.window={addEventListener(){}};
 const stored=new Map();globalThis.localStorage={getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,String(value)),removeItem:key=>stored.delete(key)};
-const {mountDesktopDispatch,sourceKey}=await import('../dispatch.mjs');
+const {mountDesktopDispatch,sourceKey,desktopTimeout}=await import('../dispatch.mjs');
 const q=id=>document.getElementById(id);const tick=()=>new Promise(r=>setImmediate(r));
 async function until(check){for(let i=0;i<80;i++){if(check())return;await tick()}throw Error('UI did not settle: '+body.textContent.slice(0,400)+' | source='+String(q('compose-source')?.disabled)+' open='+String(q('new-task')?.disabled))}
 const projectPath='C:/synthetic/project',projectId='project-'+'a'.repeat(32);
@@ -83,6 +83,218 @@ async function openPreflight(overrides = {}) {
     q('compose-checks').value = 'Independent check';
     return calls;
 }
+
+const memoryItem = fields => ({id:'entry-1',category:'convention',summary:'Use JDK 17',source:'pom.xml',
+    appliesTo:'.',version:1,status:'candidate',truncated:false,...fields});
+const memoryList = fields => ({workspace:projectPath,projectId,revision:'memory-r1',enabled:false,entries:[memoryItem()],...fields});
+const memoryActions = {
+    memory_list:() => memoryList(),
+    memory_preview:() => ({requestId:'memory-request',digest:'memory-digest',confirmationId:'never-forward'}),
+    memory:() => ({ok:true})
+};
+const memoryButton = text => q('memory-panel').querySelectorAll('button').find(button => button.textContent === text);
+async function showMemory() {
+    q('memory-open').click();
+    await until(() => memoryButton('刷新记忆'));
+}
+
+test('U7.1 reads memory only on demand and never shows a late result from the previous project', async () => {
+    let finish;
+    const calls = await openPreflight({memory_list:({workspace}) => workspace === projectPath
+        ? new Promise(resolve => { finish=resolve; })
+        : memoryList({workspace,projectId:'project-b',entries:[memoryItem({summary:'For project B'})]})});
+    assert.equal(calls.some(c => c.action==='memory_list'),false);
+    q('memory-open').click();
+    await until(() => finish);
+    q('compose-workspace').value='C:/project-b';
+    q('compose-workspace').dispatch('input');
+    assert.equal(q('memory-panel').hidden,true);
+    await showMemory();
+    finish(memoryList());
+    await tick();
+    assert.match(q('memory-panel').textContent,/For project B/);
+    assert.doesNotMatch(q('memory-panel').textContent,/JDK 17/);
+    assert.deepEqual(calls.filter(c=>c.action==='memory_list').map(c=>c.parameters),[{workspace:projectPath},{workspace:'C:/project-b'}]);
+    q('compose-workspace').value='relative/path';
+    q('compose-workspace').dispatch('input');
+    assert.equal(q('memory-panel').hidden,true);
+    assert.doesNotMatch(q('memory-panel').textContent,/For project B/);
+});
+
+test('U7.1 a replaced registered project cannot disclose another identity’s entries or finish a stale preview', async () => {
+    let replaced=true, finish;
+    const calls = await openPreflight({...memoryActions,
+        memory_list:()=>memoryList({projectId:replaced?'wrong-project':projectId}),
+        memory_preview:()=>new Promise(resolve=>{finish=resolve;})});
+    q('memory-open').click();
+    await until(()=>memoryButton('重新读取'));
+    assert.doesNotMatch(q('memory-panel').textContent,/JDK 17/);
+    replaced=false;
+    memoryButton('重新读取').click();
+    await until(()=>memoryButton('启用记忆'));
+    memoryButton('启用记忆').click();
+    await until(()=>finish);
+    q('compose-workspace').value='D:/other';
+    q('compose-workspace').dispatch('input');
+    finish(memoryActions.memory_preview());
+    await tick();
+    assert.equal(calls.some(c=>c.action==='memory'),false);
+    assert.equal(q('memory-panel').hidden,true);
+});
+
+test('U7.1 candidate editing validates the category, single line summary and project-relative path before approval', async () => {
+    const calls = await openPreflight({...memoryActions,memory_list:()=>memoryList({enabled:true})});
+    await showMemory();
+    memoryButton('核对候选').click();
+    const editor=q('memory-panel').querySelector('.memory-editor');
+    const category=editor.querySelector('select'), summary=editor.querySelector('textarea'), path=editor.querySelector('input');
+    assert.deepEqual(category.options.map(option=>option.value),['overview','architecture','convention','decision','pitfall','verification']);
+    for (const invalid of ['','a\nb','a'.repeat(4097)]) {
+        summary.value=invalid;
+        memoryButton('批准条目').click();
+        assert.match(editor.textContent,/单行摘要/);
+    }
+    summary.value='Run tests from src/test';
+    category.value='verification';
+    for (const invalid of ['','../outside','src/../../outside','D:/outside','/tmp/outside']) {
+        path.value=invalid;
+        memoryButton('批准条目').click();
+        assert.match(editor.textContent,/项目内相对路径/);
+    }
+    assert.equal(calls.some(c=>c.action==='memory_preview'),false);
+    path.value='src/test';
+    memoryButton('批准条目').click();
+    memoryButton('批准条目').click();
+    await until(()=>calls.filter(c=>c.action==='memory_list').length===2);
+    assert.deepEqual(calls.filter(c=>c.action==='memory_preview'||c.action==='memory'),[
+        {action:'memory_preview',parameters:{workspace:projectPath,revision:'memory-r1',action:'approve',entryId:'entry-1',
+            category:'verification',summary:'Run tests from src/test',appliesTo:'src/test'}},
+        {action:'memory',parameters:{requestId:'memory-request',digest:'memory-digest'}}
+    ]);
+    assert.equal(calls.some(c=>c.action==='preview'||c.action==='dispatch'),false);
+});
+
+test('U7.2 approved edits, revocation, enable, disable, export and clear use the current revision and native confirmation', async () => {
+    let seen=0;
+    const calls=await openPreflight({...memoryActions,memory_list:()=>memoryList({
+        revision:'r'+(++seen), enabled:seen>=2 && seen<=4, entries:[memoryItem({status:'approved'})]
+    })});
+    await showMemory();
+    for (const [text,action] of [['启用记忆','enable'],['编辑','edit'],['导出到 .workbuddy/','export'],['关闭记忆','disable'],['撤销','revoke'],['清空记忆','clear']]) {
+        const revision='r'+seen, current=seen;
+        memoryButton(text).click();
+        if (action==='edit') {
+            q('memory-panel').querySelector('textarea').value='JDK 21';
+            memoryButton('确认修改').click();
+        }
+        await until(()=>seen>current && memoryButton('刷新记忆') && !q('memory-open').disabled);
+        const expected={workspace:projectPath,revision,action,entryId:action==='revoke'?'entry-1':null,category:null,summary:null,appliesTo:null};
+        if (action==='edit') Object.assign(expected,{entryId:'entry-1',category:'convention',summary:'JDK 21',appliesTo:'.'});
+        assert.deepEqual(calls.filter(c=>c.action==='memory_preview').at(-1).parameters,expected);
+    }
+    assert.equal(calls.filter(c=>c.action==='memory').length,6);
+    assert.equal(desktopTimeout('memory'),desktopTimeout('control'));
+    assert.equal(desktopTimeout('memory_preview'),desktopTimeout('control_preview'));
+});
+
+test('U7.2 changed memory invalidates a revision and retains the original objective without injecting any new parameters', async () => {
+    const calls=await openPreflight({...memoryActions,preview:input=>{
+        const value=draft(1);
+        value.contract.title=input.title;
+        value.contract.scope.allowedChanges=input.allowedChanges;
+        value.contract.objective=input.objective+' [injected background]';
+        value.originalObjective=input.objective;
+        value.memory={items:[memoryItem({status:'approved'})],conflicts:['JDK 21 conflicts with JDK 17'],truncated:true,digest:'reference'};
+        value.preflight=report();
+        value.preflight.binding.revision=1;
+        return value;
+    }});
+    await submit();
+    const review=q('review-memory');
+    assert.match(review.textContent,/引用 1 条.*冲突.*JDK 21.*已截断.*Use JDK 17.*适用路径 \..*版本 1.*来源 pom.xml/);
+    q('revise-task').click();
+    assert.equal(q('compose-objective').value,'Check');
+    assert.match(q('preview-task').textContent,/第 2 版/);
+    await showMemory();
+    memoryButton('启用记忆').click();
+    await until(()=>calls.filter(c=>c.action==='memory_list').length===2 && !q('memory-open').disabled);
+    assert.doesNotMatch(q('preview-task').textContent,/第 2 版/);
+    await submit();
+    const previews=calls.filter(c=>c.action==='preview');
+    assert.equal(previews.length,2);
+    assert.deepEqual(previews[1].parameters,previews[0].parameters);
+    assert.equal(previews[1].parameters.objective,'Check');
+    assert.equal('memory' in previews[1].parameters,false);
+});
+
+test('U7.2 stale memory at confirmation blocks a second click until a new preview', async () => {
+    let revision=0, rejected=0;
+    await openPreflight({preview:input=>{
+        const value=draft(++revision);
+        value.originalObjective=input.objective;
+        value.memory={items:[memoryItem({status:'approved'})],conflicts:[],truncated:false,digest:'reference'};
+        value.preflight=report();
+        value.preflight.binding.revision=revision;
+        return value;
+    }});
+    const request=globalThis.fetch;
+    globalThis.fetch=async (url,init)=>{
+        if (JSON.parse(init.body).action==='dispatch') {
+            rejected++;
+            return Response.json({ok:false,error:{code:'MEMORY_STALE',message:'来源已变化'}});
+        }
+        return request(url,init);
+    };
+    await submit();
+    q('confirm-task').click();
+    await until(()=>q('review-memory')?.textContent.includes('项目记忆已失效'));
+    assert.equal(q('confirm-task').disabled,true);
+    q('confirm-task').click();
+    assert.equal(rejected,1);
+    q('revise-task').click();
+    await submit();
+    assert.equal(q('confirm-task').disabled,false);
+});
+
+test('U7.2 read-only desktop connections cannot manage memory and isolation always reads the original project', async () => {
+    const readonly=await openPreflight({...memoryActions,catalog:()=>({...catalog(),dispatchEnabled:false}),
+        memory_list:()=>memoryList({enabled:true,entries:[memoryItem({status:'approved'})]})});
+    await showMemory();
+    assert.match(q('memory-panel').textContent,/只读/);
+    assert.deepEqual(q('memory-panel').querySelectorAll('button').map(button=>button.textContent),['刷新记忆']);
+    assert.equal(readonly.some(call=>call.action==='memory_preview'),false);
+    const calls=await openPreflight(memoryActions);
+    q('compose-mode').value='isolated';
+    q('compose-mode').dispatch('change');
+    q('preflight-task').click();
+    await until(()=>q('prepare-isolation').hidden===false);
+    q('prepare-isolation').click();
+    await until(()=>q('isolation-status').textContent.includes('synthetic/worktree'));
+    await showMemory();
+    assert.deepEqual(calls.find(c=>c.action==='memory_list').parameters,{workspace:projectPath});
+});
+
+test('U7.3 expired and revoked entries remain visible, and unsafe display text creates no markup', async () => {
+    const unsafe='<img src=x onerror="alert(1)">';
+    await openPreflight({...memoryActions,memory_list:()=>memoryList({entries:[
+        memoryItem({status:'expired',source:unsafe,summary:unsafe,truncated:true}),
+        memoryItem({status:'revoked',id:'entry-2'})
+    ]}),preview:()=>{
+        const value=draft(1);
+        value.contract.objective='Check + injected background';
+        value.memory={items:[memoryItem({source:unsafe})],conflicts:[unsafe],truncated:true,digest:'memory-digest'};
+        return value;
+    }});
+    await showMemory();
+    assert.match(q('memory-panel').textContent,/已过期.*<img.*摘要已截断.*已撤销/);
+    assert.equal(q('memory-panel').querySelector('img'),null);
+    assert.equal(memoryButton('编辑'),undefined);
+    await submit();
+    assert.equal(q('review-memory').querySelector('img'),null);
+    assert.match(q('review-memory').textContent,/<img.*已截断/);
+    q('revise-task').click();
+    assert.equal(q('compose-objective').value,'Check');
+});
 
 test('U4 blocked preflight lists every item as text and rechecks the current selection before preview', async () => {
     let blocked = true;

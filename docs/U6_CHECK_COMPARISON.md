@@ -153,3 +153,14 @@ U6.3 可查看[人工返工草稿](#u63-返工草稿)。选择[自动返工](#�
 6. 用无界面 Edge 加载实际工作台组件，对照上述隔离任务与上一批直接任务的数据。390 和 1,050 像素宽度均无横向溢出。隔离任务两条检查均显示“已采纳 · 复测异常或证据不足”和环境不可比原因，直接任务显示“不适用”及许可次数已用完。没有向网关提交操作。此处验证了只读页面，未操作真实桌面确认窗口。
 
 [采纳回归](../gateway/test/check-stages-integration.test.ts)覆盖 WorkBuddy 和 DSH 两种模拟宿主，并检查只读窗口展示的暂停草稿、默认关闭的许可及原任务轮次。阶段执行、环境摘要、报告解析和集成回归共 29 项通过。真实 WorkBuddy 原生派工和真实窗口的交互仍需单独验证。
+
+## U6 后两批远端验证
+
+两次推送均核对过远端分支与本地提交。回归覆盖相同的既有用例，通过数逐批记录。
+
+| 分支与提交 | 验证 | 结果 |
+| --- | --- | --- |
+| feat/u6-rework-permission [a86756e](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/a86756ebe124b2c46d45197f88e1f230212b1a1d) | [Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51467456098) 和 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51467455678) 成功 | 后端 1,922、工作台 220、桌面策略 408，共 2,550 项通过 |
+| feat/u6-adoption-verification [eb3c62c](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/eb3c62c30ce03c81f986d42ca88e75a4ba719283) | [Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51468592727) 和 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51468591696) 成功 | 后端 1,923、工作台 220、桌面策略 408，共 2,551 项通过 |
+
+两次均为 0 失败、14 跳过，其中 POSIX 6 项、macOS 6 项、缺历史快照 2 项。U6.4 的两种模拟宿主回归均通过。

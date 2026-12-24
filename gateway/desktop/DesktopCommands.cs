@@ -84,7 +84,7 @@ internal static class DesktopDraftConfirmation
     public static ConfirmationOutcome Ask(IWin32Window owner, ConfirmationController controller, string action,
         JsonElement review, Func<ConfirmationTicket, DateTimeOffset, DialogAnswer> show, TimeProvider? clock = null)
     {
-        var dispatch = action switch { "dispatch" => true, "control" or "rework_permission" => false, _ => throw new ArgumentException("Unknown confirmation.") };
+        var dispatch = action switch { "dispatch" => true, "control" or "rework_permission" or "memory" => false, _ => throw new ArgumentException("Unknown confirmation.") };
         clock ??= TimeProvider.System;
         var received = clock.GetTimestamp();
         var now = clock.GetUtcNow();
@@ -156,9 +156,11 @@ internal static class DesktopDispatchConfirmation
         var summary = $"{S(contract,"title")}\r\n\r\n{WorkspaceSummary(draft)}\r\n\r\n执行器 / 来源 / 模型 / 推理档位\r\n{S(execution,"executorId")} / {S(execution,"connectionId")} / {S(execution,"providerId")}\r\n{S(execution,"modelId")} / {S(execution,"reasoningEffort")}\r\n\r\n当前观察费率：{(unknown?"未知，可能计费":S(quote,"credits"))}\r\n最多 {S(contract,"maxAttempts")} 轮，时限 {S(contract,"timeoutSeconds")} 秒。时限不限制费用。\r\n\r\n任务目标\r\n{S(contract,"objective")}\r\n\r\n允许修改范围（空范围为只读）\r\n{Items(scope.GetProperty("allowedChanges"))}\r\n\r\n允许的元数据\r\n{Items(scope.GetProperty("permittedMetadata"))}\r\n\r\n独立验收要求\r\n{Checks(contract.GetProperty("requiredChecks"))}\r\n\r\n任务编号  {S(draft,"taskId")}\r\n约定指纹  {S(draft,"digest")}";
         // The confirmation identity travels with the summary so the person can match the window
         // with the request that opened it, and so the audit line names the same identity.
-        summary = DesktopDraftConfirmation.Heading(expiresAt) + summary + $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
+        var memory = DesktopMemoryConfirmation.DispatchSummary(draft);
+        summary = DesktopDraftConfirmation.Heading(expiresAt) + summary + memory + $"\r\n\r\n确认编号：{ticket.ConfirmationId}";
         using var dialog = new Form { Text = "确认派工", Width = 760, Height = 720, MinimumSize = new Size(600, 500), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false, BackColor = Color.FromArgb(243,246,248), Font = new Font("Microsoft YaHei UI", 10) };
-        var text = new TextBox { Text = summary, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Color.White };
+        TextBoxBase text = memory.Length > 0 ? ConfirmationDialogs.ReviewText(summary)
+            : new TextBox { Text = summary, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Color.White };
         var consent = new CheckBox { Text = unknown ? "我了解费率未知，可能产生费用" : "我已核对模型、费用信息与任务范围", AutoSize = true, Margin = new Padding(8) };
         var confirm = new Button { Text = "确认并派工", AutoSize = true, Enabled = false, DialogResult = DialogResult.OK, Padding = new Padding(8) };
         var cancel = new Button { Text = "返回核对", AutoSize = true, DialogResult = DialogResult.Cancel, Padding = new Padding(8) };

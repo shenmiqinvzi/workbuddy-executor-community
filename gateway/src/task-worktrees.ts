@@ -5,7 +5,7 @@ import type { TaskStore, StoredTask } from "./task-store.js";
 import { applyTree, createTree, digest, inspectTree, refuse, removeTree, repository, verifyTree, type TreeBinding } from "./worktree-git.js";
 
 type Decision = "adopt" | "discard";
-type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; sourceDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
+type Receipt = { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; sourceDigest?: string; projectDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
 export function loadTreeBinding(row: Row): TreeBinding {
   if (!row.binding || row.checksum !== digest([row.task_id, row.binding])) refuse("WORKTREE_IDENTITY", "Missing or corrupt isolated workspace binding.");
@@ -210,7 +210,12 @@ export class TaskWorktrees {
     const receipt: Receipt = { taskId, decision, previewId, files: tree.changes.map(change => change.file),
       // Cleanup drops the full inventory. Keep only a commitment to the original
       // repository identity so an explicit retest cannot follow a reused path.
-      ...(decision === "adopt" ? { sourceDigest: digest([taskId, previewId, binding.workspace, binding.repo]) } : {}),
+      ...(decision === "adopt" ? {
+        sourceDigest: digest([taskId, previewId, binding.workspace, binding.repo]),
+        // Project knowledge can follow a rename. Its identity commitment does
+        // not relax the stricter path, HEAD and branch checks for an actual retest.
+        projectDigest: digest([taskId, previewId, binding.workspaceId, binding.repo.rootId]),
+      } : {}),
       filesDigest: tree.filesDigest, indexDigest: tree.indexDigest, resolvedAt: new Date().toISOString(), cleanupPending: true };
     this.store.database.prepare("UPDATE task_worktrees SET stage='cleanup', receipt=? WHERE task_id=?").run(JSON.stringify(receipt), taskId);
     return this.cleanup(receipt);

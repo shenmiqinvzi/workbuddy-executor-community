@@ -377,6 +377,23 @@ internal sealed class WorkbenchWindow : Form
                     }
                     finally { confirming = false; }
                 }
+                else if (request.Action is "memory_list" or "memory_preview" or "memory")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能访问项目记忆。");
+                    var channel = commands;
+                    bool Current() => !closing && ready && commands == channel && origin is not null
+                        && (request.Action == "memory_list" || Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1")
+                        && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source);
+                    if (request.Action == "memory") confirming = true;
+                    try
+                    {
+                        result = await DesktopMemoryConfirmation.RunAsync(request, channel.CallAsync, Current, this, confirmations,
+                            (action, text, expiresAt) => DesktopMemoryConfirmation.Show(this, action, text, expiresAt));
+                    }
+                    finally { if (request.Action == "memory") confirming = false; }
+                }
                 else if (request.Action is "rework_permission_preview" or "rework_permission")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");

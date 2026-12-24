@@ -9,6 +9,7 @@ import { ensureReady, observeDispatch, observeDraft, problem, verifyDraftObserva
 import type { DispatchPreflight, PreflightCheck } from "./dispatch-preflight-types.js";
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
+import { contextualObjective, type DesktopMemory, type MemoryContext } from "./desktop-memory.js";
 import { checkDesktopDraft, checkDesktopTarget, checkTemplateScope, mapIsolatedChecks, mapTemplateChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
 import {
   DesktopProjectStore, desktopProjectId, matchDesktopProject, resolveDesktopProject, verifyDesktopProject,
@@ -68,6 +69,8 @@ export interface DesktopCatalog extends DesktopCatalogSource {
 }
 export interface DesktopProjectSelection { workspace?: string; projectId?: string }
 export interface DesktopDraft {
+  memory?: MemoryContext;
+  originalObjective?: string;
   preflight?: DispatchPreflight;
   draftId: string; digest: string; revision: number; taskId: string; operationId: string; expiresAt: string;
   projectId: string;
@@ -99,6 +102,7 @@ export interface DesktopProjectRegistry {
   issues?(): string[];
 }
 export interface DesktopDispatchDependencies {
+  memory?: DesktopMemory;
   catalog(preferredSessionIds?: readonly string[], mode?: "read" | "refresh"): Promise<DesktopCatalogSource>;
   isolationDatabase?: string;
   enqueue(draft: DesktopDraft): Promise<DesktopReceipt>;
@@ -252,6 +256,7 @@ export class DesktopDispatchSession {
   /** Every identity a confirmation window displayed, and whether it was spent. */
   private readonly confirmations: ConfirmationLedger;
   constructor(private readonly dependencies: DesktopDispatchDependencies) { this.now = dependencies.now ?? Date.now; this.confirmations = new ConfirmationLedger(this.now); }
+  get memory() { return this.dependencies.memory; }
   private get requireConfirmation(): boolean { return this.dependencies.requireConfirmation === true; }
   /** Called by the private host after an explicitly confirmed creation. No
    * web request can introduce its own task id, target path or DSH session. */
@@ -381,7 +386,9 @@ export class DesktopDispatchSession {
       catalogId: patch.catalogId ?? this.catalogFor(original.contract.execution, original.policyVersion)?.catalogId,
       modelKey: hash(original.contract.execution),
       workspace, projectId, isolationId, templateId: original.templateId,
-      title: patch.title ?? original.contract.title, objective: patch.objective ?? original.contract.objective,
+      title: patch.title ?? original.contract.title,
+      objective: original.originalObjective && patch.objective === original.contract.objective
+        ? original.originalObjective : patch.objective ?? original.originalObjective ?? original.contract.objective,
       allowedChanges: patch.allowedChanges ?? [...original.contract.scope.allowedChanges],
       permittedMetadata: patch.permittedMetadata ?? [...original.contract.scope.permittedMetadata],
       checks: patch.checks ?? original.contract.requiredChecks.map(check => check.definition),
@@ -440,9 +447,17 @@ export class DesktopDispatchSession {
     if (templateId) requiredChecks = mapTemplateChecks(project.realPath, requiredChecks);
     const commandAdmission = admitContractCommandChecks(requiredChecks, project.realPath);
     if (commandAdmission) fail(commandAdmission.code, commandSpecAdmissionMessage(commandAdmission));
-    const valid = validateSupportedTaskContract({ schemaVersion: "workbuddy-executor/vnext-2", taskId: identity.taskId, workspaceId: "desktop-" + hash(project.realPath).slice(0,32), title: text(input.title, 200), objective: text(input.objective, 8000),
+    const originalObjective = text(input.objective, 8000), allowedChanges = lines(input.allowedChanges, 100, 500);
+    let memory: MemoryContext | undefined;
+    const warnings = scopeWarnings(originalObjective, allowedChanges);
+    try { memory = this.memory?.select(source, allowedChanges, originalObjective, tree?.workspace); }
+    catch (error) {
+      if (!(error instanceof AdmissionError) || error.code !== "MEMORY_INTEGRITY") throw error;
+      warnings.push({ code: error.code, message: "本机记忆不可用，当前草稿未引用项目记忆。" });
+    }
+    const valid = validateSupportedTaskContract({ schemaVersion: "workbuddy-executor/vnext-2", taskId: identity.taskId, workspaceId: "desktop-" + hash(project.realPath).slice(0,32), title: text(input.title, 200), objective: contextualObjective(originalObjective, memory),
       execution: model.execution, collaboration: { planId: "pending", expectedPlanRevision: "pending" }, timeoutSeconds: input.timeoutSeconds, maxAttempts: input.maxAttempts,
-      scope: { allowedChanges: lines(input.allowedChanges, 100, 500), permittedMetadata: lines(input.permittedMetadata, 100, 500) }, requiredChecks });
+      scope: { allowedChanges, permittedMetadata: lines(input.permittedMetadata, 100, 500) }, requiredChecks });
     if (!valid.ok || !("execution" in valid.contract)) fail("INVALID_CONTRACT", "任务约定未通过校验，请检查允许修改范围和验收条目。");
     if (templateId) checkTemplateScope(project.realPath, valid.contract.scope);
     // Remembering the identity is local bookkeeping only; the next selection
@@ -452,8 +467,9 @@ export class DesktopDispatchSession {
       projectId: desktopProjectId(source), workspace: project, contract: valid.contract as NormalizedTaskContractV2, sessionId: this.sessionId(input),
       ...(tree ? { isolation: { source: tree.source, base: tree.base } } : {}),
       ...(templateId ? { templateId } : {}),
+      ...(memory ? { memory, originalObjective } : {}),
       quote: { credits: model.credits, pricingVerified: model.pricingVerified, observedAt: catalog.observedAt }, policyVersion: catalog.policy.version,
-      warnings: scopeWarnings((valid.contract as NormalizedTaskContractV2).objective, (valid.contract as NormalizedTaskContractV2).scope.allowedChanges) };
+      warnings };
     const preflight = observeDraft(value, catalog.capabilityId!, this.dependencies.isolationDatabase,
       inspectExecution(catalog, model.execution, project.realPath, value.sessionId, false), new Date(this.now()).toISOString());
     const reviewed = { ...value, preflight };
@@ -576,6 +592,7 @@ export class DesktopDispatchSession {
     const original = resolveDesktopProject(draft.isolation?.source ?? draft.workspace.realPath);
     if (!original.ok || desktopProjectId(original.identity) !== draft.projectId)
       fail("PROJECT_IDENTITY_CHANGED", "原项目目录已变化，请重新选择文件夹后再确认。");
+    this.memory?.assertCurrent(draft);
   }
   private async preflight(draft: DesktopDraft): Promise<void> {
     const current = normalizedDesktopCatalog(await this.dependencies.catalog(draft.sessionId ? [draft.sessionId] : []));

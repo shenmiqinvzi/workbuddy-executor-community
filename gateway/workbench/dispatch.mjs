@@ -1,6 +1,7 @@
 import { createCheckEditor } from './check-editor.mjs';
 import { createDraftTemplates } from './draft-templates.mjs';
 import { mountPlanReference } from './plan-reference.mjs';
+import { createProjectMemory, memoryReview } from './memory.mjs';
 
 const route = '/workbench/desktop/command';
 const receiptKey = 'workbuddy.desktop.lastRequest';
@@ -17,7 +18,7 @@ function el(tag, properties = {}, ...children) {
 }
 // Review and commit each have a 90 second pipe budget, in addition to
 // the five minute native confirmation window and transport overhead.
-const confirmedActions = new Set(['dispatch', 'control', 'isolate', 'worktree', 'rework_permission']);
+const confirmedActions = new Set(['dispatch', 'control', 'isolate', 'worktree', 'rework_permission', 'memory']);
 export const desktopTimeout = action => confirmedActions.has(action) ? 490000 : 95000;
 export async function desktopRequest(action, parameters = {}) {
     const body=JSON.stringify({action,parameters});
@@ -85,7 +86,7 @@ export function dispatchRecovery(receipt, evidence) {
 /** Refusals the gateway raises before anything was handed to an executor. They
  * are definite: the terms can be corrected under the same task identity. */
 const definiteRefusals = new Set(['DISPATCH_NOT_ENABLED', 'MODEL_UNVERIFIED', 'MODEL_POLICY_BLOCKED', 'MODEL_SELECTION_REQUIRED', 'QUOTE_CHANGED', 'POLICY_CHANGED', 'WORKSPACE_CONFLICT', 'SESSION_REQUIRED', 'SESSION_AMBIGUOUS', 'DRAFT_EXPIRED', 'DRAFT_CHANGED', 'WORKTREE_BINDING', 'WORKTREE_IDENTITY', 'WORKTREE_STALE', 'WORKTREE_PATH', 'WORKTREE_INPUT_MISSING', 'TEMPLATE_PATH', 'TEMPLATE_INPUT_MISSING', 'PLAN_ALREADY_CONSUMED', 'CATALOG_EXPIRED', 'CATALOG_TOO_LARGE', 'BUDGET_EXCEEDED', 'INVALID_REQUEST', 'INVALID_CONTRACT', 'SCOPE_NOT_DECLARED', 'PROJECT_NOT_REGISTERED', 'PROJECT_IDENTITY_CHANGED', 'PROJECT_NOT_FOUND', 'PROJECT_ACCESS_DENIED', 'PROJECT_NOT_DIRECTORY', 'PROJECT_UNREADABLE', 'PROJECT_LINK_UNRESOLVED', 'GATEWAY_UPGRADE_REQUIRED', 'DISPATCH_PREPARATION_FAILED']);
-export function isDefiniteRefusal(code) { return definiteRefusals.has(code) || code === 'PREFLIGHT_BLOCKED' || code === 'PREFLIGHT_STALE'; }
+export function isDefiniteRefusal(code) { return definiteRefusals.has(code) || code === 'PREFLIGHT_BLOCKED' || code === 'PREFLIGHT_STALE' || code === 'MEMORY_STALE'; }
 /**
  * One confirmation has three possible endings, and the page must not blur them:
  * the user cancelled (nothing sent, the agreement stands), the gateway refused
@@ -133,7 +134,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     const sheet = document.querySelector('.sheet'), heading = document.querySelector('.heading-tools');
     const open = el('button', { type: 'button', class: 'button dispatch-primary', id: 'new-task', disabled: true, title: '在独立桌面应用中准备任务' }, '新建任务');
     heading.prepend(open);
-    let activeTemplate = null, checkEditor;
+    let activeTemplate = null, checkEditor, memory, submittedObjective;
     let supportsIsolation = false, supportsRefresh = false, isolation = null, originalChecks = '', isolationError = '';
     let preflight = null, rejectedDigest = null;
     let available = false, catalog, draft, busy = false, timer, stage = 'edit', polls = 0, receiptSignature = '', catalogGeneration = 0, catalogLoading = false, editorGeneration = 0;
@@ -211,8 +212,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         return !!binding && binding.revision === draft.revision && binding.projectId === draft.projectId
             && binding.capabilityId === catalog.capabilityId && !!binding.directoryFingerprint && !!binding.termsDigest;
     }
-    const reviewReady = () => (!supportsPreflight() && !draft?.preflight)
-        || (preflightReady(draft?.preflight, 'actual') && matchesDraft() && draft.digest !== rejectedDigest);
+    const reviewReady = () => draft?.digest !== rejectedDigest && ((!supportsPreflight() && !draft?.preflight)
+        || (preflightReady(draft?.preflight, 'actual') && matchesDraft()));
     function checkParameters() {
         const { checks, allowedChanges, permittedMetadata, sessionId } = intentFromForm();
         return { catalogId: catalog.catalogId, modelKey: selectedChoice()?.key,
@@ -385,7 +386,21 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const templates = createDraftTemplates({el, request:desktopRequest, controls, checks:checkEditor,
             current:() => editor === editorGeneration && !panel.hidden && stage === 'edit',
             canUse:() => !busy && available && !isDemo(), apply:loadTemplate, active:activeTemplate});
-        const main = el('div', { class: 'dispatch-fields' }, el('fieldset', {}, el('legend', {}, '项目与目标'), workspace, project, projectNotice, templates, mode,
+        memory = createProjectMemory({
+            el, request: desktopRequest,
+            target: () => editor === editorGeneration && !panel.hidden && stage === 'edit' && available && !isDemo() &&
+                (!selectedProjectId || selectedProjectId === controls.project.value)
+                ? {workspace: isolation?.source ?? controls.workspace.value.trim(), projectId: selectedProjectId,
+                    writable: catalog?.dispatchEnabled === true} : null,
+            canUse: () => !busy,
+            setBusy(value) { busy = value; form.inert = value; sourceChanged(); },
+            changed() {
+                draft = revising = null;
+                clearPreflight();
+                showNotice('项目记忆已更新，请重新核对任务约定。');
+            }
+        });
+        const main = el('div', { class: 'dispatch-fields' }, el('fieldset', {}, el('legend', {}, '项目与目标'), workspace, project, projectNotice, memory.host, templates, mode,
             field('title', '任务名称', el('input', { required: true, maxLength: 200, placeholder: '为这次交付起一个明确的名字' })),
             field('objective', '任务目标', el('textarea', { required: true, rows: 4, maxLength: 8000, placeholder: '说明要完成什么，以及完成后应有的行为。' }))),
             el('fieldset', {}, el('legend', {}, '执行选择'), recommendationPanel, el('div', { class: 'dispatch-inline' }, source, model), effort, session,
@@ -458,6 +473,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 if (isolated() && (result.taskId !== isolation?.taskId || result.workspace.realPath !== isolation.workspace ||
                     result.isolation?.source !== isolation.source || result.isolation?.base !== isolation.base))
                     throw Error('隔离目录与核对结果不符。未派工，请在「隔离修改」核对。');
+                submittedObjective = controls.objective.value;
                 draft = result; revising = null; renderReview();
                 showNotice(reissued ? `原约定已过期，已建立新的任务身份（${revisingThis.taskId} → ${result.taskId}）。请重新核对这份第 ${result.revision} 版约定。` : '');
             } catch (error) {
@@ -520,6 +536,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         return [...groups].map(([key, e]) => ({ key, label: e.executorId === 'workbuddy' ? 'WorkBuddy · 本机原生来源' : `DSH · ${e.providerId} · ${e.connectionId}`, state: 'online', reason: null, disabled: false }));
     }
     function updateProjectNotice(extra = '') {
+        memory?.sync();
         const node = document.getElementById('project-notice'); if (!node) return;
         const projects = catalog?.projects ?? [], chosen = projects.find(item => item.projectId === selectedProjectId) ?? null;
         const messages = [...(catalog?.projectIssues ?? [])];
@@ -602,6 +619,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     function selectedChoice() { return catalog?.models.find(m=>sourceKey(m.execution)===controls.source.value&&m.execution.modelId===controls.model.value&&(m.execution.reasoningEffort??'__none__')===controls.effort.value); }
     function updateChoice() {
         if(stage !== 'edit')return;
+        memory?.sync();
         const choice = selectedChoice(), rate = choice ? rateText(choice) : '请选择完整模型';
         // A different source, model or effort is a different agreement: the
         // original was quoted for another selection, so it is not revised.
@@ -744,7 +762,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         setStage('review');
         const c = draft.contract, e = c.execution;
         const list = (title, values, empty) => el('section', { class: 'dispatch-review-section' }, el('h3',{},title), values.length?el('ul',{},values.map(value=>el('li',{},value))):el('p',{class:'dispatch-hint'},empty));
-        const grid = el('div',{class:'dispatch-grid'},el('div',{class:'dispatch-review'},el('h2',{},c.title),el('p',{class:'dispatch-objective'},c.objective),
+        const grid = el('div',{class:'dispatch-grid'},el('div',{class:'dispatch-review'},el('h2',{},c.title),el('p',{class:'dispatch-objective'},draft.originalObjective ?? (draft.memory ? submittedObjective : c.objective)),
+            memoryReview(el, draft.memory),
             el('p',{class:'dispatch-hint',id:'revision-note'},`第 ${draft.revision} 版任务约定 · 确认时会重新核验项目身份、费率与政策；失败会明确提示，不会静默替换。`),
             supportsPreflight() || draft.preflight ? preflightView(draft.preflight, 'actual', matchesDraft()) : null,
             ...(Array.isArray(draft.warnings)&&draft.warnings.length?[el('section',{class:'dispatch-review-section',id:'review-warnings'},el('h3',{},'正文与允许范围不一致'),el('ul',{},draft.warnings.map(warning=>el('li',{},warning.message))),el('p',{class:'dispatch-hint'},'这些提示不会扩大范围：写在正文里的路径不构成写权限，需要改动请在允许修改范围里显式填写。'))]:[]),
@@ -756,7 +775,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 if (busy || stage !== 'review' || !draft) return;
                 const previous=draft;draft=null;planReference?.reset();renderEditor();
                 if(catalog)populateProjects();
-                for(const name of ['title','objective','maxAttempts','timeoutSeconds'])controls[name].value=String(previous.contract[name]);
+                for(const name of ['title','maxAttempts','timeoutSeconds'])controls[name].value=String(previous.contract[name]);
+                controls.objective.value = previous.originalObjective ?? (previous.memory ? submittedObjective : previous.contract.objective);
                 controls.workspace.value=previous.isolation?.source ?? previous.workspace.realPath;controls.allowedChanges.value=previous.contract.scope.allowedChanges.join('\n');controls.permittedMetadata.value=previous.contract.scope.permittedMetadata.join('\n');controls.checks.value=previous.isolation ? originalChecks : previous.contract.requiredChecks.map(c=>c.definition).join('\n');
                 checkEditor.set(controls.checks.value);
                 controls.source.value=sourceKey(previous.contract.execution);updateModels();controls.model.value=previous.contract.execution.modelId;updateEfforts();controls.effort.value=previous.contract.execution.reasoningEffort??'__none__';controls.session.value=previous.sessionId??'';updateChoice();
@@ -830,7 +850,14 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             showNotice('');
         } catch (error) {
             const outcome = confirmFailure(error, {taskId, operationId});
-            if (error.code === 'PREFLIGHT_STALE' || error.code === 'PREFLIGHT_BLOCKED') {
+            if (error.code === 'MEMORY_STALE') {
+                rejectedDigest = digest;
+                const label = content.querySelector('#review-memory')?.querySelector('h3');
+                if (label) {
+                    label.classList.add('check-error');
+                    label.textContent = '项目记忆已失效 · 请返回修改并重新核对';
+                }
+            } else if (error.code === 'PREFLIGHT_STALE' || error.code === 'PREFLIGHT_BLOCKED') {
                 rejectedDigest = digest;
                 const label = content.querySelector('.dispatch-preflight')?.querySelector('h3');
                 if (label) {
