@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "7fadec31705189ff16ae9f852ec7bf2f9d969d58948fae184198e3c6c61c8c27",
-      "bytes": 67172
+      "sha256": "1f06b9c3005136de937df72416bb081a9ad83fdd6d48ce8e1a855a12a88c4148",
+      "bytes": 67572
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -880,8 +880,8 @@
     },
     {
       "path": "src/cross-review-drafts.ts",
-      "sha256": "2fc0000ebf0933687a715e9368585e46f1cb960e7143677ed0127f753d09dc0a",
-      "bytes": 7982
+      "sha256": "e40f0eb30bef9e88bfb7f32e7f09756e73645a6ebaa3dcecc459fc1cfd8ad025",
+      "bytes": 8198
     },
     {
       "path": "src/cross-review-export.ts",
@@ -930,8 +930,8 @@
     },
     {
       "path": "src/cross-review-roster.ts",
-      "sha256": "d8036b0e4a65411e7421ebf3e26def4abfc5e7dcc4dead3920134166c773ad88",
-      "bytes": 8445
+      "sha256": "53a99471a3050e455f122d7076fbd6d09c811981a2a1781f0bef3355e785cf29",
+      "bytes": 9245
     },
     {
       "path": "src/cross-review-source.ts",
@@ -1985,8 +1985,8 @@
     },
     {
       "path": "test/cross-review-dispatch.test.ts",
-      "sha256": "f39639ea80c8b9453aa0c8d800ae85315cd546f164c6b48a962a0d3d2d5afb79",
-      "bytes": 8395
+      "sha256": "7bf346a3b1260ee03409c2ac7f3a4428d9d0f3b1f0ef7060b1c9bf21aa651867",
+      "bytes": 8929
     },
     {
       "path": "test/cross-review-drafts.test.ts",
@@ -2020,8 +2020,8 @@
     },
     {
       "path": "test/cross-review-preflight.test.ts",
-      "sha256": "28bc9a413d6d9d0a754e4d02e3f823f29a599ffaf61e4ba00fbf40e6a1367038",
-      "bytes": 7271
+      "sha256": "78854ea8767c623ae659d7b81a94958ff034967f1f324e14851e13bc100b3c1c",
+      "bytes": 8378
     },
     {
       "path": "test/cross-review-readiness.test.ts",

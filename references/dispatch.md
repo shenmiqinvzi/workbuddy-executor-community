@@ -30,6 +30,8 @@
 3. 仅在用户为另一执行器单独选定来源、模型和推理档位，核对费用及范围，并通过本机受信入口确认新的手动约定后，才可用 `workbuddy_preflight_cross_review` 检查。提供原 `inputId`、`requirementsPath`、`expectedDigest`（草稿的 `draftDigest`）、新的 `taskId`、完整 `contract` 及适用的 `sessionId`。不传其他目录。报价未知时保持未知。任务、模型、档位、目录、材料或授权有变化时重新核对。
 4. 预检成功仍为 `dispatchAuthorized: false` 和 `reviewCompleted: false`。核对当前 `reviewDigest`、过期时间、原会话、模型、推理档位和费用。预检不能代替用户为审查任务单独确认。费用未知时如实告知可能计费。
 
+如果预检返回 `CROSS_REVIEW_STALE` 并提示无法核实未派工登记，先按原 `inputId` 查询 `workbuddy_get_cross_review`，再核对原任务和操作。已派出的审查沿原编号恢复。无法确认是否派出时保留现场。只有核实旧输入从未派出后，才能重新预览同一实现并准备新的审查输入。不要补写历史登记或继续使用旧报价。
+
 ### 派出并核对一次独立审查
 
 1. 确认原实现已验收关闭，专用会话空闲，材料、约定和费用未变化。用原预检参数、显式 `sessionId`、`reviewDigest` 和一个新的 `operationId` 调用 `workbuddy_start_cross_review`。以原始 `inputId` 保存操作、任务、审查方和材料之间的关联。已有绑定时只允许原请求完整重放以取回回执，禁止换编号重发或改用通用派工。

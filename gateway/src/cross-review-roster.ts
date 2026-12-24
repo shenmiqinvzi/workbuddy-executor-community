@@ -49,12 +49,29 @@ export function registerReviewInput(store:TaskStore,taskId:string,inputId:string
   } catch { return stale(); }
 }
 
+// Readable historical inputs do not necessarily have a registration. Check
+// before quoting, and again in the transaction that records the first send.
+function unsent(db:Database,taskId:string,inputId:string) {
+  const row=registered(db,taskId,inputId);
+  check(row.send_digest===null && db.prepare(
+    "SELECT 1 FROM cross_review_inputs WHERE input_id=? AND request_digest=? AND state='ready'")
+    .get(inputId,row.request_digest));
+  return row;
+}
+
+export function assertReviewRegistration(store:TaskStore,taskId:string,inputId:string):void {
+  try { unsent(store.database,taskId,inputId); }
+  catch {
+    throw new AdmissionError("CROSS_REVIEW_STALE",
+      "无法核实审查输入的未派工登记。请先核对原派工记录。确认旧输入从未派出后，重新预览同一实现并准备新的审查输入。");
+  }
+}
+
 export function registerReviewSend(store:TaskStore,taskId:string,inputId:string,sendDigest:string):void {
   try {
     const db=store.database;
     check(db.isTransaction && hash(sendDigest));
-    const row=registered(db,taskId,inputId);
-    check(row.send_digest===null);
+    const row=unsent(db,taskId,inputId);
     const write=db.prepare(`UPDATE cross_review_roster SET send_digest=?,checksum=?
       WHERE input_id=? AND checksum=? AND send_digest IS NULL AND EXISTS(
         SELECT 1 FROM cross_review_sends WHERE input_id=? AND digest=? AND json_extract(body,'$.implementation.taskId')=?)`)

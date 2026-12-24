@@ -1,5 +1,6 @@
 import { AdmissionError } from "./collaboration.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
+import { assertReviewRegistration } from "./cross-review-roster.js";
 import { desktopWorkspace, normalizedDesktopCatalog, type DesktopCatalogSource } from "./desktop-dispatch.js";
 import { desktopProjectId } from "./desktop-projects.js";
 import { inspectGatewayRequest } from "./gateway-preflight.js";
@@ -70,9 +71,14 @@ export class CrossReviewDrafts {
   // consumes authorization, attaches an ordinary task, or records a verdict.
   async inspect(request: ReviewProposal) {
     const input = structuredClone(request);
-    const draft = this.draft(input);
     const { expectedDigest, taskId, sessionId } = input;
-    if (draft.draftDigest !== expectedDigest) return stale();
+    const currentDraft = () => {
+      const draft = this.draft(input);
+      if (draft.draftDigest !== expectedDigest) return stale();
+      assertReviewRegistration(this.store, draft.binding.taskId, input.inputId);
+      return draft;
+    };
+    const draft = currentDraft();
     const valid = validateSupportedTaskContract(input.contract);
     if (!valid.ok || !("execution" in valid.contract)) return unconfirmed();
     const { contract, contractHash } = valid;
@@ -104,7 +110,8 @@ export class CrossReviewDrafts {
       return refuse("CROSS_REVIEW_PREFLIGHT", "目录、协作约定、执行选择或会话未通过审查预检。");
     // Catalog and preflight reads yield to other windows. Reject stale
     // material or authorization even if the first read succeeded.
-    if (this.draft(input).draftDigest !== expectedDigest || verify() !== expiresAt) return stale();
+    currentDraft();
+    if (verify() !== expiresAt) return stale();
     const { pricingVerified, credits } = matches[0]!;
     const quote = { draftDigest: expectedDigest, taskId, sessionId: sessionId ?? null, execution, contractHash,
       expiresAt, pricingVerified, credits: pricingVerified ? credits : null,

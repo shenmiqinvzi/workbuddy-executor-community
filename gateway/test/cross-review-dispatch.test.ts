@@ -78,6 +78,16 @@ test("U10 reserved review survives replay without a second prompt, report requir
   assert.ok(store.worktrees.waitingCrossReview("task"));
   assert.equal(f.prompts(),1);
   assert.deepEqual(make().get(inputId),verified);
+  // A pre-upgrade send may have no roster. Replaying its exact operation
+  // must return the old receipt without a second admission or native prompt.
+  store.database.exec("SAVEPOINT legacy; DROP TABLE cross_review_roster");
+  try {
+    const replay=await make().start(input);
+    assert.equal(replay.operationId,operationId);
+    assert.equal(replay.taskState,"accepted");
+    assert.deepEqual(make().get(inputId),verified);
+    assert.equal(f.prompts(),1);
+  } finally {store.database.exec("ROLLBACK TO legacy; RELEASE legacy");}
   fs.appendFileSync(files[1]!,"changed");
   assert.throws(()=>dispatch.get(inputId));
   assert.ok(store.worktrees.waitingCrossReview("task"));

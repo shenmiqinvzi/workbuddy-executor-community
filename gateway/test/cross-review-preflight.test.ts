@@ -82,6 +82,22 @@ test("U10 WorkBuddy implementation permits a read-only DSH preflight and recheck
     assert.equal(store.worktrees.waitingCrossReview("task"), true);
   }
 
+  // The previous release could prepare a valid input before the roster
+  // existed. Keep its evidence readable, but never quote an unsendable draft.
+  const db = store.database;
+  const writes = () => db.prepare("SELECT total_changes() AS n").get()!.n;
+  for (const fault of ["DROP TABLE cross_review_roster", "DELETE FROM cross_review_roster"]) {
+    db.exec("SAVEPOINT legacy");
+    try {
+      db.exec(fault);
+      const before = writes();
+      assert.deepEqual(drafts.draft(ref), draft);
+      await assert.rejects(drafts.inspect(request), { code: "CROSS_REVIEW_STALE", message: /登记/ });
+      assert.equal(writes(), before);
+      assert.equal(reads.length, 0);
+      unchanged();
+    } finally { db.exec("ROLLBACK TO legacy; RELEASE legacy"); }
+  }
   const result = await drafts.inspect(request);
   assert.deepEqual(reads, [[sessionId]]);
   assert.equal(result.taskId, taskId);
@@ -98,6 +114,17 @@ test("U10 WorkBuddy implementation permits a read-only DSH preflight and recheck
   assert.equal(result.dispatchAuthorized, false);
   assert.equal(result.reviewCompleted, false);
   unchanged();
+
+  db.exec("SAVEPOINT changed");
+  whileReading = () => db.exec("DELETE FROM cross_review_roster");
+  try {
+    await assert.rejects(drafts.inspect(request), { code: "CROSS_REVIEW_STALE" });
+    assert.equal(reads.length, 2);
+    unchanged();
+  } finally {
+    whileReading = undefined;
+    db.exec("ROLLBACK TO changed; RELEASE changed");
+  }
 
   // A repeat reads live pricing and the selected session, without consuming the manual plan.
   source.models = [{ execution, credits: "x1.00", pricingVerified: true }];

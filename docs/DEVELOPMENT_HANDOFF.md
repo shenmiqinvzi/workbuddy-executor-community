@@ -4,8 +4,12 @@
 
 ## 当前集成进度
 
+- [集成实测](V1_INTEGRATION.md)已从六阶段工作流推进到第三阶段独立验收。原生 DSH 两次只读任务及一次两轮隔离实现均已关闭。实际交付 2/6，未采纳工作树等待 WorkBuddy 审查，输入摘要 `fc174d787ac1`。下一步以实际目录和库回读为准，先核对原任务再恢复，不能重派或绕过审查启动后继阶段。
+- [预检修复](U10_CROSS_REVIEW.md#旧输入预检修正实测)的候选网关为 `1819dfb16a27`。缺登记、校验失败或已派出的材料不再获得新报价。另一份构造实现由独立 DSH 实际审查，裁决 `a513e17020da` 确认一条阻断，不代替同一补丁上的双端演练。另在独立样例[验证手动流程与 U12 绑定截图](V1_INTEGRATION.md#手动派工和-u12-同轮截图)，2/3 → 3/3，验收后六张图均可回读。本轮共五个真实 DSH 任务、六个轮次。
+- 本地新证据放在仓库同级 `local-v1-e2e-20261224`、`local-v1-roster-20261224`、`local-v1-migration-20261224`、`local-v1-u10-fix-20261224` 和 `local-v1-u10-package-20261224`。仅在本机按任务和回执核对，勿提交整库或重跑已有脚本。
+
 - 已核对交接提交 `730cf329fd55` 和功能提交 `96a438700b64`。交接时未提交的文件只有 `docs/STABILITY_PRIORITIES.md`，继续留在原处。两次 DSH 审查均已关闭，原生请求和停止各一次。48 小时目录版本失效，24 小时核验摘要仍为 `e8faca82549f`，均无处置回执。四组早期 DSH 实现的原项目、隔离树文件与留存摘要一致。旧材料不自动补登记。
-- 远端 31 个 U4–U15 开发分支与同名本地提交逐一相符。按 SHA 重查下表 30 个历史顶端的推送，两项 CI 全部成功。另查交接提交的 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561775) 已通过，[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561963) 仍需按原运行编号核对。
+- 远端 31 个 U4–U15 开发分支与同名本地提交逐一相符。按 SHA 重查下表 30 个历史顶端的推送，两项 CI 全部成功。另查交接提交的 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561775) 已通过，[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561963) 已通过。后端 2,211 项通过，跳过 14 项，工作台 296 项、桌面 796 项通过。跳过的 6 项 POSIX 和 6 项 macOS 用例依赖相应平台，另两项缺历史快照，已在本机副本补跑。
 - 集成提交 `43dde9f2f5c4` 的两个父提交为 `730cf329fd55` 和 `d034f9a800f2`。全部 31 个顶端都在历史内。对交接提交的净差异仅为补回 [U14 短路径复测](U14_WORKFLOWS.md#windows-短路径复测) 4 行，未重复应用已在 U15 的路径修正。未改主线或包版本。
 - [历史库副本升级、重启、重复升级和只读回退](V1_MIGRATION.md)已核对。工作台 296 项、桌面策略 796 项通过，快照 709 个文件一致，矩阵结构 53 项通过。仓库技能同步，已安装两份技能与源码有差异，`skill:check` 未通过。不要自动安装。
 - 计划维持 38/40。U10.1、U10.3 与 v1.0.0 整体验收仍未完成。以下为恢复前交接快照，保留当时的提交、证据与操作边界，以本节和后续验收记录为准。
@@ -120,7 +124,7 @@
 
 ## 新对话的本机操作说明
 
-以下是用户明确恢复后的操作参考。本轮交接不执行下列构建、测试或派工步骤。
+用户已明确恢复，以下命令按当前集成分支的实际状态选用。
 
 ### 环境和命令
 
@@ -156,7 +160,7 @@ node verify-snapshot.mjs
 
 ### 执行选择和真实任务方法
 
-**用户已确认**　独立 DSH 桌面端，来源 `wb-proxy`，模型 `deepseek-v4.1-flash`，推理强度 `max`。费用未知，可能计费。用户明确提出不要重复询问相同选择。保留这一选择，不擅自换档、换来源或改用原生 WorkBuddy 队列。此处记录既有选择，当前暂停期间禁止派工。
+**用户已确认**　独立 DSH 桌面端，来源 `wb-proxy`，模型 `deepseek-v4.1-flash`，推理强度 `max`。费用未知，可能计费。用户明确提出不要重复询问相同选择。保留这一选择，不擅自换档、换来源或改用原生 WorkBuddy 队列。本授权适用于开发计划内的 DSH 真实验收。
 
 恢复后结合[仓库规则](../AGENTS.md)核实授权适用的任务。展示实时可选项、价格、精确范围、工作区和验收方式，核对用户已经明确授权的内容。同一任务沿用有效确认，不重复询问。未覆盖的新任务、不同执行器或扩大范围不得自行授权。推荐、上一阶段或重启均不能代替本任务确认。真实采纳、另存、放弃、安装和发版各自需要明确决定。
 
@@ -164,8 +168,4 @@ node verify-snapshot.mjs
 2. **独立 DSH。** 依次使用 `deepseek_health`、`deepseek_list_sessions`、`deepseek_list_models`。工作区必须精确匹配且会话空闲，需要时用 `deepseek_create_session` 建专用会话。按实时接口用 `deepseek_preflight` 只读核对 `expectedSelection`、工作区、会话、范围及费用。确认后用 `deepseek_send_task` 绑定原预检摘要、唯一任务编号、目标、限制和验收命令。用 `deepseek_wait` 与 `deepseek_get_task` 读取同一任务，核实原生停止、模型和实际文件后，独立通过才调用 `deepseek_accept_task`。客户端超时不表示任务结束。
 3. **统一网关。** 先看 `workbuddy_health`、`workbuddy_list_models` 和会话状态。按[派工说明](../references/dispatch.md)登记独立工作区、核对约定和授权，运行 `workbuddy_preflight` 后再用 `workbuddy_send_task`。用 `workbuddy_wait`、`workbuddy_get_task` 回读。同一操作结果不明时按 U5 查原任务、操作和轮次，禁止换号重发。按 U6 核对来源、范围和机器检查，独立记录检查、审查和验收。已验收不代表已采纳。
 4. **U10 专用流程。** 只对新隔离任务明确选择 `crossReview: true`。先验收关闭实现，保留工作树。依次用 `workbuddy_preview_review_input`、`workbuddy_prepare_review_input`、`workbuddy_get_review_input` 核实正式需求与清单。再用 `workbuddy_draft_cross_review` 核对必需的另一执行器。取得独立确认后用 `workbuddy_preflight_cross_review`、`workbuddy_start_cross_review`，以 `workbuddy_get_cross_review` 回读。原任务恢复、验收和逐项复现后，先 `workbuddy_preview_review_decision`，按说明由本机协调者通过 `node dist/cross-review-decision-cli.js` 的标准输入记录裁决，最后 `workbuddy_get_review_decision` 和 `workbuddy_preview_worktree` 复读。不要对旧样例自动执行保存、放弃、写回或清理。
-5. **记录和停止条件。** 只把脱敏结果追加到对应专题和计划。缺环境、授权或证据时记录缺口，不以另一模型、模拟结果或历史回执补齐。缺少原生停止证据时保留占用。没有新的明确指令时，保持暂停。
-
-## 新对话首条消息建议
-
-> 请先阅读项目的 `docs/DEVELOPMENT_HANDOFF.md`、`docs/DEVELOPMENT_PLAN_V1.md` 和 `AGENTS.md`，只读核对交接分支、远端 CI、原任务停止证据与未处置材料。保留我已确认的独立 DSH 选择和其他本地文件。先说明 U10.1、U10.3 还缺哪些条件，等我明确恢复后再开发或派工。
+5. **记录和停止条件。** 只把脱敏结果追加到对应专题和计划。缺环境、授权或证据时记录缺口，不以另一模型、模拟结果或历史回执补齐。缺少原生停止证据时保留占用。WorkBuddy 缺少选择时保留材料，继续独立验收。
