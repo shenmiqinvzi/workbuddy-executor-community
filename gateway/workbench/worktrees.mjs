@@ -251,6 +251,47 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             else if (source() === api) await refresh();
         }
     }
+    function compare(row) {
+        const report = row.comparisonEvidence;
+        if (!report && !row.comparisonUnavailable) return null;
+        const group = row.comparison ?? row.receipt?.comparison;
+        if (!report || !group || report.groupDigest !== group.groupDigest || report.groupId !== group.groupId ||
+            report.candidates?.length !== 2 || !report.candidates.some(c => c.taskId === row.taskId && c.slot === group.slot))
+            return h('p', { class: 'notice' }, '无法核对两份候选的记录。请刷新后查看原任务。');
+        const [a,b] = report.candidates;
+        const states = { accepted:'已验收', cancelled:'已取消', failed:'执行失败', needs_review:'待验收',
+            blocked:'受阻', working:'执行中', queued:'排队中' };
+        const status = c => c.state ? (states[c.state] ?? '待核对') + (c.closed ? ' · 已关闭' : ' · 未关闭')
+            : c.stage === 'reserved' ? '尚未建树' : c.stage === 'closed' ? '已清理' : '未派工';
+        const checks = {passed:'通过',failed:'失败',checker_error:'检查证据异常',not_applicable:'不适用',not_run:'未执行'};
+        const result = c => h('span', { class: c?.status === 'failed' ? 'candidate-failed' : '' },
+            checks[c?.status] ?? '未核实', c?.total != null ? ' · ' + c.passed + '/' + c.total + ' 项通过' : '');
+        const changes = c => !c.changes ? '待核对' : [
+            (c.changes.fromReceipt ? '回执中 ' : '') + c.changes.count + ' 个文件',
+            c.changes.files.map(file => h('div', {}, h('code', {}, file)))];
+        const time = c => c.seconds == null ? '未知' : c.seconds + ' 秒';
+        const rework = c => c.rework == null ? '未知' : c.rework + ' 次';
+        const cost = c => c.cost == null ? '未知' : c.cost.amount + ' ' + (c.cost.unit === 'credits' ? '积分' : c.cost.unit);
+        const link = c => c.state
+            ? button('查看候选 ' + c.slot + ' 的任务', () => { dialog.close(); onTask(c.taskId); }, {class:'text-button'})
+            : '暂无任务';
+        const line = (name,first,second) => h('tr', {}, h('th', {scope:'row'}, name), h('td', {}, first), h('td', {}, second));
+        const pair = (name,display) => line(name,display(a),display(b));
+        const notices = [...new Set([
+            ...report.checks.filter(c => !c.comparable).map(c => c.checkId + ' 无法比较。' + c.reason),
+            ...(!report.costComparable && a.cost && b.cost ? ['费用单位不同，不能直接比较。'] : []),
+            ...a.limitations, ...b.limitations,
+        ])];
+        return h('section', {class:'candidate-report','aria-label':'两份候选对照'},
+            h('h3', {}, '两份候选对照'),
+            h('p', {}, '按原轮次展示检查结果。文件变化取自本次预览或已保存的清理回执。'),
+            h('table', {}, h('thead', {}, h('tr', {}, ['核对项','候选 A','候选 B'].map(s => h('th', {scope:'col'}, s)))),
+                h('tbody', {}, pair('任务状态',status),
+                    a.requirements.map(r => line('独立审查 · ' + r.checkId, result(r), result(b.requirements.find(x => x.checkId === r.checkId)))),
+                    report.checks.map(c => line('命令 · ' + c.checkId,result(c.a),result(c.b))),
+                    pair('文件变化',changes),pair('任务耗时',time),pair('返工',rework),pair('实测费用',cost),pair('原始记录',link))),
+            notices.length > 0 && h('ul', {}, notices.map(s => h('li', {}, s))));
+    }
     function renderDetail(row, message = '') {
         const { receipt, stage, taskId } = row;
         const diagnosis = worktreeRecovery(row, uncertain.has(taskId));
@@ -266,6 +307,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             h('dl', {}, fields.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
             row.taskState && button('查看原任务与停止、审查记录', () => { dialog.close(); onTask(taskId); }, { class: 'text-button' }),
             diagnosis && recoveryGuide(diagnosis),
+            !unknown && compare(row),
             unknown ? null : receipt ? [
                 !receipt.cleanupPending && h('p', {}, receipt.decision === 'adopt' ? '已写回原项目，不会再次应用补丁。' : '已放弃，未写回原项目。'),
                 receipt.cleanupPending && receipt.cleanupCode && h('p', {}, '清理状态码 ', receipt.cleanupCode),

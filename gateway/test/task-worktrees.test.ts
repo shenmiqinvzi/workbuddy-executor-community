@@ -34,7 +34,10 @@ function fixture(t: { after(fn: () => void): void }) {
 
 async function withPanel(db: string, read: (url: string) => Promise<void>) {
   const store = openWorkbenchReadStore(db);
-  assert.deepEqual(Object.keys(store.worktrees).sort(), ["panel", "summaries"]);
+  const trees = Reflect.get(store, "worktrees");
+  assert.deepEqual(Object.keys(trees).sort(), ["evidence", "panel", "summaries"]);
+  assert(Object.isFrozen(trees));
+  assert.throws(() => trees.evidence("00000000-0000-4000-8000-000000000001", "0".repeat(64)), {code:"COMPARISON_CONFLICT"});
   const service = new TaskApplicationService({ store } as never, 1, path.join(path.dirname(db), "runs"));
   const server = new WorkbenchHttpServer({ service, health: () => { throw Error("unexpected health probe"); } });
   const port = await server.listen(0);
@@ -444,8 +447,9 @@ test("public MCP tools survive reconnect and require the exact preview without p
       await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(gateway, "dist/server.js")], cwd: dir, env, stderr: "pipe" }));
       const call = async (action: string, data: Record<string, string> = {}) => {
         const result = await client.callTool({ name: "workbuddy_" + action + "_worktree", arguments: { taskId, ...data } });
+        assert(Array.isArray(result.content));
         const block = result.content.find(b => b.type === "text");
-        assert.ok(block && block.type === "text");
+        assert.ok(block && block.type === "text" && typeof block.text === "string");
         return JSON.parse(block.text);
       };
       if (round === 1) {

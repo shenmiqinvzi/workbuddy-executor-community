@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { lookupStage } from "../src/check-ledger.js";
 import type { ComparisonSpec } from "../src/comparison-groups.js";
 import type { comparisonDraft } from "../src/comparison-terms.js";
 import type { Config } from "../src/config.js";
@@ -13,6 +14,7 @@ import type { DshTransport } from "../src/dsh-client.js";
 import { DshTaskCoordinator } from "../src/dsh-coordinator.js";
 import { TaskApplicationService } from "../src/task-application-service.js";
 import { TaskStore } from "../src/task-store.js";
+import { openWorkbenchReadStore } from "../scripts/workbench-read-store.mjs";
 import type { WorkBuddyClient } from "../src/workbuddy-client.js";
 
 type Draft = ReturnType<typeof comparisonDraft>;
@@ -256,4 +258,105 @@ test("U11.1 checkout line-ending drift keeps B stale after reconnect and require
     assert.throws(() => trees.prepare("second-ordinary", spec.source), {code:"WORKTREE_BUSY"});
     assert.equal(trees.finish(ordinary.taskId, "discard", trees.preview(ordinary.taskId).previewId).cleanupPending, false);
   } finally { reopened.close(); }
+});
+
+test("U11.2 a failed required check retains A's evidence and blocks B until explicit closure", async t => {
+  const { store, spec, group, first, calls, service, request, refused, finish } = fixture(t);
+  const { taskA, taskB } = spec;
+  const trees = store.worktrees, a = request(first);
+  await service.send(a);
+  const broken = "export const due = hours => hours > 48;\n";
+  const original = path.join(first.workspace, "due.mjs");
+  fs.writeFileSync(original, broken, { flag: "wx" });
+  const stopped = await service.sync(taskA);
+  assert.equal(service.executionStatus(taskA).remoteStopped, true);
+  assert.equal(stopped.state, "needs_review");
+  const attemptId = stopped.attemptId!;
+  const op = () => ({ taskId: taskA, operationId: randomUUID(), expectedRevision: store.get(taskA)!.revision!,
+    expectedAttemptId: attemptId });
+  const run = { ...op(), checkId: "cutoff" };
+  const result = await service.runReviewCommand(run);
+  assert.equal(result.status, "failed");
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.cleanupConfirmed, true);
+  const after = () => lookupStage(store.database, "gateway", { taskId: taskA, attemptId, checkId: "cutoff", stage: "after" });
+  const stage = after(), commands = store.reviews.commands(taskA);
+  assert(stage && stage.status === "failed" && stage.exitCode === 1);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0]!.recordId, result.evidenceId);
+  assert.equal(commands[0]!.recordPath, stage.evidenceRef);
+  assert.equal(commands[0]!.evidenceCurrent, true);
+  assert.deepEqual(service.listReviews(taskA), []);
+
+  // A native stop alone does not release the slot. Recording independent
+  // machine checks and a review of the failure must not close A either.
+  const prepareB = () => trees.prepareComparisonB(group.groupId, group.groupDigest);
+  assert.throws(prepareB, { code: "COMPARISON_WAIT" });
+  const batch = service.reviewChecks(op());
+  const failed = batch.checks.find(c => c.checkId === "cutoff")!;
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.actor, "program");
+  assert.equal(failed.attemptId, attemptId);
+  const { reviewId } = service.review({ ...op(), machineCheckIds: batch.machineCheckIds,
+    semanticChecks: [], note: "Exactly 48 hours must trigger a reminder." });
+  const record = store.reviews.get(taskA, reviewId);
+  assert.deepEqual(record.machineCheckIds, batch.machineCheckIds);
+  assert.deepEqual(record.checks.find(c => c.checkId === "cutoff"), failed);
+  assert.throws(() => service.acceptReview({ ...op(), reviewId }), { code: "CHECKS_REQUIRED" });
+  assert.equal(store.operations.isClosed(store.get(taskA)!), false);
+  assert.equal(store.operations.occupant()?.taskId, taskA);
+  assert.throws(prepareB, { code: "COMPARISON_WAIT" });
+  assert.equal(trees.comparison(group.groupId).candidates[1]!.stage, "reserved");
+  await refused(request({ ...first, taskId: taskB }), "COMPARISON_RESERVED");
+  assert.deepEqual(calls.prompts, [a.sessionId]);
+
+  const closed = await service.cancelCurrent({ taskId: taskA, expectedAttemptId: attemptId,
+    expectedRevision: store.get(taskA)!.revision!, reason: "Close the failed candidate and retain its evidence." });
+  assert.equal(closed.task.state, "cancelled");
+  assert(store.operations.isClosed(store.get(taskA)!));
+  assert(store.listTaskEvents(taskA, { limit: 500 }).events.some(e => e.type === "task_closed" && e.attemptId === attemptId));
+  const second = prepareB().candidates[1]!.draft!;
+  assert(second && !fs.existsSync(path.join(second.workspace, "due.mjs")));
+  service.registerWorkspace(second.terms.workspaceId, second.workspace, "Second");
+  const b = request(second);
+  await service.send(b);
+  assert.equal(store.operations.occupant()?.taskId, taskB);
+  fs.writeFileSync(path.join(second.workspace, "due.mjs"), "export const due = hours => hours >= 48;\n", { flag: "wx" });
+  await finish(taskB);
+  assert.equal(store.reviews.commands(taskB)[0]!.status, "passed");
+  assert.deepEqual(calls.prompts, [a.sessionId, b.sessionId]);
+
+  const evidence = () => trees.evidence(group.groupId, group.groupDigest);
+  assert.throws(() => trees.evidence(group.groupId, "0".repeat(64)), {code:"COMPARISON_CONFLICT"});
+  const comparison = evidence();
+  assert.equal(comparison.readOnly, true);
+  assert.equal(comparison.canAdopt, false);
+  assert.deepEqual(comparison.candidates.map(s => [s.state,s.closed,s.cost,s.rework,s.changes?.files]), [
+    ["cancelled",true,null,0,["due.mjs"]], ["accepted",true,null,0,["due.mjs"]],
+  ]);
+  assert.deepEqual(comparison.checks, [{checkId:"cutoff",comparable:true,reason:null,
+    a:{status:"failed",passed:null,total:null}, b:{status:"passed",passed:null,total:null}}]);
+  const panel = service.readPanelWorktree(taskB);
+  assert("comparisonEvidence" in panel && panel.comparisonEvidence);
+  assert.deepEqual(panel.comparisonEvidence,comparison);
+  assert(!JSON.stringify(comparison).includes("wb-tree-"));
+  const reader = openWorkbenchReadStore(store.file);
+  try {
+    const before = store.database.prepare("PRAGMA data_version").get();
+    const readonly = Reflect.get(reader, "worktrees");
+    assert.deepEqual(readonly.evidence(group.groupId, group.groupDigest), comparison);
+    assert.throws(() => readonly.evidence(group.groupId, "0".repeat(64)), {code:"COMPARISON_CONFLICT"});
+    assert.deepEqual(store.database.prepare("PRAGMA data_version").get(), before);
+  } finally { reader.close(); }
+
+  const preview = trees.preview(taskA);
+  assert.equal(preview.canAdopt, false);
+  assert.throws(() => trees.finish(taskA, "adopt", preview.previewId));
+  assert.equal(store.get(taskA)!.state, "cancelled");
+  assert.deepEqual(after(), stage);
+  assert.deepEqual(store.reviews.commands(taskA), commands);
+  assert.deepEqual(store.reviews.get(taskA, reviewId), record);
+  assert.deepEqual(await service.runReviewCommand(run), result);
+  assert.equal(fs.readFileSync(original, "utf8"), broken);
+  assert(!fs.existsSync(path.join(spec.source, "due.mjs")));
 });

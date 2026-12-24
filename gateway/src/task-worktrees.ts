@@ -6,6 +6,7 @@ import { comparisonMember, findComparison, saveComparison, type ComparisonMember
 import { comparisonDraft, validateComparisonTerms, assertCommittedInputs } from "./comparison-terms.js";
 import { assertCleanCandidate } from "./worktree-git.js";
 import { operationDigest } from "./operation-admission.js";
+import { comparisonEvidence } from "./comparison-evidence.js";
 import { assertCandidateSequence, assertGroupIdle, assertCandidateCreation } from "./comparison-sequence.js";
 import { applyTree, createTree, digest, inspectTree, refuse, removeTree, repository, verifyTree, type TreeBinding } from "./worktree-git.js";
 
@@ -215,6 +216,10 @@ export class TaskWorktrees {
     const { spec } = group;
     this.checkout(spec.taskB, spec.source, undefined, false, {spec, slot:"B", expected:expectedDigest});
     return this.comparison(groupId);
+  }
+
+  evidence(groupId: string, expectedDigest: string, current?: ReturnType<TaskWorktrees["panel"]>) {
+    return comparisonEvidence(this.store, groupId, expectedDigest, current);
   }
 
   comparison(groupId: string) {

@@ -16,6 +16,15 @@
 .tree-content { padding: 20px 22px; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain }
 .tree-content h3 { font-size: 16px; margin: 18px 0 12px }
 .tree-content h3:first-child { margin-top: 0 }
+.candidate-report { margin-block: 18px; border-block-start: 1px solid var(--border); padding-top: 16px }
+.candidate-report table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; line-height: 1.55 }
+.candidate-report th, .candidate-report td { padding: 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: anywhere }
+.candidate-report th { background: var(--raised); font-weight: 600 }
+.candidate-report th:first-child { width: 25% }
+.candidate-report code { white-space: normal; overflow-wrap: anywhere }
+.candidate-report p, .candidate-report ul { color: var(--muted); font-size: 13px; line-height: 1.6 }
+.candidate-report .candidate-failed { font-weight: 700; text-decoration: underline; text-underline-offset: 3px }
+.candidate-report .text-button { max-width: 100%; white-space: normal; text-align: left; padding: 0 }
 .tree-content dl > div { display: grid; grid-template-columns: 78px 1fr; gap: 10px; padding: 5px 0 }
 .tree-content dt, .tree-row small { color: var(--muted); font-size: 13px }
 .tree-content dd { margin: 0; user-select: text }

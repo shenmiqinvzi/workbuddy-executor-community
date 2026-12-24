@@ -8,6 +8,7 @@ import { DshBindingStore } from '../dist/dsh-bindings.js';
 import { OperationAdmission, operationDigest, readCapacityOccupant } from '../dist/operation-admission.js';
 import { RecoveryStore } from '../dist/operation-recovery.js';
 import { TaskWorktrees } from '../dist/task-worktrees.js';
+import { comparisonEvidence } from '../dist/comparison-evidence.js';
 import { TaskReviews } from '../dist/task-reviews.js';
 import { WorkspaceProtection } from '../dist/workspace-protection.js';
 import { readQuotaResources } from '../dist/quota-observation.js';
@@ -103,7 +104,19 @@ export function openWorkbenchReadStore(file, options = {}) {
         operations: reader(OperationAdmission, { store: { recoveries } }),
         reviews: reader(TaskReviews), workspaceProtection: reader(WorkspaceProtection),
     } });
-    store.worktrees = Object.freeze({ summaries: () => trees.summaries(), panel: taskId => trees.panel(taskId) });
+    store.worktrees = Object.freeze({
+        summaries: () => trees.summaries(), panel: taskId => trees.panel(taskId),
+        evidence(groupId, expectedDigest, current) {
+            const stage = workbenchStageReadStore(store);
+            // Only compose readers from this one read-only connection. The
+            // worktree panels used here never recursively request a report.
+            return comparisonEvidence({
+                ...stage, listTaskEvents: store.listTaskEvents, listTasksByCreatedCursor: store.listTasksByCreatedCursor,
+                reviews: {...stage.reviews, commands: store.reviews.commands},
+                worktrees: {...stage.worktrees, panel: store.worktrees.panel},
+            }, groupId, expectedDigest, current);
+        },
+    });
     store.getContract = taskId => {
         if (has('task_contracts')) return TaskStore.prototype.getContract.call(context, taskId);
         // Pre-contract deployments have neither contract dispatch nor view

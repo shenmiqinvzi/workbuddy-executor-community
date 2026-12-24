@@ -205,7 +205,18 @@ export class TaskApplicationService {
   listReviews(taskId: string) { return this.coordinator.store.reviews.list(taskId); }
   readPanelTask(taskId: string) { return readPanelTask(this.coordinator.store, this.runsDir, taskId, true, this.leaseReader); }
   listPanelWorktrees() { return { items: this.coordinator.store.worktrees.summaries() }; }
-  readPanelWorktree(taskId: string) { return this.coordinator.store.worktrees.panel(taskId); }
+  readPanelWorktree(taskId: string) {
+    const trees = this.coordinator.store.worktrees;
+    const panel = trees.panel(taskId);
+    if (!panel.comparison) return panel;
+    try {
+      const {groupId,groupDigest} = panel.comparison;
+      return {...panel, comparisonEvidence:trees.evidence(groupId,groupDigest,panel)};
+    } catch {
+      // A stale peer cannot grant rights or prevent inspection of this tree.
+      return {...panel, comparisonUnavailable:true};
+    }
+  }
   listRecentPanelTasks(limit: number) {
     const tasks = this.coordinator.store.listRecentTasks(limit).map(task => readPanelTask(this.coordinator.store, this.runsDir, task.taskId, false, this.leaseReader));
     return { ok: true as const, readOnly: true, snapshotOnly: true, schemaVersion: PANEL_SCHEMA, tasks, nextAfterTaskId: null };

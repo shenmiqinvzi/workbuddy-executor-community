@@ -120,6 +120,32 @@ test('U10 the optional cross-review flag leaves ordinary worktrees and other cur
 
 const comparison = {groupId:'2384ca17-2da3-44ae-b93e-84e2f6a94dfd',slot:'B',groupDigest:'b'.repeat(64)};
 
+test('U11.2 side by side evidence distinguishes failure, missing measurements and incompatible tests', async () => {
+    const shell = {closed:true,rework:0,requirements:[{checkId:'equal',status:'unknown'}],
+        changes:{count:1,files:['src/value.txt'],fromReceipt:false},limitations:['无可核实金额。']};
+    const report = {...comparison, costComparable:false, candidates:[
+        {...shell,slot:'A',state:'cancelled',taskId:'left',seconds:22,cost:null},
+        {...shell,slot:'B',state:'accepted',taskId:'worktree-1',seconds:null,cost:{amount:0,unit:'credits'},
+            requirements:[{checkId:'equal',status:'passed'}]},
+    ],checks:[{checkId:'cutoff',comparable:false,reason:'检查脚本不同。',
+        a:{status:'failed',passed:3,total:4}, b:{status:'passed',passed:null,total:null}}]};
+    const {dialog,id,writes,refresh,row} = await openTree({comparison,comparisonEvidence:report,
+        adoptionBlocker:'WORKTREE_COMPARISON_REQUIRED'},false);
+    const text = dialog.querySelector('.candidate-report').textContent;
+    assert.match(text,/候选 A.*候选 B.*已取消.*已验收/);
+    assert.match(text,/独立审查 · equal未核实通过.*失败 · 3\/4 项通过.*通过/);
+    assert.match(text,/22 秒未知.*返工0 次0 次.*实测费用未知0 积分/);
+    assert.match(text,/cutoff 无法比较。检查脚本不同/);
+    assert.equal(text.split('无可核实金额。').length,2);
+    assert.doesNotMatch(text,/null|undefined|0\/0/);
+    assert.equal(id('adopt'),null);
+    row.comparisonEvidence = {...report,groupDigest:'0'.repeat(64)};
+    await refresh();
+    assert.match(dialog.textContent,/无法核对两份候选/);
+    assert.doesNotMatch(dialog.textContent,/3\/4 项通过/);
+    assert.deepEqual(writes,[]);
+});
+
 test('U11 a candidate with a checkout mismatch is only available for explicit discard', async () => {
     const {dialog,id,writes} = await openTree({comparison,conflicts:[],taskState:null,changes:[],
         draftIssue:'WORKTREE_STALE',adoptionBlocker:'WORKTREE_STALE',canDiscard:true,canAdopt:false},true);

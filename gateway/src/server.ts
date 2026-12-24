@@ -158,6 +158,9 @@ server.tool("workbuddy_begin_comparison", "Opt in to comparing two strategies fr
 server.tool("workbuddy_get_comparison", "Read a saved comparison and the draft for any unsent open candidate. Does not create a worktree, choose a model or dispatch.", {
   groupId,
 }, ({groupId})=>guard(async()=>({ok:true,comparison:store.worktrees.comparison(groupId)})));
+server.tool("workbuddy_compare_candidates", "Read only. Compare the two original candidates' independent checks, file lists and measured results. Supply the original groupDigest. No ranking, dispatch or adoption.", {
+  groupId, expectedDigest:stageHash,
+}, ({groupId,expectedDigest})=>guard(async()=>({ok:true,comparison:store.worktrees.evidence(groupId,expectedDigest)})));
 server.tool("workbuddy_prepare_comparison_b", "Prepare B at the original commit after A has verified native stop and closure. Requires the original groupDigest. Use a separate session and manually authorized plan. Does not send or adopt.", {
   groupId, expectedDigest:stageHash,
 }, ({groupId,expectedDigest})=>guard(async()=>({ok:true,comparison:store.worktrees.prepareComparisonB(groupId, expectedDigest)})));
