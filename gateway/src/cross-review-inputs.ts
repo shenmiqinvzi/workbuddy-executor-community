@@ -73,6 +73,19 @@ export class CrossReviewInputs {
   // Re-read the original acceptance and the exact directory on every use.
   // A caller can never supply a replacement source, patch or review directory.
   get(inputId:string,active?:ActiveReview) {
+    return this.verified(inputId,active).receipt;
+  }
+
+  // Bind citations to the exact bytes checked by the input verifier. Do not
+  // reopen files by a caller's path after the verification has completed.
+  findingMaterial(inputId:string) {
+    const {receipt,material}=this.verified(inputId);
+    const files=new Map<string,string>([["patch.diff",material.diff]]);
+    for (const file of material.files) files.set("files/"+file.path,file.text);
+    return {input:receipt,files};
+  }
+
+  private verified(inputId:string,active?:ActiveReview) {
     const row = this.lookup(inputId);
     if (!row) throw new AdmissionError("CROSS_REVIEW_UNKNOWN","找不到这份审查输入。");
     const receipt = this.receipt(inputId,row);
@@ -82,7 +95,7 @@ export class CrossReviewInputs {
     if (operationDigest(record) !== operationDigest({...preview,inputId})) return stale();
     const actual = verifyReviewDirectory(this.store.file,original.source,original.workspace,directory,material);
     if (directoryDigest !== actual || this.lookup(inputId)?.digest !== row.digest) return stale();
-    return receipt;
+    return {receipt,material};
   }
 
   prepare(input:Request) {

@@ -23,6 +23,7 @@ import { manualStageAdmission } from "./stage-manual-admission.js";
 import { CrossReviewInputs } from "./cross-review-inputs.js";
 import { CrossReviewDrafts } from "./cross-review-drafts.js";
 import { CrossReviewDispatch } from "./cross-review-dispatch.js";
+import { CrossReviewDecisions, decisionFields } from "./cross-review-decisions.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -202,6 +203,7 @@ server.tool("workbuddy_get_review_input","Verify the original acceptance, patch,
 const selectedCatalog = (preferred:string[]) => desktopModelCatalog(config,process.env,readOnlyCatalogReaders(),preferred);
 const reviewDrafts = new CrossReviewDrafts(reviewInputs,store,tasks,selectedCatalog);
 const reviewDispatch = new CrossReviewDispatch(store,tasks,reviewInputs,reviewDrafts,runsDirectory(config));
+const reviewDecisions = new CrossReviewDecisions(store,reviewInputs,reviewDispatch);
 const reviewDraftSelection = {inputId:reviewInputId,requirementsPath:z.string().min(1).max(1024)
   .describe("Original relative path of a nonempty requirements file already approved in the input context.")};
 server.tool("workbuddy_draft_cross_review","Derive a read-only review draft and the required opposite executor. Uses the verified input only. No model choice, confirmation, dispatch or verdict.",
@@ -215,6 +217,10 @@ server.tool("workbuddy_start_cross_review","Start one separately confirmed oppos
   input=>guard(async()=>({ok:true,review:await reviewDispatch.start({...input,contract:input.contract})})));
 server.tool("workbuddy_get_cross_review","Read the original review receipt without resending or synchronizing. A report is shown only after independently verified acceptance and unchanged source and input. A report is not a verdict or adoption permission.",
   {inputId:reviewInputId},({inputId})=>guard(async()=>({ok:true,review:reviewDispatch.get(inputId)})));
+server.tool("workbuddy_preview_review_decision","Check a proposed complete line-by-line disposition against the original report and material. Does not record it, authorize adoption or run commands.",
+  decisionFields,input=>guard(async()=>({ok:true,preview:reviewDecisions.preview(input)})));
+server.tool("workbuddy_get_review_decision","Read the local coordinator decision. History without current evidence is never an active decision. No adoption authorization.",
+  {inputId:reviewInputId},({inputId})=>guard(async()=>({ok:true,...reviewDecisions.get(inputId)})));
 const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
   inspectGatewayRequest(input,store,config.dbFile,selectedCatalog);
 const stageQueue = new StageQueue(store,tasks,stagePlans,runsDirectory(config),selectedCatalog);
