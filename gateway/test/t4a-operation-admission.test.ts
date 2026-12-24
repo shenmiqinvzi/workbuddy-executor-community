@@ -17,7 +17,7 @@ import { RunJournal, type RunSnapshot } from "../src/run-journal.js";
 import { OperationOutcomeError, operationDigest, failureDetail } from "../src/operation-admission.js";
 import { AdmissionError } from "../src/collaboration.js";
 
-function fixture(t: { after(fn: () => void): void }) {
+function fixture(t: { after(fn: () => void): void }, onModelRead?: () => Promise<void>) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "t4a-admission-")));
   const store = new TaskStore(path.join(dir, "tasks.sqlite"));
   const other = new TaskStore(store.file);
@@ -33,7 +33,10 @@ function fixture(t: { after(fn: () => void): void }) {
     }, runSnapshot(id: string) { return snapshots.get(id); }, async messages() { return []; }, cancel() { return true; },
   } as unknown as WorkBuddyClient,
   async (_config, input) => { preparations++; await Promise.resolve(); return { workspace: dir, sessionId: input.sessionId ?? "wb-session" }; },
-  async (_config, sessionId, model) => ({ sessionId, modelId: model, selectedModel: model, credits: null, level: "selected", observedAt: new Date().toISOString() }));
+  async (_config, sessionId, model) => {
+    if (onModelRead) await onModelRead();
+    return { sessionId, modelId: model, selectedModel: model, credits: null, level: "selected", observedAt: new Date().toISOString() };
+  });
   let selected: DshSelection | null = null;
   const transport: DshTransport = {
     resolveHostId: id => id ?? "synthetic-host", async health() { return {}; }, async sessions() { return { sessions: [] }; }, async create() { throw Error("No native session creation"); },
@@ -56,8 +59,73 @@ function fixture(t: { after(fn: () => void): void }) {
     return { contract: c, taskId, objective: c.objective, sessionId: "wb-session", operationId, expectedRevision: null, expectedAttemptId: null };
   };
   t.after(() => { other.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4 }); });
-  return { dir, store, other, runs, config, wb, workbuddy, dsh, service, contract, send, snapshots, counts: () => ({ preparations, prompts }) };
+  return { dir, store, other, runs, config, wb, workbuddy, dsh, transport, service, contract, send, snapshots, counts: () => ({ preparations, prompts }) };
 }
+
+test("U8.3 WorkBuddy refuses a stale handoff after awaiting native model readback, before queue reservation", async t => {
+  let stale = false;
+  const f = fixture(t, async () => { await Promise.resolve(); stale = true; });
+  const input = f.send();
+  const observed: boolean[] = [];
+  await assert.rejects(f.service.send(input, () => {
+    observed.push(!!f.store.get("task"));
+    if (stale) throw new AdmissionError("STAGE_INPUT_STALE", "上游依据已变化。");
+  }), { code: "STAGE_INPUT_STALE" });
+  assert.equal(observed[0], false);
+  assert.ok(observed.includes(true));
+  assert.deepEqual(f.counts(), { preparations: 1, prompts: 0 });
+  assert.equal(f.snapshots.size, 0);
+  assert.equal(f.store.get("task")?.state, "blocked");
+  assert.equal(f.store.get("task")?.attemptId, undefined);
+  assert.ok(!f.store.operations.get(input.operationId)?.dispatchEnteredAt);
+});
+
+for (const when of ["creation", "selection", "prompt"] as const) {
+  test("U8.3 DSH rechecks after the host wait before " + when, async t => {
+    const f = fixture(t), contract = f.contract("dsh", "dsh");
+    const service = new TaskApplicationService(f.wb(f.other), 3, f.runs, f.dsh);
+    const input = { contract, objective: contract.objective, sessionId: "dsh-session",
+      operationId: "send:dsh", expectedRevision: null, expectedAttemptId: null };
+    let stale = false;
+    const session = f.transport.session.bind(f.transport);
+    f.transport.session = async request => {
+      const result = await session(request);
+      const task = f.store.get("dsh");
+      if (when === "creation" ? !task : when === "selection" ? task && !result.selectedModel : task?.attemptId) stale = true;
+      return result;
+    };
+    const sent = service.send(input, () => {
+      if (stale) throw new AdmissionError("STAGE_INPUT_STALE", "上游依据已变化。");
+    });
+    if (when === "creation") {
+      await assert.rejects(sent, { code: "STAGE_INPUT_STALE" });
+      assert.equal(f.store.get("dsh"), undefined);
+    } else {
+      const result = await sent;
+      assert.equal(result.ok, false);
+      assert.ok("code" in result && result.code === "STAGE_INPUT_STALE");
+      assert.equal(f.store.get("dsh")?.state, "blocked");
+    }
+    assert.ok(stale);
+    assert.deepEqual(f.counts(), { preparations: when === "prompt" ? 1 : 0, prompts: 0 });
+    assert.ok(!f.store.operations.get(input.operationId)?.dispatchEnteredAt);
+  });
+}
+
+test("U8.3 live guards stay out of the task contract, operation parameters and replay", async t => {
+  for (const executor of ["workbuddy", "dsh"] as const) {
+    const f = fixture(t), contract = f.contract("task", executor);
+    const service = new TaskApplicationService(f.wb(f.other), 3, f.runs, f.dsh);
+    const input = { contract, objective: contract.objective, sessionId: "session",
+      operationId: "send:task", expectedRevision: null, expectedAttemptId: null };
+    let checks = 0;
+    const first = await service.send(input, () => { checks++; });
+    assert.ok(first.ok && checks > 0);
+    assert.deepEqual(await service.send(input, () => assert.fail("replay must not read live inputs")), first);
+    assert.deepEqual(await service.send(input), first);
+    assert.deepEqual(f.counts(), { preparations: 1, prompts: 1 });
+  }
+});
 
 test("same operation and parallel submissions save one result and one native side effect", async t => {
   const f = fixture(t), input = f.send();

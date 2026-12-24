@@ -19,7 +19,8 @@ export interface DesktopIsolation {
 
 // The private desktop host owns these identities. A page may only refer to
 // one it was issued in this session. Re-read the reservation at each boundary.
-export function checkDesktopTarget(file: string | undefined, directory: string, isolation?: DesktopIsolation) {
+export function checkDesktopTarget(file: string | undefined, directory: string, isolation?: DesktopIsolation,
+    activeSendId?: string) {
   if (!file) {
     if (isolation) refuse("WORKTREE_BINDING", "无法核验隔离目录，请重新打开工作台。");
     return;
@@ -37,8 +38,13 @@ export function checkDesktopTarget(file: string | undefined, directory: string, 
     const row = db.prepare("SELECT * FROM task_worktrees WHERE task_id=?").get(taskId) as Parameters<typeof loadTreeBinding>[0] | undefined;
     if (!row || row.stage !== "open" || row.receipt || row.source !== source || row.workspace !== workspace || directory !== workspace)
       refuse("WORKTREE_BINDING", "隔离目录已关闭或与草稿不匹配，请查看原任务的隔离修改。");
-    if (db.prepare("SELECT 1 FROM tasks WHERE task_id=?").get(taskId) ||
-        db.prepare("SELECT 1 FROM task_operations WHERE task_id=? AND kind='send'").get(taskId))
+    // A post-reservation check may only revisit the exact in-flight send.
+    // Ordinary previews and any later operation still see a consumed tree.
+    const consumed = activeSendId === undefined
+      ? db.prepare("SELECT 1 FROM tasks WHERE task_id=?").get(taskId) ||
+        db.prepare("SELECT 1 FROM task_operations WHERE task_id=? AND kind='send'").get(taskId)
+      : !db.prepare("SELECT 1 FROM task_operations WHERE task_id=? AND operation_id=? AND kind='send' AND state IN ('reserved','effect_started')").get(taskId,activeSendId);
+    if (consumed)
       refuse("DRAFT_CONSUMED", "此隔离任务已有派工记录，请查询原任务和回执。");
     let unchanged: boolean;
     try {

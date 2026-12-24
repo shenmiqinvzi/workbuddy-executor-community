@@ -87,7 +87,7 @@ export class TaskCoordinator {
   private requireDesktop(): void {
     if (!["desktop-acp", "desktop-queue"].includes(this.config.backend)) throw new Error("Desktop supervision requires WORKBUDDY_BACKEND=desktop-queue or desktop-acp. CLI and hidden gateway execution do not prove execution in your WorkBuddy desktop conversation.");
   }
-  async send(input: SendTaskInput) {
+  async send(input: SendTaskInput, recheck?: () => void) {
     this.requireDesktop();
     input = structuredClone(input);
     const contractId = (input.contract as { taskId?: string } | undefined)?.taskId;
@@ -100,7 +100,7 @@ export class TaskCoordinator {
     const original = this.store.operations.originalBinding(taskId) as { timeoutSeconds?: number } | null;
     const parameters = { ...terms, taskId, workspace: input.workspace ? path.resolve(input.workspace) : undefined, sessionMode: input.sessionMode ?? "existing", timeoutSeconds: input.timeoutSeconds ?? original?.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 };
     return this.store.operations.run("send", taskId, "workbuddy", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { backend: this.config.backend, sessionId: input.sessionId ?? null, contract: input.contract ?? null, model: input.model ?? null, maxAttempts: this.config.maxTaskAttempts ?? 3, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 }, operation => this.sendAdmitted({ ...input, taskId }, operation));
+      { backend: this.config.backend, sessionId: input.sessionId ?? null, contract: input.contract ?? null, model: input.model ?? null, maxAttempts: this.config.maxTaskAttempts ?? 3, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 }, operation => this.sendAdmitted({ ...input, taskId }, operation, recheck));
   }
   private async prepareWorkspace(operation: OperationRecord | undefined, input: { workspace: string; sessionId?: string; title?: string; model: string; workerKey?: string }, scopeGuard: WorkspaceDispatchGuard) {
     if (!operation) throw new AdmissionError("OPERATION_REQUIRED", "Only the admitted send operation may prepare its native route.");
@@ -133,7 +133,7 @@ export class TaskCoordinator {
     const rejection = admitContractCommandChecks(checks, workspaceRoot);
     if (rejection) throw new AdmissionError(rejection.code, commandSpecAdmissionMessage(rejection));
   }
-  private async sendAdmitted(input: SendTaskInput, operation?: OperationRecord) {
+  private async sendAdmitted(input: SendTaskInput, operation?: OperationRecord, recheck?: () => void) {
     this.requireDesktop();
     // Routing into a named native session needs the persistent service that owns it,
     // and that service must read the same WorkBuddy history this process reads. A
@@ -141,7 +141,7 @@ export class TaskCoordinator {
     // fixable configuration mistake: report it here, before any native boundary, and
     // never fall through to a queued task that can never be prepared.
     if (this.config.backend === "desktop-queue" && input.sessionId) assertDispatchConfiguration(this.config, input.sessionId);
-    if (input.contract !== undefined) return this.sendWithContract(input, operation);
+    if (input.contract !== undefined) return this.sendWithContract(input, operation, recheck);
     const checkedScope = input.scope === undefined ? null : validateTaskScope(input.scope);
     if (checkedScope && !checkedScope.ok) throw new AdmissionError("INVALID_CONTRACT", `${checkedScope.rejection.code}: ${checkedScope.rejection.field}`);
     const declaredScope = checkedScope?.ok ? checkedScope.scope : undefined;
@@ -171,6 +171,7 @@ export class TaskCoordinator {
     this.admitCommandChecks(input.acceptanceCommands, input.workspace ?? null, "acceptanceCommands");
     let scopeGuard: WorkspaceDispatchGuard | undefined;
     const protectLegacy = (workspace: string) => {
+      recheck?.();
       this.store.workspaceProtection.create(taskId, workspace, submissionHash, declaredScope ?? { allowedChanges: [], permittedMetadata: [] }, runsDirectory(this.config), declaredScope ? "scoped_submission" : "legacy_read_only");
       scopeGuard ??= this.store.workspaceProtection.guard(taskId);
     };
@@ -193,11 +194,12 @@ export class TaskCoordinator {
       }
     }
     if (!scopeGuard) protectLegacy(input.workspace ?? "");
+    recheck?.();
     const initial = this.store.createOrGet({ taskId, submissionHash, messageId: `pending-${taskId}`, objective: input.objective, workspace: input.workspace, constraints: input.constraints, acceptanceCommands: input.acceptanceCommands, state: "queued", sessionId: input.sessionId });
     if (!initial.created) return reuse(initial.task);
-    return this.dispatch(initial.task, `${buildTaskPrompt({ ...input, taskId, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 })}\n${declaredScope ? `Immutable file scope: ${JSON.stringify(declaredScope)}` : "No structured file scope was declared: this submission is read-only. Do not create, modify or delete workspace files. If the objective needs file changes, report that the caller must declare a structured scope first; prose never grants a write scope."}`, { ...input, scopeGuard });
+    return this.dispatch(initial.task, `${buildTaskPrompt({ ...input, taskId, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 })}\n${declaredScope ? `Immutable file scope: ${JSON.stringify(declaredScope)}` : "No structured file scope was declared: this submission is read-only. Do not create, modify or delete workspace files. If the objective needs file changes, report that the caller must declare a structured scope first; prose never grants a write scope."}`, { ...input, scopeGuard }, undefined, recheck);
   }
-  private async sendWithContract(input: SendTaskInput, operation?: OperationRecord) {
+  private async sendWithContract(input: SendTaskInput, operation?: OperationRecord, recheck?: () => void) {
     if (this.config.backend !== "desktop-queue") throw new AdmissionError("EXECUTOR_CAPABILITY_MISSING", "Contract dispatch requires the verified desktop-queue adapter.");
     const validated = validateSupportedTaskContract(input.contract);
     if (!validated.ok) throw new AdmissionError("INVALID_CONTRACT", `${validated.rejection.code}: ${validated.rejection.field}`);
@@ -217,6 +219,7 @@ export class TaskCoordinator {
     if (input.workspace !== undefined && fs.realpathSync.native(input.workspace) !== admission.workspace.realPath) throw new AdmissionError("WORKSPACE_CONFLICT", "The supplied directory differs from the registered project.");
     const commands = contract.requiredChecks.filter(check => check.kind === "command").map(check => check.definition);
     this.admitContractChecks(contract.requiredChecks, admission.workspace.realPath);
+    recheck?.();
     const constraints = [`Allowed changes: ${JSON.stringify(contract.scope.allowedChanges)}`, `Permitted metadata: ${JSON.stringify(contract.scope.permittedMetadata)}`];
     this.store.workspaceProtection.create(contract.taskId, admission.workspace.realPath, contractHash, contract.scope, runsDirectory(this.config));
     const scopeGuard = this.store.workspaceProtection.guard(contract.taskId);
@@ -228,13 +231,15 @@ export class TaskCoordinator {
     // The winning creator persists its terms BEFORE model preparation. A crash
     // or unknown preparation result never permits a replay to prepare again.
     try {
+      recheck?.();
       const selected = await this.prepareWorkspace(operation, { workspace: admission.workspace.realPath, sessionId: input.sessionId, title: contract.title, model: execution.modelId, workerKey: contract.taskId }, scopeGuard);
       if (fs.realpathSync.native(selected.workspace) !== admission.workspace.realPath) throw new AdmissionError("WORKSPACE_CONFLICT", "Native routing returned a different project.");
       this.store.update(contract.taskId, { sessionId: selected.sessionId });
+      recheck?.();
       const modelObservation = await this.observeModel(this.config, selected.sessionId, execution.modelId);
       const task = this.requireTask(contract.taskId);
       return await this.dispatch(task, buildTaskPrompt({ taskId: task.taskId, objective: task.objective, workspace: task.workspace, constraints, acceptanceCommands: commands, timeoutSeconds: contract.timeoutSeconds }),
-        { sessionId: selected.sessionId, model: execution.modelId, timeoutSeconds: contract.timeoutSeconds, acceptanceCommands: commands, modelObservation, scopeGuard });
+        { sessionId: selected.sessionId, model: execution.modelId, timeoutSeconds: contract.timeoutSeconds, acceptanceCommands: commands, modelObservation, scopeGuard }, undefined, recheck);
     } catch (error) {
       // Opt-in diagnostics land in the OS temporary directory: a fixed path from
       // one developer's machine has no meaning on another one, and the release
@@ -258,7 +263,7 @@ export class TaskCoordinator {
     }
   }
 
-  private async dispatch(task: StoredTask, prompt: string, input: { timeoutSeconds?: number; sessionId?: string; model?: string; sessionMode?: "existing" | "new"; acceptanceCommands?: string[]; modelObservation?: ModelObservation; scopeGuard?: WorkspaceDispatchGuard }, gate?: import("./auto-rework.js").ReworkGate) {
+  private async dispatch(task: StoredTask, prompt: string, input: { timeoutSeconds?: number; sessionId?: string; model?: string; sessionMode?: "existing" | "new"; acceptanceCommands?: string[]; modelObservation?: ModelObservation; scopeGuard?: WorkspaceDispatchGuard }, gate?: import("./auto-rework.js").ReworkGate, recheck?: () => void) {
     // A rework dispatches without preparing a workspace, so this is the last place a
     // configuration mistake can still be refused before an attempt exists. The check
     // pairs the registration, this process's WorkBuddy directory and the session's
@@ -270,6 +275,9 @@ export class TaskCoordinator {
     prompt = `${prompt}\n${this.store.workspaceProtection.instructions(task.taskId)}`;
     const attemptId = RunJournal.newId();
     if (gate) await gate.recheck();
+    // The last asynchronous model read may outlive the stage inputs.
+    // Refuse before reserving an attempt or entering the queue adapter.
+    recheck?.();
     this.store.atomic(() => {
       gate?.consume(attemptId);
       this.store.beginAttempt(task.taskId, { expectedRevision: task.revision ?? null, expectedAttemptId: task.attemptId ?? null, attemptId, messageId: attemptId, sessionId: input.sessionId, acceptanceCommands: input.acceptanceCommands, modelObservation: input.modelObservation });

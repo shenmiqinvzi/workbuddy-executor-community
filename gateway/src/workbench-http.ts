@@ -190,7 +190,7 @@ interface WorkbenchAdapterOptions {
    */
   automation?: AutomationService;
   masterTasks?: { list: () => unknown };
-  stagePlans?: { list: () => unknown; get: (id: string, revision?: number) => unknown };
+  stagePlans?: { list: () => unknown; get: (id: string, revision?: number) => unknown; detail?: (id: string, revision?: number) => unknown };
   /**
    * Read-only runtime readiness. Each GET observes the live process, the runs
    * directory and the desktop shell again; it prepares no model, opens no
@@ -418,8 +418,10 @@ export class WorkbenchHttpServer {
           } else if (id === null) {
             this.send(response,200,{plans:this.options.stagePlans.list()});
           } else {
-            const plan = this.options.stagePlans.get(id,version === null ? undefined : Number(version));
-            if (plan) this.send(response,200,{plan});
+            const revision = version === null ? undefined : Number(version);
+            const plans = this.options.stagePlans;
+            const detail = plans.detail ? plans.detail(id,revision) : {plan:plans.get(id,revision)};
+            if (detail && typeof detail === "object" && "plan" in detail && detail.plan) this.send(response,200,detail);
             else this.refuse(response,404,"STAGE_NOT_FOUND","No such plan or revision.");
           }
         } catch { this.refuse(response,503,"STAGE_STORE_UNAVAILABLE","Could not read the stage plan store."); }

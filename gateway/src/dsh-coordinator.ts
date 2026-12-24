@@ -83,16 +83,16 @@ export class DshTaskCoordinator {
     if (requireFree && (typeof rate.credits !== "string" || !/^x0(?:\.0+)?(?: credits)?$/i.test(rate.credits.trim()))) return fail("MODEL_UNVERIFIED", "The optional free-only policy requires a recent verified zero rate.");
     return { credits: rate.credits, observedAt: new Date().toISOString(), sessionId, modelId: execution.modelId, selectedModel: execution.modelId, providerId: execution.providerId, connectionId: execution.connectionId, reasoningEffort: execution.reasoningEffort, level: "selected" };
   }
-  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions) {
+  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions, recheck?: () => void) {
     input = structuredClone(input);
     const taskId = input.taskId ?? (input.contract as { taskId?: string })?.taskId;
     if (!taskId) return fail("INVALID_CONTRACT", "A stable contract taskId is required.");
     if (!input.operationId && this.store.get(taskId) && !this.store.operations.originalBinding(taskId)) return this.sendAdmitted(input);
     const { operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
     return this.store.operations.run("send", taskId, "dsh", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, () => this.sendAdmitted(input));
+      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, () => this.sendAdmitted(input, recheck));
   }
-  private async sendAdmitted(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string }) {
+  private async sendAdmitted(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string }, recheck?: () => void) {
     if (typeof input.sessionId !== "string" || !input.sessionId.trim() || input.sessionId.length > 512) return fail("SESSION_REQUIRED", "Select an explicit original DSH session.");
     const valid = validateSupportedTaskContract(input.contract);
     if (!valid.ok || !("execution" in valid.contract) || valid.contract.execution.executorId !== "dsh") return fail("INVALID_CONTRACT", "DSH requires an explicit vnext-2 execution selection and authorized plan.");
@@ -120,6 +120,7 @@ export class DshTaskCoordinator {
     const catalog = await this.models(hostId), e = contract.execution;
     if (!catalog.models.some(m => m.providerId === e.providerId && m.modelId === e.modelId && (e.reasoningEffort === null || m.reasoningEfforts.includes(e.reasoningEffort)))) return fail("MODEL_UNVERIFIED", "The exact model or reasoning effort is absent from the host catalog.");
     await this.observation(e, input.sessionId);
+    recheck?.();
     const binding: DshBinding = { taskId: contract.taskId, attemptId: RunJournal.newId(), requestId: "", hostId, sessionId: input.sessionId, execution: e, cursor: -1, runOpen: true, cancelRequested: false, dispatch: "preparing" };
     binding.requestId = binding.attemptId;
     const created = this.store.atomic(() => {
@@ -130,14 +131,15 @@ export class DshTaskCoordinator {
       this.store.dshBindings.reserve(binding); return true;
     });
     if (!created) return { ok: true, created: false, task: this.task(contract.taskId) };
-    return this.dispatch(binding, undefined, true, scopeGuard);
+    return this.dispatch(binding, undefined, true, scopeGuard, undefined, recheck);
   }
-  private async dispatch(binding: DshBinding, feedback?: string, prepare = false, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId), gate?: import("./auto-rework.js").ReworkGate) {
+  private async dispatch(binding: DshBinding, feedback?: string, prepare = false, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId), gate?: import("./auto-rework.js").ReworkGate, recheck?: () => void) {
     const task = this.task(binding.taskId), expected = selection(binding.execution);
     let promptCalled = false;
     try {
       enforceModelPolicy(this.policy(), binding.execution);
       const before = await this.checkedSession(binding, task.workspace!);
+      recheck?.();
       this.store.workspaceProtection.assertGuard(scopeGuard);
       if (!gate) this.store.operations.nativeBoundary(task.taskId, binding.attemptId, "prepare");
       const ready = prepare && !same(before.selectedModel, expected) ? await this.client.selectModel({ hostId: binding.hostId, sessionId: binding.sessionId, ...expected }) : before;
@@ -170,6 +172,7 @@ export class DshTaskCoordinator {
       });
       const finalSession = verified ?? await this.checkedSession(binding, task.workspace!);
       if (!same(finalSession.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "The selection changed before prompt admission.");
+      recheck?.();
       enforceModelPolicy(this.policy(), binding.execution);
       const deadline = this.store.collaboration.getAttempt(binding.attemptId)!.deadlineAt;
       const scopeInstructions = this.store.workspaceProtection.instructions(task.taskId);

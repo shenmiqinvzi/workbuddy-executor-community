@@ -73,6 +73,10 @@
 .stage-plans .stage-detail-row { padding:0 16px; margin-top:8px }
 .stage-detail-row summary { cursor:pointer; padding:12px 0; font-weight:600 }
 .stage-detail-row summary span { display:inline-block; font-weight:400; margin-left:12px }
+.stage-handoff { padding:10px 12px; margin-top:12px; background:#f4f8f6; border-left:3px solid #97b7a9; border-radius:4px }
+.stage-handoff h3 { font-size:14px; margin:0 }
+.stage-handoff .stage-facts { margin:8px 0 }
+.stage-handoff .master-muted { margin:0 }
 .stage-facts,.stage-fields,.stage-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px }
 .stage-facts { margin:12px 0 16px }
 .stage-facts div { border-top:1px solid #e5ece8; padding-top:6px }

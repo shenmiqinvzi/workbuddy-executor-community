@@ -161,6 +161,11 @@ export class TaskReviews {
     if (!task.submissionHash) return fail("REVIEW_REQUIRED", "History without original submission evidence cannot be upgraded to T6.");
     return { agreement: { hash: task.submissionHash, version: null }, checks: (task.acceptanceCommands ?? []).map((definition, index) => ({ id: `legacy-command-${index + 1}`, kind: "command" as const, definition })) };
   }
+  // Recheck authenticated evidence for a later read, including after acceptance
+  // and worktree removal. This grants no permission to review or accept a task.
+  evidenceBinding(task: StoredTask, runsDir: string): Binding {
+    return this.binding(task, runsDir);
+  }
   private binding(task: StoredTask, runsDir: string): Binding {
     const scope = this.store.workspaceProtection.readView(task.taskId, task.attemptId);
     if (scope.baseline !== "present") return fail("SCOPE_BASELINE_MISSING", "A dispatch-time baseline is required; history is never backfilled.");

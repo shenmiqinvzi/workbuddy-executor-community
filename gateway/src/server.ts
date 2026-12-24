@@ -18,6 +18,7 @@ import { registerTaskProjectionTool } from "./task-view-reader.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 import { StagePlans } from "./stage-plans.js";
+import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
 // text), but every entry must parse as the five-field spec before dispatch.
@@ -51,8 +52,14 @@ const tasks = new TaskApplicationService(coordinator, config.maxTaskAttempts ?? 
 });
 const server = new McpServer({ name: "codex-workbuddy-gateway", version: runtimeVersion.packageVersion });
 const stagePlans = new StagePlans(config.dbFile, config.maxTaskAttempts ?? 3);
+const stageTransfers = stageHandoffs(stagePlans,store,runsDirectory(config));
 const planKey = z.string().describe("Stable local plan ID, 1 to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.");
 const version = z.number().int().positive();
+const stageHash = z.string().regex(/^[0-9a-f]{64}$/);
+const stageQuery = {id:planKey,revision:version,stageId:planKey};
+const stageTarget = {...stageQuery,isolationId:z.string().min(1).max(200).optional()};
+const stageReceipt = z.object({...stageTarget,draftId:z.string().regex(/^draft-[0-9a-f]{64}$/),
+  inputDigest:stageHash,targetDigest:stageHash}).strict();
 const stageProposal = z.object({
   id: planKey, title: z.string(), workspace: z.string().describe("Existing absolute project directory"), objective: z.string(),
   expectedRevision: version.nullable().describe("null on creation, otherwise the last revision read by this client"),
@@ -74,11 +81,17 @@ server.tool("workbuddy_list_stage_plans","List current local plan summaries, sep
   () => guard(async () => ({ok:true,plans:stagePlans.list()})));
 server.tool("workbuddy_get_stage_plan","Read a complete local stage plan, including a historical revision when requested.",
   {id:planKey,revision:version.optional()}, ({id,revision}) => guard(async () => {
-    const plan = stagePlans.get(id,revision);
-    return plan ? {ok:true,plan} : {ok:false,code:"STAGE_NOT_FOUND"};
+    const saved = stagePlans.detail(id,revision);
+    return saved ? {ok:true,...saved} : {ok:false,code:"STAGE_NOT_FOUND"};
   }));
-server.tool("workbuddy_get_stage_draft","Read only the current validated draft for one stage. No model choice or launch permission is included. Wait for verified dependency evidence.",
-  {id:planKey,revision:version,stageId:planKey}, ({id,revision,stageId}) => guard(async () => stagePlans.draft(id,revision,stageId)));
+server.tool("workbuddy_get_stage_draft","Read the current draft after verifying upstream evidence and target files. Use isolationId for an existing reserved tree. A reference never authorizes dispatch.",
+  stageTarget, input => guard(async () => stageTransfers.draft(input)));
+server.tool("workbuddy_record_stage_handoff","Preserve a checked stage summary and unresolved issues. Use only independently verified relative file paths. No raw messages, logs, commands or credentials. Does not run or accept a task.", {
+  ...stageQuery, draftId:z.string().regex(/^draft-[0-9a-f]{64}$/), inputDigest:stageHash,
+  taskId:z.string().min(1).max(200), previousId:stageHash.nullable().describe("null for first handoff, otherwise the last handoffId for this draft."),
+  level:z.enum(["report","accepted","adopted"]),summary:z.string(),files:z.array(z.string()).max(100),
+  unresolved:z.array(z.string()).max(20),
+},input => guard(async () => stageTransfers.record(input)));
 const timeout = z.number().int().positive().max(86_400).optional();
 const taskId = z.string().min(1).max(200);
 const operation = { operationId: z.string().min(1).max(512).optional(), expectedRevision: z.string().min(1).nullable().optional(), expectedAttemptId: z.string().min(1).nullable().optional() };
@@ -144,6 +157,7 @@ server.tool("workbuddy_preflight", "Read-only check of a project-routed WorkBudd
   gatewayPreflightFields, input => guard(() => inspectRequest(input)));
 
 server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified WorkBuddy desktop conversation. Repeated taskId never dispatches twice. Keep polling with workbuddy_wait, independently inspect the result, then continue or accept.", {
+  stageReference:stageReceipt.optional().describe("For a reviewed stage: unchanged reference returned by workbuddy_get_stage_draft. Provide the corresponding full task contract and separately authorized execution selection."),
   preflightFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("From workbuddy_preflight. Recheck the same target before a new operation."),
   ...operation, taskId: taskId.optional(), objective: z.string().min(1), workspace: z.string().optional().describe("Existing absolute project directory; automatically create or reuse its native WorkBuddy worker when sessionId is omitted."),
   sessionId: z.string().min(1).optional().describe("Real WorkBuddy desktop session ID. Required when several live sessions exist."),
@@ -153,7 +167,7 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
   scope: z.object({ allowedChanges: z.array(z.string()).max(100), permittedMetadata: z.array(z.string()).max(100) }).strict().optional().describe("Immutable exact-file/directory/** write scope for a non-contract task. Missing scope grants read-only access. Existing user changes remain protected; cannot be combined with contract."),
   contract: z.unknown().optional().describe("Optional immutable vnext-1/vnext-2 contract. Requires a registered workspace; vnext-2 also requires a plan authorized through the trusted application service. Do not combine with constraints/check overrides."),
   detail,
-}, ({ detail, preflightFingerprint, ...input }) => guard(async () => {
+}, ({ detail, preflightFingerprint, stageReference, ...input }) => guard(async () => {
   if (!input.contract && !input.model && (!input.taskId || !store.get(input.taskId))) throw new AdmissionError("MODEL_SELECTION_REQUIRED", "Ask the user to choose an exact model before dispatch.");
   if (preflightFingerprint && !(input.operationId && tasks.getOperation(input.operationId)) && !(input.taskId && store.get(input.taskId))) {
     if (!input.workspace) throw new AdmissionError("PREFLIGHT_STALE", "请使用原预检的工作目录。");
@@ -161,7 +175,10 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
     if (report.preflightFingerprint !== preflightFingerprint)
       throw new AdmissionError("PREFLIGHT_STALE", "派工条件发生变化，请重新预检并核对选择。");
   }
-  return tasks.send(input);
+  // Existing operation receipts must remain recoverable after a plan edit.
+  const recheck = stageReference && !(input.operationId && tasks.getOperation(input.operationId))
+    ? stageSubmission(store,stageTransfers,stageReference,input) : undefined;
+  return tasks.send(input,recheck);
 }, detail));
 
 server.tool("workbuddy_get_operation", "Read the original durable operation receipt. Unfinished operations never trigger a resend.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, operation: tasks.getOperation(operationId) })));

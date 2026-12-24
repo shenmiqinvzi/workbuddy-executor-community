@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest } from "./operation-admission.js";
+import { appendHandoff, handoffSnapshot, readHandoffs, type HandoffRecord } from "./stage-handoff-store.js";
 import { validateStagePlan, type StagePlanInput, type StageIssue, type Stage } from "./stage-plan-validation.js";
 
 // A plan is an editable proposal. It has no model, operation, session or authorization.
@@ -186,6 +187,26 @@ export class StagePlans {
         .run(plan.id,plan.revision,operationDigest(plan),JSON.stringify(plan));
       return result;
     },initial.input.workspace);
+  }
+  records(plan: StagePlan) {
+    return this.use(false,db => readHandoffs(db,plan));
+  }
+  detail(id: string, revision?: number) {
+    return this.use(false,db => {
+      const plan = lookup(db,id,revision);
+      return plan ? {plan,handoffs:readHandoffs(db,plan).map(handoffSnapshot)} : null;
+    });
+  }
+  saveHandoff(plan: StagePlan, before: HandoffRecord[], record: HandoffRecord) {
+    if (!safeLocation(this.file,plan.workspace)) return badLocation();
+    return this.use(true,db => {
+      const latest = lookup(db,plan.id);
+      if (!latest || operationDigest(latest) !== operationDigest(plan) ||
+          operationDigest(readHandoffs(db,latest)) !== operationDigest(before)) return stale();
+      if (!appendHandoff(db!,record))
+        return issue("STAGE_TASK_REUSED","taskId","该任务已绑定其他阶段草稿，请检查原始交接。",record.stageId);
+      return {ok:true as const,handoff:handoffSnapshot(record)};
+    },plan.workspace);
   }
   draft(id: string, revision: number, stageId: string) {
     const plan = this.get(id);

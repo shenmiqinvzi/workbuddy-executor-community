@@ -2,6 +2,7 @@ import { formDefinition, formValues } from './check-editor.mjs';
 import { formatTime } from './model.mjs';
 
 const requirements = {report: '只需报告', accepted: '需已验收成果', adopted: '需写回原项目'};
+const handoffLevels = {report:'仅核对报告', accepted:'已验收', adopted:'已采纳至原项目'};
 const fieldLabels = {id:'编号', title:'计划名称', objective:'目标', workspace:'项目目录', expectedRevision:'计划版本',
     role:'角色', dependencies:'前置阶段', requirement:'前置条件', inputRefs:'输入引用', allowedChanges:'允许修改',
     permittedMetadata:'元数据范围', deliverables:'预期产物', deliveryConditions:'交付条件', requiredChecks:'必需检查',
@@ -95,27 +96,52 @@ function checkDescription(check) {
     } catch { return check.id + ' · 命令检查 · ' + check.definition; }
 }
 
-function detail(plan) {
-    const pair = (name,value) => el('div', {}, el('dt', {}, name), el('dd', {}, value));
-    const identities = stage => {
-        const binding=plan.bindings?.find(item=>item.stageId===stage.id);
-        return binding ? [pair('草稿编号',binding.draftId),pair('实际任务',binding.taskId || '尚未关联')] : [];
-    };
+const pair = (name,value) => el('div', {}, el('dt', {}, name), el('dd', {}, value));
+
+function handoffFor(plan, binding, handoffs) {
+    if (!binding || !Array.isArray(handoffs)) return;
+    const entry = handoffs.find(item => item?.stageId === binding.stageId && item.draftId === binding.draftId);
+    if (!entry || !Number.isSafeInteger(entry.revision) || entry.revision < 1 || entry.revision > plan.revision ||
+        typeof entry.level !== 'string' || !Object.hasOwn(handoffLevels,entry.level) ||
+        ![entry.taskId,entry.draftId,entry.summary].every(value => typeof value === 'string' && value.trim()) ||
+        ![entry.files,entry.unresolved,entry.evidenceRefs].every(list => Array.isArray(list) && list.every(value => typeof value === 'string'))) return;
+    return entry;
+}
+
+function handoffDetail(entry) {
+    return el('section', {class:'stage-handoff'},
+        el('h3', {}, '交接摘要'),
+        el('p', {class:'master-text'}, entry.summary),
+        el('dl', {class:'stage-facts'},
+            pair('文件清单',textList(entry.files)), pair('未解决问题',textList(entry.unresolved)),
+            pair('交接任务编号',entry.taskId), pair('证据引用',textList(entry.evidenceRefs))),
+        hint('记录仅反映当时的核对结果。执行前仍需核对当前输入和前置条件。'));
+}
+
+function detail(plan, handoffs) {
     return el('section', {class:'stage-detail'},
         el('article', {class:'master-card'}, el('div', {class:'master-step'}, plan.id + ' · 第 ' + plan.revision + ' 版 · ' + plan.stages.length + ' 个阶段'),
             el('h2', {}, plan.title), el('p', {class:'master-text'}, plan.objective),
             hint('项目目录 ' + plan.workspace), hint('项目编号 ' + plan.projectId + (plan.updatedAt ? ' · 更新于 ' + formatTime(plan.updatedAt) : ''))),
-        plan.stages.map((stage,index) => el('details', {class:'master-card stage-detail-row'},
-            el('summary', {}, (index+1) + ' · ' + stage.role + '（' + stage.id + '）',
-                el('span', {class:'master-muted'}, stage.dependencies.length + ' 个前置 · ' + stage.requiredChecks.length + ' 项检查')),
-            el('p', {class:'master-text'}, stage.objective),
-            el('dl', {class:'stage-facts'},
-                pair('前置条件', textList(stage.dependencies.map(ref => ref.stageId + ' · ' + requirement(ref.requirement)))),
-                pair('输入引用',textList(stage.inputRefs)), pair('允许修改',textList(stage.scope.allowedChanges)),
-                pair('允许修改的元数据',textList(stage.scope.permittedMetadata)), pair('产物',textList(stage.deliverables)),
-                pair('交付条件',textList(stage.deliveryConditions)), pair('必需检查',textList(stage.requiredChecks.map(checkDescription))),
-                pair('预算',stage.timeoutSeconds + ' 秒 · 最多 ' + stage.maxAttempts + ' 轮'),
-                identities(stage)))));
+        plan.stages.map((stage,index) => {
+            const binding = plan.bindings?.find(item => item.stageId === stage.id);
+            const entry = handoffFor(plan,binding,handoffs);
+            return el('details', {class:'master-card stage-detail-row'},
+                el('summary', {}, (index+1) + ' · ' + stage.role + '（' + stage.id + '）',
+                    el('span', {class:'master-muted'}, stage.dependencies.length + ' 个前置 · ' + stage.requiredChecks.length + ' 项检查'),
+                    entry ? el('span', {class:'master-status'}, '第 ' + entry.revision + ' 版交接 · ' + handoffLevels[entry.level]) : null),
+                el('p', {class:'master-text'}, stage.objective),
+                entry ? handoffDetail(entry) : null,
+                el('dl', {class:'stage-facts'},
+                    pair('前置条件', textList(stage.dependencies.map(ref => ref.stageId + ' · ' + requirement(ref.requirement)))),
+                    pair('输入引用',textList(stage.inputRefs)), pair('允许修改',textList(stage.scope.allowedChanges)),
+                    pair('允许修改的元数据',textList(stage.scope.permittedMetadata)), pair('产物',textList(stage.deliverables)),
+                    pair('交付条件',textList(stage.deliveryConditions)), pair('必需检查',textList(stage.requiredChecks.map(checkDescription))),
+                    pair('预算',stage.timeoutSeconds + ' 秒 · 最多 ' + stage.maxAttempts + ' 轮'),
+                    binding ? pair('草稿编号',binding.draftId) : null,
+                    binding && (!entry || binding.taskId && binding.taskId !== entry.taskId)
+                        ? pair('实际任务',binding.taskId || '尚未关联') : null));
+        }));
 }
 
 function dependencyEditor(draft, stage, redraw) {
@@ -221,8 +247,8 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
     const body=el('div');
     const notice=el('div', {class:'master-notice',role:'status',tabindex:-1});
     const host=el('section', {class:'master-body stage-plans','aria-label':'阶段计划'},
-        hint('计划只记录分工与交付条件。预览和保存均不准备模型、不派工。'),notice,body);
-    let plans=[], selected=null, draft=null, preview=null, index=0, serial=0, busy=false;
+        hint('展开阶段可查看分工、交付条件和历史交接记录。预览和保存均不准备模型、不派工。'),notice,body);
+    let plans=[], selected={plan:null}, draft=null, preview=null, index=0, serial=0, busy=false;
     const allowed = () => visible() && canEditPlans() && typeof request==='function';
     const current = token => visible() && token===serial;
     const start = message => {
@@ -244,25 +270,27 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
     async function load(id) {
         if (busy || !visible()) return;
         const token=start('正在读取阶段计划…');
+        body.replaceChildren();
+        selected={plan:selected.plan};
         try {
             if (!id) {
                 const result=await get();
                 if (!current(token)) return;
                 if (!Array.isArray(result?.plans)) throw Error('计划目录格式不完整。');
                 plans=result.plans;
-                id=plans.find(row=>row.id===selected?.id)?.id || plans[0]?.id;
+                id=plans.find(row=>row.id===selected.plan?.id)?.id || plans[0]?.id;
             }
-            const plan=id?(await get(id)).plan:null;
+            const {plan, handoffs}=id ? await get(id) : {plan:null};
             if (!current(token)) return;
             if (id && (plan?.id!==id || !Number.isInteger(plan.revision) || plan.revision<1))
                 throw Error('计划编号或版本不符。');
             if (plan) editCopy(plan,true);
-            selected=plan;
+            selected={plan,handoffs};
             finish();
             browse();
         } catch(error) {
             if (!current(token)) return;
-            finish('无法读取阶段计划。'+error.message+(selected?' 已保留上次读取的版本。':''));
+            finish('无法读取阶段计划。'+error.message+(selected.plan?' 已保留上次读取的版本。':''));
             browse();
         }
     }
@@ -290,17 +318,18 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
         }
     }
     function browse() {
+        const {plan,handoffs}=selected;
         const chooser=plans.length ? selection('选择阶段计划',plans.map(row=>[row.id,
-            row.title+' · 第 '+row.revision+' 版 · '+row.stageCount+' 阶段']),selected?.id||'',id=>void load(id)) : null;
+            row.title+' · 第 '+row.revision+' 版 · '+row.stageCount+' 阶段']),plan?.id||'',id=>void load(id)) : null;
         const tools=bar(chooser,action('刷新计划',()=>void load()));
         if (allowed()) {
             const file=el('input',{type:'file',accept:'.json,application/json',hidden:true,'aria-label':'本机阶段提案',
                 onchange:()=>{const first=file.files?.[0];file.value='';void importProposal(first);}});
             tools.append(action('新建计划',()=>begin(editCopy({title:'',objective:'',stages:[emptyStage([])]},false))),
                 file,action('导入本机提案',()=>file.click()));
-            if (selected) tools.append(action('编辑计划',()=>begin(editCopy(selected,true))));
+            if (plan) tools.append(action('编辑计划',()=>begin(editCopy(plan,true))));
         }
-        body.replaceChildren(tools,selected?detail(selected):hint('尚无阶段计划。'));
+        body.replaceChildren(tools,plan?detail(plan,handoffs):hint('尚无阶段计划。'));
     }
     function edit(focus = true) {
         const fixed=draft.expectedRevision!==null;
@@ -388,7 +417,7 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
                     !result.digest || snapshot!==JSON.stringify(draft)))) throw Error('草稿内容、计划编号或版本不符，请重新核对。');
             editCopy(plan,true);
             if (save) {
-                selected=plan;
+                selected={plan};
                 plans=[{...plan,stageCount:plan.stages.length}, ...plans.filter(row=>row.id!==plan.id)];
                 draft=preview=null;
                 browse();

@@ -63,11 +63,17 @@ function checkedRoot(workspace: string) {
 const identity = (stat: fs.BigIntStats) => stat.isDirectory() ? `${stat.dev}:${stat.ino}`
   : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.nlink}`;
 const privateName = /^(?:\.git|\.workbuddy|\.codex|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.env|\.mcp|\.config|logs?|private|secrets?|credentials?|tokens?|passwords?|cookies?|sessions?|auth|oauth|id_(?:rsa|ed25519|dsa|ecdsa))(?:$|[.\-_])|[.\-_](?:secrets?|tokens?|credentials?|log|pem|key|pfx|p12|jks|keystore|sqlite3?|db|jsonl|env)(?:$|[.\-_])/i;
-function checkPath(root: string, input: unknown) {
+// Check the name without opening a file. An isolated deliverable may not
+// exist in the original project until the user has adopted it.
+export function safeMemoryRelative(input: unknown) {
   if (typeof input !== "string" || input.length > 500 || input !== input.trim() || controls.test(input) ||
       /[\[\]{}*?]|[+@!]\(/.test(input)) invalidPath();
   const relative = input === "." ? "." : workspaceRelative(input);
   if (relative.split("/").some(part => privateName.test(part.normalize("NFKC")) || unsafeContent(part))) invalidPath();
+  return relative;
+}
+function checkPath(root: string, input: unknown) {
+  const relative = safeMemoryRelative(input);
   const file = relative === "." ? root : resolveWorkspaceRead(root, relative);
   if (file !== path.join(root, relative)) invalidPath();
   const stat = fs.lstatSync(file, { bigint: true });

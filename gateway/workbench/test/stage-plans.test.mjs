@@ -24,7 +24,7 @@ function proposal() {
 const savedPlan = () => ({...proposal(),id:'station',workspace,projectId:'project-1',revision:1,
     bindings:[{stageId:'backend',draftId:'draft-server',taskId:null}]});
 
-async function open({saved=savedPlan(),desktop=true,override}={}) {
+async function open({saved=savedPlan(),desktop=true,override,otherPlans=[],getDetail}={}) {
     installMiniDom();
     document.documentElement={style:{overflow:''}};
     const reads=[],requests=[];
@@ -33,7 +33,9 @@ async function open({saved=savedPlan(),desktop=true,override}={}) {
         fetcher:async url=>{
             reads.push(url);
             if(url.endsWith('/master-tasks')) return Response.json({masterTasks:[{id:'legacy',title:'旧主任务',subtasks:[]}]});
-            if(url.endsWith('/stage-plans')) return Response.json({plans:saved?[{...saved,stageCount:saved.stages.length}]:[]});
+            if(url.endsWith('/stage-plans')) return Response.json({plans:[saved,...otherPlans].filter(Boolean)
+                .map(plan=>({...plan,stageCount:plan.stages.length}))});
+            if(getDetail && url.includes('/stage-plans?id=')) return getDetail(url.split('=')[1]);
             if(url.endsWith('/stage-plans?id='+saved?.id)) return Response.json({plan:saved});
             throw Error('Unexpected read '+url);
         },
@@ -90,6 +92,79 @@ test('U8.1 readonly browsing uses separate GETs, leaves legacy summaries intact 
     assert.match(panel.textContent,/旧主任务/);
     assert.equal(panel.querySelectorAll('.stage-detail-row').length,0);
     assert.deepEqual(requests,[]);
+});
+
+const handoff = (changes={}) => ({stageId:'backend',draftId:'draft-server',taskId:'task-server',revision:1,
+    level:'accepted',summary:'后端接口已核对',files:['server/api.js','tests/api.js'],unresolved:['需确认重试上限'],
+    evidenceRefs:['check:api','review:server'],...changes});
+
+test('U8.3 shows only checked handoff fields per stage and preserves the original revision and delivery level',async()=>{
+    const plan=savedPlan();
+    plan.revision=2;
+    plan.bindings.push({stageId:'requirements',draftId:'draft-spec',taskId:null},{stageId:'frontend',draftId:'draft-ui',taskId:'task-ui'});
+    const handoffs=[
+        handoff({stageId:'frontend',draftId:'draft-ui',taskId:'task-ui',level:'adopted',revision:2,summary:'界面已更新'}),
+        handoff({summary:'<img src=x>后端接口已核对',rawReport:'private transcript'}),
+        handoff({stageId:'requirements',draftId:'draft-spec',taskId:'task-spec',level:'report',summary:'需求摘要',files:[],unresolved:[]})];
+    const {panel,requests,reads}=await open({saved:plan,desktop:false,getDetail:()=>Response.json({plan,handoffs})});
+    const [spec,survey,backend,frontend]=panel.querySelectorAll('.stage-detail-row');
+    assert.match(spec.querySelector('summary').textContent,/第 1 版交接 · 仅核对报告/);
+    assert.match(spec.textContent,/需求摘要.*文件清单无.*未解决问题无/s);
+    assert.equal(survey.querySelector('.stage-handoff'),null);
+    assert.match(backend.querySelector('summary').textContent,/第 1 版交接 · 已验收/);
+    assert.match(backend.textContent,/<img src=x>后端接口已核对.*server\/api.js\ntests\/api.js.*需确认重试上限/s);
+    assert.match(backend.textContent,/task-server.*check:api\nreview:server.*当时的核对结果.*draft-server/s);
+    assert.doesNotMatch(backend.textContent,/已采纳|尚未关联|界面已更新/);
+    assert.match(frontend.querySelector('summary').textContent,/第 2 版交接 · 已采纳至原项目/);
+    assert.doesNotMatch(panel.textContent,/private transcript/);
+    for (const tag of ['img','a','button']) assert.equal(backend.querySelector(tag),null);
+    assert.deepEqual(reads.slice(1),['/workbench/v1/stage-plans','/workbench/v1/stage-plans?id=station']);
+    assert.deepEqual(requests,[]);
+});
+
+test('U8.3 rejects mismatched drafts, invalid versions and malformed handoff fields without losing the plan',async()=>{
+    const plan=savedPlan();
+    for (const change of [{draftId:'replaced'},{stageId:'survey'},{revision:2},{revision:0},{level:'unknown'},{files:[{}]}]) {
+        const {panel}=await open({saved:plan,getDetail:()=>Response.json({plan,handoffs:[handoff(change)]})});
+        assert.equal(panel.querySelectorAll('.stage-detail-row').length,6);
+        assert.equal(panel.querySelector('.stage-handoff'),null);
+        assert.doesNotMatch(panel.textContent,/后端接口已核对|版交接/);
+    }
+});
+
+test('U8.3 changing plans clears prior handoffs immediately and tolerates a legacy detail response',async()=>{
+    const plan=savedPlan(), other={...savedPlan(),id:'other',title:'新计划'};
+    let resolveOther;
+    const next=new Promise(resolve=>{resolveOther=resolve;});
+    const {panel,change,requests}=await open({saved:plan,otherPlans:[other],getDetail:id=>id===plan.id
+        ? Response.json({plan,handoffs:[handoff()]}) : next});
+    assert.match(panel.textContent,/后端接口已核对/);
+    change(panel.querySelector('.stage-plans').querySelector('select'),'other');
+    assert.doesNotMatch(panel.textContent,/后端接口已核对/);
+    resolveOther(Response.json({plan:other}));
+    await tick();
+    assert.match(panel.querySelector('.stage-detail').textContent,/新计划/);
+    assert.equal(panel.querySelector('.stage-handoff'),null);
+    assert.deepEqual(requests,[]);
+});
+
+test('U8.3 plan edits and previews do not relay or reuse handoffs even when bindings match',async()=>{
+    const plan=savedPlan(), handoffs=[handoff()];
+    const {panel,click,requests}=await open({saved:plan,getDetail:()=>Response.json({plan,handoffs}),
+        override:()=>({ok:true,plan:{...plan,revision:2},handoffs,requestId:'request',digest:'terms'})});
+    assert.match(panel.textContent,/后端接口已核对/);
+    await click('编辑计划');
+    assert.equal(panel.querySelector('.stage-handoff'),null);
+    await click('放弃编辑');
+    assert.match(panel.textContent,/后端接口已核对/);
+    await click('编辑计划');
+    await click('预览计划');
+    assert.equal(panel.querySelector('.stage-handoff'),null);
+    await click('确认保存');
+    assert.match(panel.textContent,/已保存第 2 版/);
+    assert.equal(panel.querySelector('.stage-handoff'),null);
+    assert.deepEqual(requests.map(item=>item.action),['stages_preview','stages_save']);
+    assert.doesNotMatch(JSON.stringify(requests),/handoffs|task-server|后端接口已核对/);
 });
 
 test('U8.1 import six stages, review, save once, reopen, edit and reread without any execution actions',async()=>{
