@@ -451,7 +451,7 @@ export class TaskStore {
       if (existing) return { task: existing, created: false };
       assertNoPendingBaseline(this.db, task.taskId);
       this.recoveries.assertOpen(task.taskId);
-      this.worktrees.assertWorkspace(task.taskId, task.workspace);
+      this.worktrees.assertCreation(task.taskId, task.workspace);
       const now = task.createdAt ?? new Date().toISOString();
       // Every legitimate creation path must produce the initial revision and
       // task_received inside the same transaction (T2-R5); idempotent replays
@@ -564,7 +564,7 @@ export class TaskStore {
       this.recoveries.assertOpen(task.taskId);
       if (!this.get(task.taskId)) {
         assertNoPendingBaseline(this.db, task.taskId);
-        this.worktrees.assertWorkspace(task.taskId, task.workspace);
+        this.worktrees.assertCreation(task.taskId, task.workspace, contract);
       }
       // Same T2-R5 invariant as createOrGet: the winning creator writes the
       // initial revision in the same transaction; conflicting/existing rows

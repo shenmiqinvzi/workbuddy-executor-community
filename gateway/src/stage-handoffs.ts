@@ -1,5 +1,6 @@
 import path from "node:path";
 import { AdmissionError } from "./collaboration.js";
+import { comparisonMember } from "./comparison-groups.js";
 import { mapIsolatedChecks } from "./desktop-isolation-checks.js";
 import { safeMemoryRelative, safeMemoryText } from "./memory-export.js";
 import { operationDigest } from "./operation-admission.js";
@@ -240,6 +241,8 @@ export function stageHandoffs(plans:StagePlans,store:TaskStore,runsDir:string) {
   return new StageHandoffs(plans,{
     evidence:input => {
       queue.assertSource(input.planId,input.draftId,input.inputDigest,input.taskId);
+      if (comparisonMember(store, input.taskId))
+        return refuse("STAGE_COMPARISON_REQUIRED","候选尚未经过比较组选择，不能单独交接。");
       if (store.worktrees.waitingCrossReview(input.taskId))
         return refuse("STAGE_CROSS_REVIEW_REQUIRED","请先完成这份隔离修改的交叉审查，再交接成果。");
       return verifyStageSource(store,runsDir,input);

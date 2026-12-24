@@ -3,6 +3,7 @@ import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 import { AdmissionError } from "./collaboration.js";
+import { assertComparisonAdmission } from "./comparison-admission.js";
 import type { StoredTask, TaskStore } from "./task-store.js";
 
 export interface OperationOptions {
@@ -415,6 +416,7 @@ export class OperationAdmission {
       if (capacity) {
         const active = this.db.prepare("SELECT operation_id FROM task_operations WHERE task_id=? AND state IN ('reserved','effect_started','outcome_unknown') LIMIT 1").get(taskId);
         if (active) throw new OperationOutcomeError(String(active.operation_id), this.get(String(active.operation_id))!.state);
+        if (kind === "send" && !task) assertComparisonAdmission(this.store, taskId, executor, parameters);
         this.claim(taskId, executor, operationId);
       }
       const now = new Date().toISOString();

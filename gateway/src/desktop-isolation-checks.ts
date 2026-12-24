@@ -32,6 +32,11 @@ export function checkDesktopTarget(file: string | undefined, directory: string, 
       const trees = db.prepare("SELECT workspace FROM task_worktrees WHERE stage<>'closed'").all();
       if (trees.some(row => insideDirectory(String(row.workspace), directory) || insideDirectory(directory, String(row.workspace))))
         refuse("WORKTREE_BINDING", "该目录属于隔离任务，请从原项目创建草稿，或在待处理中查看隔离修改。");
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='comparison_members'").get()) {
+        const groups = db.prepare("SELECT source FROM task_worktrees JOIN comparison_members USING(task_id) WHERE stage<>'closed'").all();
+        if (groups.some(row => insideDirectory(String(row.source), directory) || insideDirectory(directory, String(row.source))))
+          refuse("WORKTREE_BUSY", "比较期间不能向原项目或重叠目录派工。");
+      }
       return;
     }
     const { taskId, workspace, source, base } = isolation;

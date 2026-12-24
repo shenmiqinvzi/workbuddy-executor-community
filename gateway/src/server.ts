@@ -144,6 +144,24 @@ server.tool("workbuddy_prepare_worktree", "Opt in before sending a new task. Cre
   crossReview: z.boolean().optional().describe("Only by explicit choice on a new task. Holds adoption and stage delivery for independent cross-executor review. This preview cannot yet clear the hold. Does not start a reviewer."),
 }, ({ taskId, source, crossReview }) => guard(async () => ({ ok: true, ...store.worktrees.prepare(taskId, source, undefined, crossReview) })));
 
+const groupId = z.string().uuid();
+const comparisonSpec = z.object({
+  groupId, source:z.string().min(1), taskA:taskId, taskB:taskId,
+  objective:z.string().min(1), strategyA:z.string().min(1), strategyB:z.string().min(1),
+  scope:z.object({allowedChanges:z.array(z.string()).min(1).max(100),permittedMetadata:z.array(z.string()).max(100)}).strict(),
+  requiredChecks:z.array(z.object({id:z.string(),kind:z.enum(["semantic","command"]),definition:z.string()}).strict()).min(1),
+  timeoutSeconds:z.number().int().positive(),
+}).strict();
+server.tool("workbuddy_begin_comparison", "Opt in to comparing two strategies from one committed Git HEAD. Supply a fresh lowercase UUIDv4 groupId, two unused task IDs and common checks including a CommandSpec. Reserves both IDs and creates only A. Does not authorize or send. Single-candidate adoption is disabled.", {
+  spec:comparisonSpec,
+}, ({spec})=>guard(async()=>({ok:true,comparison:store.worktrees.beginComparison(spec)})));
+server.tool("workbuddy_get_comparison", "Read a saved comparison and the draft for any unsent open candidate. Does not create a worktree, choose a model or dispatch.", {
+  groupId,
+}, ({groupId})=>guard(async()=>({ok:true,comparison:store.worktrees.comparison(groupId)})));
+server.tool("workbuddy_prepare_comparison_b", "Prepare B at the original commit after A has verified native stop and closure. Requires the original groupDigest. Use a separate session and manually authorized plan. Does not send or adopt.", {
+  groupId, expectedDigest:stageHash,
+}, ({groupId,expectedDigest})=>guard(async()=>({ok:true,comparison:store.worktrees.prepareComparisonB(groupId, expectedDigest)})));
+
 server.tool("workbuddy_get_worktree", "Read the durable worktree path, stage and decision receipt after reconnect. Never dispatches or retries a write.", {
   taskId,
 }, ({ taskId }) => guard(async () => ({ ok: true, ...store.worktrees.status(taskId) })));

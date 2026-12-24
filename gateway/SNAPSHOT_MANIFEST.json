@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "92d01dcf855150f80333f85f9ff1284c5aa59e93fa542f1f74c9040ad5e76f8f",
-      "bytes": 49193
+      "sha256": "4a96f66096364e93c87b29dfcc280017fbc05fa820823c61d9173933818e382a",
+      "bytes": 50342
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -782,6 +782,26 @@
       "path": "src/command-spec.ts",
       "sha256": "837e943d4bb4a4a0c2da776f73b37e914b25818eb57065abb34eb523aa0060d6",
       "bytes": 11454
+    },
+    {
+      "path": "src/comparison-admission.ts",
+      "sha256": "1f6afda5992d7c8adef3600aa7ad68286c3b85df910189efefe4a6584ce4f20d",
+      "bytes": 5180
+    },
+    {
+      "path": "src/comparison-groups.ts",
+      "sha256": "29ec2efe20069d8b9ec2281bb44ec8344b2d31744be01c4556a4542a4cde14c9",
+      "bytes": 7434
+    },
+    {
+      "path": "src/comparison-sequence.ts",
+      "sha256": "1830fbac7840850253e34b4550605f56733cf307ebcb68d3883a259e9aed3c9b",
+      "bytes": 4581
+    },
+    {
+      "path": "src/comparison-terms.ts",
+      "sha256": "a7867e8959bc2372265ac3a8d0b707732c8b87c17e0ba1788040e96aea205160",
+      "bytes": 8430
     },
     {
       "path": "src/config.ts",
@@ -915,8 +935,8 @@
     },
     {
       "path": "src/desktop-isolation-checks.ts",
-      "sha256": "ab4ba8eb159d355135c7f1916ffbd4711ebe46382ea480ad9c210ab9dabbebfa",
-      "bytes": 10009
+      "sha256": "41ab73e71297cb7026378bc510cad366de48db9956029f5c8c1800de71d7b87c",
+      "bytes": 10489
     },
     {
       "path": "src/desktop-isolation.ts",
@@ -1135,8 +1155,8 @@
     },
     {
       "path": "src/operation-admission.ts",
-      "sha256": "94d066a5c6f0df8cd10dfe3c0df7ecc39fe749b8376bca238556cfb4b9289444",
-      "bytes": 44779
+      "sha256": "0fbf3b9f9903507076aab7bbc6e844131e9c5c224ff9ecef9d4c20b45c56c8bf",
+      "bytes": 44957
     },
     {
       "path": "src/operation-recovery.ts",
@@ -1350,8 +1370,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "8dd86d6532bd705cb998680059d39e69ba5d4d0cd568042bf9e5eac8f9c63d8e",
-      "bytes": 37551
+      "sha256": "c4bdc860f131ceff6b273d9a18c6e3876644608f9b7c5ddd874c19d17c27556c",
+      "bytes": 39209
     },
     {
       "path": "src/service-cli.ts",
@@ -1380,8 +1400,8 @@
     },
     {
       "path": "src/stage-handoffs.ts",
-      "sha256": "32b7576a3c6a0fd683a54c9f2436a297c34a7cdb1790d4a9bd56b53ae52f6f87",
-      "bytes": 16001
+      "sha256": "0d6b001efcd3b2af325aa2778508b1f271f25bc76bb1bc82c5db36490ce51c34",
+      "bytes": 16221
     },
     {
       "path": "src/stage-manual-admission.ts",
@@ -1475,8 +1495,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "27ae5fe0250f7fc2b17c592eb103e7b0b81ea6bc21e9f392817f31fef858726d",
-      "bytes": 62172
+      "sha256": "0357c582c6e5bdab391d4d75b665909905d459e0006dd7ff19bd63e627304308",
+      "bytes": 62180
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1510,8 +1530,8 @@
     },
     {
       "path": "src/task-worktrees.ts",
-      "sha256": "16146a28b15b713edd05f3d91292b61e6ed8c82a06eb01bd0f791254fcf6a2df",
-      "bytes": 21150
+      "sha256": "0442e2eb83d0c04aba01091f79bf475464d1a45c08468da7ecd5b88bca9cccf2",
+      "bytes": 29905
     },
     {
       "path": "src/token-store.ts",
@@ -1575,8 +1595,8 @@
     },
     {
       "path": "src/worktree-git.ts",
-      "sha256": "984065bc73b2aab26a218567097b12cc6d05057295f82315997e96b7e1be577c",
-      "bytes": 17171
+      "sha256": "b24f2a13df3b38d98dfe64e9519ebe029981ab0c46f4eaf687ba122d7ecb16e0",
+      "bytes": 17757
     },
     {
       "path": "test/acceptance-matrix.test.ts",
@@ -1717,6 +1737,26 @@
       "path": "test/command-spec.test.ts",
       "sha256": "99a0735e588b064f241dc00321664bf7f96289002a2e9e78087189bbca8dfa14",
       "bytes": 10290
+    },
+    {
+      "path": "test/comparison-admission.test.ts",
+      "sha256": "84a47ee5476dfb0e54d1a7213bc85478cb02c11f48df08c2d323a114d3634cf5",
+      "bytes": 15880
+    },
+    {
+      "path": "test/comparison-groups.test.ts",
+      "sha256": "e33d30f1586a4bb096e91fc124559040c72ead9b0261bee296fa2ba778e571ab",
+      "bytes": 7477
+    },
+    {
+      "path": "test/comparison-terms.test.ts",
+      "sha256": "789dda29c807a73c8da7a7c228878afcc91a1a378675e3f5e7f1771702eaa42e",
+      "bytes": 8270
+    },
+    {
+      "path": "test/comparison-worktrees.test.ts",
+      "sha256": "8158e7b07943806d7a899640f59dff6d43d75c7828b0c72cd605a055df14e1d5",
+      "bytes": 8286
     },
     {
       "path": "test/config-ambiguity.test.ts",
@@ -3140,8 +3180,8 @@
     },
     {
       "path": "workbench/test/worktrees.test.mjs",
-      "sha256": "38284ca7067f3a304fa49d3dfdaf5fc7ff7029ec07cb80c81c45dab30ad8db0e",
-      "bytes": 8850
+      "sha256": "3cae68b9620a7da08896a7fa7c40a5ba1a45f23fd7995af784f97a95a429490f",
+      "bytes": 12152
     },
     {
       "path": "workbench/worktrees.css",
@@ -3150,8 +3190,8 @@
     },
     {
       "path": "workbench/worktrees.mjs",
-      "sha256": "038e3c59ee836b8f3934ad94b01e49872a41788a7420f5f364c7615cfdc9eaf5",
-      "bytes": 19200
+      "sha256": "3891e3a99f1b5623d7bcdd5975436debfca05c70e6b3136eb3a0ca48b3c3ad47",
+      "bytes": 20977
     }
   ]
 }

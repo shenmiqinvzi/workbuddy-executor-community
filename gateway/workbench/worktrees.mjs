@@ -12,6 +12,10 @@ const crossReviewLabels = {
     WORKTREE_CROSS_REVIEW_STALE: '交叉审查已失效',
     WORKTREE_CROSS_REVIEW_BLOCKED: '交叉审查有待解决的问题',
 };
+const comparisonMessages = {
+    WORKTREE_COMPARISON_REQUIRED: '比较组中的候选不能单独采纳。当前版本尚未开放组内选择，关闭窗口可保留隔离修改。',
+    COMPARISON_PEER: '如需放弃候选 A，请先处理同组的候选 B，待 B 清理完成后刷新预览。',
+};
 const blockers = {
     SOURCE_HEAD_CHANGED: '原项目分支或提交已改变，请核对基线。',
     ISOLATED_INDEX_CHANGED: '隔离目录暂存区已改变，请核对原暂存状态。',
@@ -26,6 +30,7 @@ const blockers = {
 };
 function adoptionBlocker(row) {
     if (row.adoptionBlocker) return row.adoptionBlocker;
+    if (row.comparison) return 'WORKTREE_COMPARISON_REQUIRED';
     if (row.crossReview === true && row.taskState === 'accepted' && row.canAdopt !== true && !row.conflicts?.length)
         return 'WORKTREE_CROSS_REVIEW_REQUIRED';
 }
@@ -80,6 +85,7 @@ export function treeLabel(row) {
     if (row.taskState === null) return '尚未派工';
     if (row.taskState === 'accepted') {
         const code = adoptionBlocker(row);
+        if (Object.hasOwn(comparisonMessages, code)) return '已验收，不能单独采纳';
         if (Object.hasOwn(crossReviewLabels, code)) return '已验收，' + crossReviewLabels[code];
         return row.canAdopt === false ? '采纳受阻' : '已验收，待采纳';
     }
@@ -103,6 +109,7 @@ function readError(error) {
         WORKTREE_IDENTITY: '目录身份已改变，请核对两个目录，保留现场。',
         WORKTREE_LIMIT: '文件数量或大小超过检查上限，请核对隔离目录。',
         WORKTREE_PATH: '检测到链接或不安全路径，请核对隔离目录。',
+        COMPARISON_CORRUPT: '比较组记录不完整或已变化，请保留两个候选并核对原任务。',
     })[error?.code];
     return reason || '读取失败，请检查网关连接和目录权限后重试。';
 }
@@ -130,7 +137,8 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         if (taskLink?.isConnected) {
             const row = rows.find(item => item.taskId === taskLink.dataset.id);
             taskLink.hidden = !row;
-            if (row) taskLink.textContent = '隔离修改 · ' + (listError ? '快照已过期' : treeLabel(row)) + (row.stage === 'closed' ? ' · 查看回执' : '');
+            if (row) taskLink.textContent = '隔离修改 · ' + (row.comparison ? '候选 ' + row.comparison.slot + ' · ' : '') +
+                (listError ? '快照已过期' : treeLabel(row)) + (row.stage === 'closed' ? ' · 查看回执' : '');
         }
     }
     function attachTask(parent, taskId) {
@@ -174,7 +182,8 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             button('已处理', () => { history = true; list(); }, { id: 'tree-history', 'aria-pressed': String(history) })),
             listError && h('p', { class: 'notice error', role: 'alert' }, listError, loaded && ' 以下保留上次快照。'),
             items.map(row => button([
-                h('strong', {}, row.source), h('span', { class: 'tree-label' }, treeLabel(row)), h('small', {}, row.taskId),
+                h('strong', {}, row.source), h('span', { class: 'tree-label' }, treeLabel(row)),
+                h('small', {}, row.comparison && '候选 ' + row.comparison.slot + ' · 比较组 ' + row.comparison.groupId + ' · ', row.taskId),
             ], () => detail(row.taskId), { class: 'tree-row', 'data-tree-id': row.taskId })),
             !listError && !items.length && h('p', { role: 'status' }, !loaded ? '正在读取…' : history ? '尚无处理回执。' : '没有待处理的隔离修改。'));
     }
@@ -188,9 +197,13 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             conflicts.map(file => h('p', { class: 'notice error' }, '冲突文件 · ', file)),
             row.conflicts.filter(item => Object.hasOwn(blockers, item) && !conflicts.includes(item))
                 .map(item => h('p', { class: 'notice error' }, blockers[item])),
+            (row.comparison || Object.hasOwn(comparisonMessages, code)) &&
+                h('p', { class: 'notice' }, comparisonMessages.WORKTREE_COMPARISON_REQUIRED),
+            row.draftIssue && h('p', { class: 'notice error' }, '建立候选时基线或检查输入不一致。已保留目录，不能派工，请核对后决定是否放弃。'),
+            code === 'COMPARISON_PEER' && h('p', { class: 'notice' }, comparisonMessages.COMPARISON_PEER),
             Object.hasOwn(crossReviewLabels, code)
                 ? h('p', { class: 'notice' }, blockers[code], ' 当前不能采纳。关闭窗口可保留隔离修改，待审查后再处理。')
-                : code && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(code)
+                : code && !row.draftIssue && !Object.hasOwn(comparisonMessages, code) && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(code)
                     && h('p', { class: 'notice' }, blockers[code] ?? '审查或范围检查已失效，请核对原任务。', ' ', code),
             h('h3', {}, row.changes.length ? '文件变化 · ' + row.changes.length : incomplete ? '清单不完整' : '没有文件变化'),
             h('div', { class: 'tree-files' }, row.changes.map(({ file, kind }) => {
@@ -205,7 +218,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         if (uncertain.has(row.taskId) || (row.receipt && !decided(row))) return null;
         const decide = (action, label) => button(label, () => submit(row, action), { id: 'tree-' + action });
         if (row.stage === 'cleanup') return decided(row) ? decide('cleanup', '重试清理') : null;
-        if (!row.canDiscard && !row.canAdopt) return null;
+        if (row.adoptionBlocker === 'COMPARISON_PEER' || (!row.canDiscard && !row.canAdopt)) return null;
         return h('div', { class: 'tree-actions' },
             row.canAdopt && !adoptionBlocker(row) && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
             row.canDiscard && decide('discard', '放弃隔离修改'),
@@ -223,6 +236,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             if (result?.taskId !== taskId || !['closed', 'cleanup'].includes(result.stage)) throw Error();
         } catch (error) {
             if (error.code === 'CONFIRMATION_CANCELLED') message = '已取消本次确认，未提交操作。';
+            else if (Object.hasOwn(comparisonMessages, error.code)) message = comparisonMessages[error.code];
             else if (Object.hasOwn(crossReviewLabels, error.code)) message = crossReviewLabels[error.code] + '，本次未采纳。';
             else if (/^(WORKTREE_|CONFIRMATION_|GATEWAY_UPGRADE_REQUIRED|DISPATCH_NOT_ENABLED)/.test(error.code)) {
                 message = error.code === 'WORKTREE_STALE' ? '文件或审查状态已变化，旧确认已失效。请重新核对。'
@@ -241,7 +255,10 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         const { receipt, stage, taskId } = row;
         const diagnosis = worktreeRecovery(row, uncertain.has(taskId));
         const unknown = diagnosis?.code === 'worktree_unknown';
+        if (!receipt && !unknown && message === comparisonMessages[adoptionBlocker(row)]) message = '';
         const fields = [['原项目', row.source], ['隔离目录', row.workspace], ['任务编号', taskId]];
+        const comparison = row.comparison ?? receipt?.comparison;
+        if (comparison) fields.push(['比较组', comparison.groupId], ['方案', '候选 ' + comparison.slot], ['组摘要', comparison.groupDigest]);
         if (row.base) fields.push(['基线', row.base]);
         if (decided(row)) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
         frame(h('h3', { class: 'tree-label' }, unknown ? '处理结果待核对' : treeLabel(row)),

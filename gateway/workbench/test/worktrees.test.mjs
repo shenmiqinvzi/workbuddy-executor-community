@@ -4,7 +4,7 @@ import { desktopTimeout } from '../dispatch.mjs';
 import { treeLabel, filePatches, worktreeDetailPath, mountWorktrees } from '../worktrees.mjs';
 import { installMiniDom } from './support/mini-dom.mjs';
 
-async function openTree(overrides = {}, writable = true) {
+async function openTree(overrides = {}, writable = true, writeError = Error('lost reply')) {
     const {body, document} = installMiniDom();
     const h = (tag, attrs, ...children) => {
         const node = document.createElement(tag);
@@ -24,7 +24,7 @@ async function openTree(overrides = {}, writable = true) {
         conflicts:['src/value.txt'], adoptionBlocker:'WORKTREE_CONFLICT', ...overrides };
     const api = {kind:'live', read:async path => ({ok:true,value:path.endsWith(taskId) ? row : {items:[row]}})};
     const trees = mountWorktrees({h,source:()=>api,attentionIds:()=>[],canWrite:()=>writable,request:async (action,params)=>{
-        writes.push({action,params}); throw Error('lost reply');
+        writes.push({action,params}); throw writeError;
     }});
     const tick = () => new Promise(resolve=>setImmediate(resolve));
     const id = name => document.getElementById('tree-' + name);
@@ -116,6 +116,62 @@ test('U10 the optional cross-review flag leaves ordinary worktrees and other cur
     assert.doesNotMatch(dialog.textContent,/交叉审查/);
     assert.equal(treeLabel({...row,taskState:'working'}),'执行中');
     assert.deepEqual(writes,[]);
+});
+
+const comparison = {groupId:'2384ca17-2da3-44ae-b93e-84e2f6a94dfd',slot:'B',groupDigest:'b'.repeat(64)};
+
+test('U11 a candidate with a checkout mismatch is only available for explicit discard', async () => {
+    const {dialog,id,writes} = await openTree({comparison,conflicts:[],taskState:null,changes:[],
+        draftIssue:'WORKTREE_STALE',adoptionBlocker:'WORKTREE_STALE',canDiscard:true,canAdopt:false},true);
+    assert.match(dialog.textContent,/基线或检查输入不一致.*不能派工/);
+    assert.equal(id('adopt'),null);
+    assert.ok(id('discard'));
+    assert.deepEqual(writes,[]);
+});
+
+test('U11 the list and detail identify the group and candidate without offering individual adoption', async () => {
+    for (const writable of [true,false]) {
+        const {dialog,id,row,writes,tick,refresh} = await openTree({comparison,conflicts:[],
+            adoptionBlocker:'WORKTREE_COMPARISON_REQUIRED'},writable);
+        assert.equal(dialog.querySelector('.tree-label').textContent,'已验收，不能单独采纳');
+        assert.ok(dialog.textContent.includes(comparison.groupId));
+        assert.ok(dialog.textContent.includes(comparison.groupDigest));
+        assert.match(dialog.textContent,/候选 B.*不能单独采纳.*尚未开放组内选择.*src\/value.txt/);
+        assert.equal(id('adopt'),null);
+        assert.equal(Boolean(id('discard')),writable);
+        Object.assign(row,{canAdopt:true,adoptionBlocker:null});
+        await refresh();
+        assert.equal(id('adopt'),null);
+        dialog.querySelector('button').click();
+        await tick();
+        const item = dialog.querySelector('.tree-row');
+        assert.ok(item.textContent.includes('候选 B · 比较组 ' + comparison.groupId + ' · ' + row.taskId));
+        assert.doesNotMatch(item.textContent,/待采纳/);
+        assert.deepEqual(writes,[]);
+    }
+});
+
+test('U11 a peer refusal explains cleanup order and keeps the candidate identity on the final receipt', async () => {
+    const candidate = {...comparison,slot:'A'};
+    const {dialog,id,row,tick,refresh,writes,taskId,previewId} = await openTree({comparison:candidate,
+        conflicts:[],adoptionBlocker:'WORKTREE_COMPARISON_REQUIRED'},true,{code:'COMPARISON_PEER'});
+    id('discard').click();
+    row.adoptionBlocker = 'COMPARISON_PEER';
+    await tick();
+    assert.match(dialog.textContent,/请先处理同组的候选 B.*清理完成/);
+    assert.equal(dialog.textContent.match(/请先处理同组的候选 B/g).length,1);
+    assert.doesNotMatch(dialog.textContent,/操作结果尚未确认|未收到确认结果/);
+    await refresh();
+    assert.equal(id('discard'),null);
+    assert.equal(id('adopt'),null);
+    assert.match(dialog.textContent,/不能单独采纳.*请先处理同组的候选 B/);
+    Object.assign(row,{stage:'closed',comparison:undefined,receipt:{taskId,previewId,decision:'discard',cleanupPending:false,
+        comparison:candidate,resolvedAt:'2026-12-23T08:00:00.000Z',files:['src/value.txt']}});
+    await refresh();
+    assert.match(dialog.textContent,/已放弃，已清理.*候选 A.*处理回执/);
+    assert.ok(dialog.textContent.includes(comparison.groupDigest));
+    assert.doesNotMatch(dialog.textContent,/尚未开放|请先处理/);
+    assert.equal(writes.length,1);
 });
 
 test('MCP dot identifiers survive browser URL normalization and remain distinct from literal escapes', () => {

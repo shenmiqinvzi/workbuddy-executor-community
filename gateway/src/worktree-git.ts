@@ -185,6 +185,15 @@ function sourceConflicts(binding: TreeBinding, names: string[], config: string[]
   });
 }
 
+// A second checkout of the same HEAD can still acquire local changes between
+// preparation and dispatch. Never use those files as a candidate's input.
+export function assertCleanCandidate(binding: TreeBinding) {
+  const current = new Map(inventory(binding.workspace).files);
+  if (current.size !== binding.files.length || binding.files.some(([name, hash]) => current.get(name) !== hash) ||
+      staged(binding.workspace, filters(binding.repo.root)) !== binding.index)
+    refuse("WORKTREE_STALE", "派工前候选目录已有文件或暂存区变化，请核对原始基线。");
+}
+
 export function inspectTree(binding: TreeBinding) {
   verifyTree(binding);
   const { repo, workspace } = binding, config = filters(repo.root), source = repository(repo.root);

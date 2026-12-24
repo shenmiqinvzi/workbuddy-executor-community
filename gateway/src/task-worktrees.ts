@@ -2,27 +2,41 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { TaskStore, StoredTask } from "./task-store.js";
+import { comparisonMember, findComparison, saveComparison, type ComparisonMember, type ComparisonSpec } from "./comparison-groups.js";
+import { comparisonDraft, validateComparisonTerms, assertCommittedInputs } from "./comparison-terms.js";
+import { assertCleanCandidate } from "./worktree-git.js";
+import { operationDigest } from "./operation-admission.js";
+import { assertCandidateSequence, assertGroupIdle, assertCandidateCreation } from "./comparison-sequence.js";
 import { applyTree, createTree, digest, inspectTree, refuse, removeTree, repository, verifyTree, type TreeBinding } from "./worktree-git.js";
 
 type Decision = "adopt" | "discard";
-type QualityMode = { crossReview?: true };
+type Candidate = { groupId: string; groupDigest: string; slot: "A" | "B" };
+type QualityMode = { crossReview?: true; comparison?: Candidate };
+const memberTag = ({group, slot}: ComparisonMember): Candidate =>
+  ({ groupId: group.spec.groupId, groupDigest: group.digest, slot });
+const sameCandidate = (a?: Candidate, b?: Candidate) =>
+  (!a && !b) || (!!a && !!b && a.groupId === b.groupId && a.groupDigest === b.groupDigest && a.slot === b.slot);
 type Receipt = QualityMode & { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; sourceDigest?: string; projectDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
-type Binding = TreeBinding & QualityMode;
+type Binding = TreeBinding & QualityMode & { draftIssue?: "WORKTREE_STALE" | "COMPARISON_TERMS" };
 const quality = { crossReview: true } as const;
 const qualityDomain = "cross-review/1";
 // A gateway unaware of quality mode must reject this binding. Preserve the
 // original checksum and public shape exactly for ordinary worktrees.
-const checksum = (taskId: string, body: string, crossReview = false) =>
-  digest(crossReview ? [qualityDomain, taskId, body] : [taskId, body]);
+const checksum = (taskId: string, body: string, crossReview = false, comparison?: Candidate) =>
+  digest(comparison ? ["comparison/1", taskId, body] : crossReview ? [qualityDomain, taskId, body] : [taskId, body]);
 export function loadTreeBinding(row: Row): Binding {
   if (!row.binding) refuse("WORKTREE_IDENTITY", "Missing isolated workspace binding.");
   let binding: Binding;
   try { binding = JSON.parse(row.binding); }
   catch { return refuse("WORKTREE_IDENTITY", "Invalid isolated workspace binding."); }
   if (binding?.repo?.root !== row.source || binding.workspace !== row.workspace ||
+      (binding.draftIssue !== undefined && (!binding.comparison || !["WORKTREE_STALE", "COMPARISON_TERMS"].includes(binding.draftIssue))) ||
       (binding.crossReview !== undefined && binding.crossReview !== true) ||
-      row.checksum !== checksum(row.task_id, row.binding, binding.crossReview))
+      (binding.comparison !== undefined && (!binding.comparison || binding.crossReview ||
+        !["A", "B"].includes(binding.comparison.slot) || !binding.comparison.groupId ||
+        !/^[a-f0-9]{64}$/.test(binding.comparison.groupDigest))) ||
+      row.checksum !== checksum(row.task_id, row.binding, binding.crossReview, binding.comparison))
     refuse("WORKTREE_IDENTITY", "Workspace binding does not match.");
   return binding;
 }
@@ -47,10 +61,16 @@ export class TaskWorktrees {
   }
   // The original choice survives cleanup. It also prevents replacing a
   // quality binding with a newly checksummed ordinary binding.
-  private mode(row: Row): QualityMode {
+  private mode(row: Row, binding?: Binding): QualityMode {
     const db = this.store.database;
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_worktree_quality'").get()) return {};
-    const saved = db.prepare("SELECT digest FROM task_worktree_quality WHERE task_id=?").get(row.task_id);
+    const member = comparisonMember(this.store, row.task_id);
+    const saved = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_worktree_quality'").get()
+      ? db.prepare("SELECT digest FROM task_worktree_quality WHERE task_id=?").get(row.task_id) : undefined;
+    if (member) {
+      if (saved || member.group.repo.root !== row.source || (binding && operationDigest(member.group.repo) !== operationDigest(binding.repo)))
+        refuse("COMPARISON_CORRUPT", "候选组与隔离目录不一致。");
+      return { comparison: memberTag(member) };
+    }
     if (!saved) return {};
     if (saved.digest !== digest([qualityDomain, row.task_id, row.source, row.workspace]))
       refuse("WORKTREE_IDENTITY", "隔离目录与原交叉审查选择不匹配。");
@@ -58,20 +78,22 @@ export class TaskWorktrees {
   }
   private load(row: Row): Binding {
     const binding = loadTreeBinding(row);
-    if (binding.crossReview !== this.mode(row).crossReview)
+    const mode = this.mode(row, binding);
+    if (binding.crossReview !== mode.crossReview || !sameCandidate(binding.comparison, mode.comparison))
       refuse("WORKTREE_IDENTITY", "隔离目录的交叉审查选择已改变。");
     return binding;
   }
   private describe(row: Row) {
     const binding = row.binding ? this.load(row) : null;
-    const mode: QualityMode = binding ? (binding.crossReview ? quality : {}) : this.mode(row);
+    const mode: QualityMode = binding?.comparison ? { comparison: binding.comparison } :
+      binding ? (binding.crossReview ? quality : {}) : this.mode(row);
     const receipt = row.receipt ? JSON.parse(row.receipt) as Receipt : null;
-    if ((receipt && receipt.crossReview !== mode.crossReview) ||
-        (mode.crossReview && ((!binding && row.stage !== "creating" && row.stage !== "closed") ||
+    if ((receipt && (receipt.crossReview !== mode.crossReview || !sameCandidate(receipt.comparison, mode.comparison))) ||
+        ((mode.crossReview || mode.comparison) && ((!binding && row.stage !== "creating" && row.stage !== "closed") ||
           Boolean(receipt) !== (row.stage === "cleanup" || row.stage === "closed"))))
       refuse("WORKTREE_IDENTITY", "交叉审查选择与隔离记录不一致。");
     return { taskId: row.task_id, source: row.source, workspace: row.workspace, stage: row.stage,
-      base: binding?.repo.base ?? null, receipt, ...mode };
+      base: binding?.repo.base ?? null, receipt, ...mode, ...(binding?.draftIssue ? {draftIssue:binding.draftIssue} : {}) };
   }
   status(taskId: string) {
     const row = this.find(taskId);
@@ -105,7 +127,9 @@ export class TaskWorktrees {
           (decided ? (receiptId !== taskId || pending !== Number(stage === "cleanup") || (decision !== "adopt" && decision !== "discard"))
                    : decision !== null || pending !== null || receiptId !== null))
         refuse("WORKTREE_IDENTITY", "The saved worktree decision is inconsistent.");
-      return { taskId, source, workspace, stage, taskState, decision, ...(qualityId !== null ? quality : {}) };
+      const member = comparisonMember(this.store, String(taskId));
+      return { taskId, source, workspace, stage, taskState, decision, ...(qualityId !== null ? quality : {}),
+        ...(member ? {comparison:memberTag(member)} : {}) };
     });
   }
 
@@ -127,7 +151,7 @@ export class TaskWorktrees {
           !/^[a-f0-9]{64}$/.test(receipt.previewId)) refuse("WORKTREE_IDENTITY", "The saved receipt is invalid.");
       const { decision, previewId, files, resolvedAt, cleanupPending, cleanupCode } = receipt;
       return { ...result, taskState: before.state, receipt: { taskId, decision, previewId, files, resolvedAt, cleanupPending, cleanupCode,
-        ...(receipt.crossReview ? quality : {}) } };
+        ...(receipt.crossReview ? quality : {}), ...(receipt.comparison ? {comparison:receipt.comparison} : {}) } };
     }
     if (receipt || !["creating", "resolving", "open"].includes(result.stage))
       refuse("WORKTREE_IDENTITY", "The saved worktree stage is invalid.");
@@ -142,21 +166,78 @@ export class TaskWorktrees {
   // Enforce the reservation both at baseline capture and at task creation,
   // including non-MCP callers. Never fall back to the user's source tree.
   assertWorkspace(taskId: string, workspace?: string) {
-    const rows = this.store.database.prepare("SELECT task_id, workspace, stage FROM task_worktrees WHERE task_id=? OR stage<>'closed'").all(taskId) as Row[];
+    const member = comparisonMember(this.store, taskId);
+    const rows = this.store.database.prepare("SELECT task_id, source, workspace, stage FROM task_worktrees WHERE task_id=? OR stage<>'closed'").all(taskId) as Row[];
+    if (member && !rows.some(row => row.task_id === taskId))
+      refuse("COMPARISON_RESERVED", "候选编号已预留，请先从比较组建立对应的隔离目录。");
     if (!rows.length) return;
     const root = workspace && fs.existsSync(workspace) ? fs.realpathSync.native(workspace) : undefined;
     for (const row of rows) {
       if (row.task_id === taskId) {
         if (row.stage !== "open" || !root || !same(root, row.workspace))
           refuse("WORKTREE_BINDING", "Use this task's open isolated workspace, never its source.");
-        verifyTree(this.open(taskId));
+        const binding = this.open(taskId);
+        if (binding.draftIssue) refuse(binding.draftIssue, "这份候选的初始基线或输入无效，请预览后明确放弃。");
+        verifyTree(binding);
+        if (member) {
+          assertCandidateSequence(this.store, member);
+          if (!this.store.get(taskId)) assertCleanCandidate(binding);
+        }
       } else if (root && (within(row.workspace, root) || within(root, row.workspace))) {
         refuse("WORKTREE_BINDING", "This isolated workspace belongs to another task.");
+      } else if (root && (within(row.source, root) || within(root, row.source)) &&
+          comparisonMember(this.store, row.task_id)) {
+        refuse("WORKTREE_BUSY", "比较期间不能向原项目或重叠目录派工。");
       }
     }
   }
 
+  assertCreation(taskId: string, workspace?: string, contract?: unknown) {
+    this.assertWorkspace(taskId, workspace);
+    const member = comparisonMember(this.store, taskId);
+    if (member) assertCandidateCreation(this.store, member, workspace!, contract);
+  }
+
   prepare(taskId: string, directory: string, expectedRepoDigest?: string, crossReview = false) {
+    return this.checkout(taskId, directory, expectedRepoDigest, crossReview);
+  }
+
+  beginComparison(input: ComparisonSpec) {
+    const spec = structuredClone(input);
+    validateComparisonTerms(spec);
+    this.checkout(spec.taskA, spec.source, undefined, false, {spec, slot:"A"});
+    return this.comparison(spec.groupId);
+  }
+
+  prepareComparisonB(groupId: string, expectedDigest: string) {
+    const group = findComparison(this.store, groupId);
+    if (!group || group.digest !== expectedDigest) refuse("COMPARISON_CONFLICT", "请重新核对原比较组及摘要。");
+    const { spec } = group;
+    this.checkout(spec.taskB, spec.source, undefined, false, {spec, slot:"B", expected:expectedDigest});
+    return this.comparison(groupId);
+  }
+
+  comparison(groupId: string) {
+    const group = findComparison(this.store, groupId);
+    if (!group) refuse("COMPARISON_UNKNOWN", "未找到该比较组。");
+    const candidates = (["A", "B"] as const).map(slot => {
+      const taskId = slot === "A" ? group.spec.taskA : group.spec.taskB;
+      const row = this.find(taskId), task = this.store.get(taskId);
+      const status = row && this.describe(row);
+      if ((task && !status) || (status && !sameCandidate(status.comparison, memberTag({group, slot}))))
+        refuse("COMPARISON_CORRUPT", "请核对候选编号和隔离目录。");
+      const draftIssue = status?.draftIssue;
+      if (status?.stage === "open" && !task && !draftIssue) verifyTree(this.open(taskId));
+      const draft = status?.stage === "open" && !task && !draftIssue ? comparisonDraft({group, slot}, status.workspace) : undefined;
+      return { slot, taskId, stage: status?.stage ?? "reserved", taskState: task?.state ?? null,
+        workspace:status?.workspace, draft, draftIssue };
+    });
+    return {groupId, groupDigest:group.digest, source:group.repo.root, base:group.repo.base,
+      version:group.version, candidates, canAdopt:false as const};
+  }
+
+  private checkout(taskId: string, directory: string, expectedRepoDigest?: string, crossReview = false,
+      candidate?: { spec: ComparisonSpec; slot: "A" | "B"; expected?: string }) {
     if (typeof crossReview !== "boolean") refuse("WORKTREE_BINDING", "请明确选择隔离任务的交叉审查模式。");
     const repo = repository(directory);
     if (expectedRepoDigest && expectedRepoDigest !== digest(repo))
@@ -165,19 +246,41 @@ export class TaskWorktrees {
     if (existing) {
       if (!same(repo.root, existing.source)) refuse("WORKTREE_BINDING", "Task ID belongs to another repository.");
       const status = this.describe(existing);
+      if (!!candidate !== !!status.comparison) refuse("WORKTREE_BINDING", "请使用原比较组核对候选。");
+      if (candidate) {
+        const member = comparisonMember(this.store, taskId);
+        if (!member || member.slot !== candidate.slot || operationDigest(member.group.spec) !== operationDigest(candidate.spec) ||
+            operationDigest(member.group.repo) !== operationDigest(repo) || (candidate.expected && candidate.expected !== member.group.digest))
+          refuse("COMPARISON_CONFLICT", "已有候选与本次比较请求不一致。");
+      }
       if ((status.crossReview === true) !== crossReview)
         refuse("WORKTREE_BINDING", "已有隔离任务不能更改交叉审查模式。");
       if (existing.stage === "open") verifyTree(this.load(existing));
       return status;
     }
+    if (candidate?.slot === "A") assertCommittedInputs(candidate.spec, repo);
     const parent = fs.realpathSync.native(path.dirname(path.resolve(this.store.file)));
     const workspace = path.join(within(repo.root, parent) ? path.dirname(repo.root) : parent, "wb-tree-" + randomUUID());
     if (within(repo.root, workspace)) refuse("WORKTREE_ROOT", "The isolated tree must be outside the source.");
-    this.store.atomic(() => {
+    const tag = this.store.atomic(() => {
+      let tag: Candidate | undefined;
+      if (candidate) {
+        if (candidate.slot === "A") saveComparison(this.store, candidate.spec, repo);
+        const member = comparisonMember(this.store, taskId);
+        if (!member || member.slot !== candidate.slot || operationDigest(member.group.spec) !== operationDigest(candidate.spec) ||
+            operationDigest(member.group.repo) !== operationDigest(repo) || (candidate.expected && member.group.digest !== candidate.expected))
+          refuse("COMPARISON_CONFLICT", "比较组已改变，请重新核对。");
+        assertGroupIdle(this.store);
+        assertCandidateSequence(this.store, member);
+        tag = memberTag(member);
+      } else if (comparisonMember(this.store, taskId)) {
+        refuse("COMPARISON_RESERVED", "已有比较组预留此任务编号。");
+      }
       if (this.store.get(taskId) || this.store.operations.unresolvedForTask(taskId) ||
           this.store.database.prepare("SELECT 1 FROM workspace_scope_baselines WHERE task_id=?").get(taskId))
         refuse("WORKTREE_TASK_EXISTS", "Prepare isolation before submitting a new task.");
       for (const row of this.store.database.prepare("SELECT source,workspace FROM task_worktrees WHERE stage<>'closed'").all() as Row[]) {
+        if (tag?.slot === "B" && row.source === repo.root && this.find(candidate!.spec.taskA)?.workspace === row.workspace) continue;
         if (within(row.source, repo.root) || within(repo.root, row.source) || within(row.workspace, repo.root))
           refuse("WORKTREE_BUSY", "Resolve the existing worktree for this project first.");
       }
@@ -187,12 +290,28 @@ export class TaskWorktrees {
         this.store.database.prepare("INSERT INTO task_worktree_quality(task_id,digest) VALUES(?,?)")
           .run(taskId, digest([qualityDomain, taskId, repo.root, workspace]));
       }
+      return tag;
     });
     try {
       const tree = createTree(repo, workspace);
-      const binding = JSON.stringify(crossReview ? { ...tree, ...quality } : tree);
-      this.store.database.prepare("UPDATE task_worktrees SET stage='open', binding=?, checksum=? WHERE task_id=? AND stage='creating'")
-        .run(binding, checksum(taskId, binding, crossReview), taskId);
+      // Once Git supplied a verified binding, keep an invalid checkout
+      // inspectable and discardable. Never dispatch or silently delete it.
+      let draftIssue: Binding["draftIssue"];
+      if (tag) {
+        try {
+          if (digest(repository(repo.root)) !== digest(repo) || (tag.slot === "B" &&
+              operationDigest(Object.fromEntries(tree.files)) !== operationDigest(Object.fromEntries(this.open(candidate!.spec.taskA).files))))
+            draftIssue = "WORKTREE_STALE";
+          if (!draftIssue) comparisonDraft(comparisonMember(this.store, taskId)!, tree.workspace);
+        } catch (error) {
+          draftIssue = (error as {code?: string})?.code === "COMPARISON_TERMS" ? "COMPARISON_TERMS" : "WORKTREE_STALE";
+        }
+      }
+      const binding = JSON.stringify(tag ? { ...tree, comparison:tag, draftIssue } : crossReview ? { ...tree, ...quality } : tree);
+      const opened = this.store.database.prepare("UPDATE task_worktrees SET stage='open', binding=?, checksum=? WHERE task_id=? AND workspace=? AND stage='creating'")
+        .run(binding, checksum(taskId, binding, crossReview, tag), taskId, workspace);
+      if (opened.changes !== 1) refuse("WORKTREE_STALE", "隔离目录预留已改变，请保留现场。");
+      if (draftIssue) refuse(draftIssue, "候选基线或输入不一致。已保留隔离目录，不能派工，请查看比较组并确认是否放弃。");
     } catch (error) {
       // Never recursively delete an unverified path on a failed checkout.
       if (!fs.existsSync(workspace)) this.store.atomic(() => {
@@ -205,6 +324,11 @@ export class TaskWorktrees {
   }
 
   private closed(taskId: string, binding: TreeBinding) {
+    const member = comparisonMember(this.store, taskId);
+    if (member?.slot === "A") {
+      const peer = this.find(member.group.spec.taskB);
+      if (peer && peer.stage !== "closed") refuse("COMPARISON_PEER", "请先处理候选 B，再清理候选 A。");
+    }
     const task = this.store.get(taskId);
     if ((task && (!task.workspace || !same(path.resolve(task.workspace), binding.workspace) || !this.store.operations.isClosed(task))) ||
         this.store.operations.pendingForWorktree(taskId))
@@ -225,7 +349,8 @@ export class TaskWorktrees {
     this.store.workspaceProtection.assertAcceptance(task.taskId, task.attemptId);
     const allowed = new Set(check.changes.filter(change => change.category === "deliverable").flatMap(change => [change.path, change.previousPath]));
     if (!files.every(file => allowed.has(file))) return "WORKTREE_NOT_DELIVERABLE";
-    return binding.crossReview ? "WORKTREE_CROSS_REVIEW_REQUIRED" : null;
+    return binding.comparison ? "WORKTREE_COMPARISON_REQUIRED" :
+      binding.crossReview ? "WORKTREE_CROSS_REVIEW_REQUIRED" : null;
   }
 
   private inspect(taskId: string, binding: Binding) {
@@ -235,11 +360,11 @@ export class TaskWorktrees {
     try {
       this.closed(taskId, binding);
       canDiscard = true;
-      blocker = !tree.changes.length ? "WORKTREE_EMPTY" : tree.conflicts.length ? "WORKTREE_CONFLICT"
-        : this.review(task, tree.changes.map(change => change.file), binding);
+      blocker = binding.draftIssue ?? (!tree.changes.length ? "WORKTREE_EMPTY" : tree.conflicts.length ? "WORKTREE_CONFLICT"
+        : this.review(task, tree.changes.map(change => change.file), binding));
     } catch (error) { blocker = (error as {code?: string}).code ?? "WORKTREE_REVIEW_STALE"; }
     const previewId = digest([taskId, binding.workspaceId, task?.revision, tree.fingerprint, task?.state, task?.evidence, blocker, canDiscard,
-      ...(binding.crossReview ? [qualityDomain] : [])]);
+      ...(binding.crossReview ? [qualityDomain] : []), ...(binding.comparison ? [binding.comparison] : [])]);
     return { tree, previewId, blocker, canDiscard, revision: task?.revision };
   }
 
@@ -247,7 +372,8 @@ export class TaskWorktrees {
     const binding = this.open(taskId);
     const { tree, previewId, blocker, canDiscard } = this.inspect(taskId, binding);
     const status = this.status(taskId);
-    if (status.stage !== "open" || status.crossReview !== binding.crossReview) refuse("READ_CONFLICT", "The worktree changed during inspection.");
+    if (status.stage !== "open" || status.crossReview !== binding.crossReview || !sameCandidate(status.comparison, binding.comparison))
+      refuse("READ_CONFLICT", "The worktree changed during inspection.");
     return { ...status, previewId, changes: tree.changes, diff: tree.diff, diffFiles: tree.diffFiles, diffIssue: tree.diffIssue,
       conflicts: tree.conflicts, conflictFiles: tree.conflictFiles,
       canAdopt: !blocker, adoptionBlocker: blocker, canDiscard };
@@ -274,7 +400,7 @@ export class TaskWorktrees {
     });
     if (decision === "adopt") applyTree(binding, tree);
     const receipt: Receipt = { taskId, decision, previewId, files: tree.changes.map(change => change.file),
-      ...(binding.crossReview ? quality : {}),
+      ...(binding.crossReview ? quality : {}), ...(binding.comparison ? {comparison:binding.comparison} : {}),
       // Cleanup drops the full inventory. Keep only a commitment to the original
       // repository identity so an explicit retest cannot follow a reused path.
       ...(decision === "adopt" ? {
