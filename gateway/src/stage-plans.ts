@@ -41,8 +41,22 @@ function safeLocation(file: string, workspace?: string) {
       if (parent === path.dirname(parent)) return false;
       parent = path.dirname(parent);
     }
-    const stat = fs.lstatSync(parent);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync.native(parent) !== parent) return false;
+    // A runner may spell TEMP with an 8.3 alias or different case. Inspect
+    // every existing component before resolving that spelling, so an alias
+    // cannot hide a junction above an ordinary (possibly existing) child.
+    for (let cursor = parent;; cursor = path.dirname(cursor)) {
+      const stat = fs.lstatSync(cursor);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+      if (cursor === path.dirname(cursor)) break;
+    }
+    const resolved = fs.realpathSync.native(parent);
+    if (process.platform !== "win32" && resolved !== parent) return false;
+    if (workspace) {
+      // Preserve missing suffixes so the check runs before creating a parent.
+      const target = path.join(resolved, path.relative(parent,file));
+      const relative = path.relative(workspace,target);
+      if (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)) return false;
+    }
     return ["","-wal","-shm","-journal"].every(suffix => {
       const entry = fs.lstatSync(file+suffix,{throwIfNoEntry:false});
       return !entry || (entry.isFile() && !entry.isSymbolicLink() && entry.nlink === 1);

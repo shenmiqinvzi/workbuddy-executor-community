@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import test, {type TestContext} from "node:test";
 import { editStagePlan, StagePlans, type PlanResult } from "../src/stage-plans.js";
 import type {Stage,StagePlanInput} from "../src/stage-plan-validation.js";
@@ -132,6 +133,27 @@ test("U8.2 the native confirmation is single use, scoped to the exact proposal a
   assert.throws(() => session.review({requestId:temp.requestId,digest:temp.digest}),{code:"STAGE_PREVIEW_STALE"});
 });
 
+test("U8.2 Windows path aliases reopen the same external plan without allowing state inside the project", {skip:process.platform !== "win32"}, t => {
+  const {input,dbFile,workspace} = fixture(t);
+  const root = fs.realpathSync.native(path.dirname(dbFile));
+  const shortPath = (dir: string) => {
+    const command = "(New-Object -ComObject Scripting.FileSystemObject).GetFolder('" + dir.replaceAll("'","''") + "').ShortPath | ConvertTo-Json -Compress";
+    return JSON.parse(execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",command],
+      {encoding:"utf8",windowsHide:true,timeout:15000}).trim()) as string;
+  };
+  const ordinary = new StagePlans(path.join(root,"external","tasks.db"),3);
+  const alias = new StagePlans(path.join(root.toUpperCase(),"external","tasks.db"),3);
+  const preview = unwrap(alias.preview(input));
+  assert(!fs.existsSync(path.join(root,"external")));
+  const saved = unwrap(alias.save(input,preview));
+  assert.deepEqual(ordinary.get(input.id),saved);
+  assert.deepEqual(new StagePlans(path.join(shortPath(root),"external","tasks.db"),3).get(input.id),saved);
+  const internal = new StagePlans(path.join(shortPath(workspace),"data","tasks.db"),3);
+  assert(!internal.preview(input).ok);
+  assert(!internal.save(input).ok);
+  assert.deepEqual(fs.readdirSync(workspace),[]);
+});
+
 test("U8.2 direct and redirected state under the selected project is rejected before opening SQLite", t => {
   const {input,dbFile,workspace} = fixture(t);
   const local = new StagePlans(path.join(workspace,"data","tasks.db"),3);
@@ -142,13 +164,18 @@ test("U8.2 direct and redirected state under the selected project is rejected be
   const proposal = unwrap(redirect.preview(input));
   fs.symlinkSync(workspace,parent,process.platform === "win32" ? "junction" : "dir");
   assert(!redirect.save(input,proposal).ok);
+  fs.mkdirSync(path.join(workspace,"deeper"));
+  assert(!redirect.preview(input).ok);
+  assert(!redirect.save(input,proposal).ok);
+  assert.deepEqual(fs.readdirSync(path.join(workspace,"deeper")),[]);
   const direct = new StagePlans(dbFile,3);
+  const approved = unwrap(direct.preview(input));
   const other = path.join(workspace,"notes.txt");
   fs.writeFileSync(other,"preserve");
   fs.linkSync(other,direct.file+"-journal");
-  assert(!direct.save(input).ok);
+  assert(!direct.save(input,approved).ok);
   assert(!fs.existsSync(direct.file));
-  assert.deepEqual(fs.readdirSync(workspace),["notes.txt"]);
+  assert.deepEqual(fs.readdirSync(workspace).sort(),["deeper","notes.txt"]);
   assert.equal(fs.readFileSync(other,"utf8"),"preserve");
 });
 
