@@ -293,11 +293,16 @@ export function openWorkbenchReadStore(file, options = {}) {
             prepare(sql) {
                 if (typeof sql !== 'string' || !/^\s*SELECT\b/i.test(sql)) throw new Error('Read-only stage query required.');
                 const query = db.prepare(sql);
-                return Object.freeze({ get: (...args) => query.get(...args), all: (...args) => query.all(...args) });
+                return Object.freeze({
+                    get: (...args) => query.get(...args),
+                    all: (...args) => query.all(...args),
+                    iterate: (...args) => query.iterate(...args),
+                });
             },
         });
         const stage = {
             file, database, get: store.get, getContract: store.getContract, listAttempts: store.listAttempts,
+            recoveries: Object.freeze({ closure: id => recoveries.closure(id) }),
             operations: Object.freeze({
                 get: id => operations.get(id),
                 isClosed: task => operations.isClosed(task),

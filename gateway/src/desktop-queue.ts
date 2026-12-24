@@ -672,10 +672,11 @@ export class DesktopQueue {
       return action(journal, snapshot);
     });
   }
-  messages(cursor: string, limit = 100): LocalMessage[] {
+  messages(cursor: string, limit = 100, observeOnly = false): LocalMessage[] {
     const attemptId = cursor.split(":")[0]!;
-    if (!/^run-[a-f0-9-]{36}$/.test(attemptId)) return new DurableRuns(this.config).messages(cursor, limit);
-    this.checkDeadline(attemptId);
+    // Explicit recovery reads existing events. Only ordinary supervision may
+    // expire a claim or write a deadline cancellation for the native worker.
+    if (!observeOnly && /^run-[a-f0-9-]{36}$/.test(attemptId)) this.checkDeadline(attemptId);
     return new DurableRuns(this.config).messages(cursor, limit);
   }
   checkDeadline(attemptId: string): void {

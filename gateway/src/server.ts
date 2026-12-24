@@ -19,6 +19,7 @@ import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 import { StagePlans } from "./stage-plans.js";
 import { StageQueue } from "./stage-queue.js";
+import { StageQueueControl } from "./stage-queue-control.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -158,6 +159,13 @@ const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
 const stageQueue = new StageQueue(store,tasks,stagePlans,runsDirectory(config),selectedCatalog);
 server.tool("workbuddy_get_stage_queue","Read current dependency, task and confirmation status. Does not synchronize or start tasks.",
   {id:planKey,revision:version.optional()},({id,revision}) => guard(async()=>({ok:true,queue:stageQueue.view(id,revision)})));
+const controlRequest = {id:planKey,revision:version,expectedVersion:z.number().int().nonnegative()};
+server.tool("workbuddy_pause_stage_queue","Pause later starts at the displayed plan revision and queue control version. Does not cancel, synchronize or release the current task.",
+  controlRequest,input=>guard(async()=>({ok:true,control:stageQueue.pause(input)})));
+server.tool("workbuddy_resume_stage_queue","Resume only after an explicit decision. Supply the displayed control version and original task, send and current attempt IDs, or null if idle. Observes the original operation only. Does not start another task.",
+  {...controlRequest,expectedActive:z.object({taskId,operationId:z.string().min(1).max(512),
+    attemptId:z.string().min(1).nullable()}).strict().nullable()},
+  input=>guard(async()=>({ok:true,...await stageQueue.resume(input)})));
 const stageStart = {reference:stageReceipt,taskId,operationId:z.string().min(1).max(512),
   workspace:z.string().min(1),sessionId:z.string().min(1).optional(),contract:z.unknown()};
 server.tool("workbuddy_preview_stage_start","Recheck the next eligible task against its authorized manual agreement, live catalog, rate, session and target. A preview does not issue a confirmation.",
@@ -188,6 +196,9 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
       throw new AdmissionError("PREFLIGHT_STALE", "派工条件发生变化，请重新预检并核对选择。");
   }
   // Existing operation receipts must remain recoverable after a plan edit.
+  if (stageReference && !(input.operationId && tasks.getOperation(input.operationId)) &&
+      new StageQueueControl(store,stagePlans).view(stageReference.id).paused)
+    throw new AdmissionError("STAGE_PAUSED","本计划已暂停，请先核对原任务。");
   const recheck = stageReference && !(input.operationId && tasks.getOperation(input.operationId))
     ? stageSubmission(store,stageTransfers,stageReference,input) : undefined;
   return tasks.send(input,recheck);

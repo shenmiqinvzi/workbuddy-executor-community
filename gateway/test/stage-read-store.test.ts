@@ -10,6 +10,7 @@ import { stageHandoffs } from "../src/stage-handoffs.js";
 import type { Stage } from "../src/stage-plan-validation.js";
 import { StagePlans } from "../src/stage-plans.js";
 import { StageQueueStore } from "../src/stage-queue-store.js";
+import { StageQueueControl } from "../src/stage-queue-control.js";
 import { workbenchStagePlans } from "../src/stage-queue-view.js";
 import { validateSupportedTaskContract } from "../src/task-contract.js";
 import { TaskStore } from "../src/task-store.js";
@@ -69,6 +70,21 @@ test("U9.1 desktop opens a pre-queue plan without initializing task, queue or ev
     assert.deepEqual(tables(), original);
     assert.deepEqual(version(db), before);
   } finally { panel.close(); db.close(); }
+});
+
+test("U9.2 read-only desktop can stream persisted queue history after pause and resume", t => {
+  const { workspace, file, runs } = local(t);
+  const store = new TaskStore(file);
+  const control = new StageQueueControl(store, plan(file, workspace));
+  const panel = desktop(file, runs);
+  try {
+    const pause = control.set({ id: "plan", revision: 1, expectedVersion: 0, paused: true });
+    assert.deepEqual(panel.current().control, pause);
+    assert.equal(panel.current().stages[0]!.status, "paused");
+    const resume = control.set({ id: "plan", revision: 1, expectedVersion: 1, paused: false });
+    assert.deepEqual(panel.current().control, resume);
+    assert.equal(panel.current().nextStageId, "survey");
+  } finally { panel.close(); store.close(); }
 });
 
 test("U9.1 incomplete queue storage keeps the original plan readable without inventing an idle stage", t => {

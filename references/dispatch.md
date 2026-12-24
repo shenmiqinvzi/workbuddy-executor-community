@@ -334,3 +334,9 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 1. 取得当前阶段的 `reference`，保留本次 `taskId`、`operationId`、`workspace` 和用户实际选择的完整 vnext-2 `contract`。DSH 另需对应的 `sessionId`。由可信应用完成该任务的手动协作计划授权。用 `workbuddy_preview_stage_start` 复核这些字段、来源、会话、检查和费率。未知费率须说明可能计费。
 2. 可信应用在本次实际确认后签发与本次预览绑定的一次性 `confirmationId`，不能从网页或 MCP 获取授权。用 `workbuddy_start_stage` 传原样字段和本次确认，仅提交队首一项。不能用其他阶段的确认、已有摘要或单任务入口绕开队列。禁止把一次性确认写入文档、交接或日志。
 3. 如返回 `OUTCOME_UNKNOWN` 或进程中断，先查原操作、任务和原生轮次。不要换编号重发。任务结束仍需独立验收和交接，需采纳的改动须另核对差异及用户决定。未完成的前置不计入完成数。
+
+## 暂停和恢复阶段队列
+
+- 从 `workbuddy_get_stage_queue` 取得 `id` 对应的计划版本 `revision` 和 `control.version`。按暂停决定调用 `workbuddy_pause_stage_queue`，传 `id`、`revision` 和 `expectedVersion=control.version`。这只暂停后续派工，原任务继续执行。需要停止时走原任务停止流程并核对结果。
+- 用户决定恢复后重新查询队列。`workbuddy_resume_stage_queue` 需要当前 `id`、`revision`、`expectedVersion` 和 `expectedActive`。没有占用时传 `null`。有占用时仅传对象 `{taskId, operationId, attemptId}`，前两项来自 `active`，最后一项来自 `currentAttemptId`。不得用新编号替换原任务。
+- 控制版本或原轮次冲突时刷新队列，不自动重试。无法确认原操作时先按 U5 对账。恢复只同步原任务，尚未证实停止的任务仍占用名额。下一阶段重新核对选择、费率和确认，暂停前的确认已失效。

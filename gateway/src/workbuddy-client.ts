@@ -96,11 +96,11 @@ export class WorkBuddyClient {
     return { messageId, raw };
   }
 
-  async messages(options: { afterMessageId?: string; limit?: number } = {}): Promise<LocalMessage[]> {
+  async messages(options: { afterMessageId?: string; limit?: number; observeOnly?: boolean } = {}): Promise<LocalMessage[]> {
     if (this.config.backend === "cli") return this.cliMessages(options.afterMessageId);
     if (this.config.backend === "gateway") return this.gatewayMessages(options.afterMessageId);
     if (this.config.backend === "desktop-acp") return options.afterMessageId ? this.durableRuns.messages(options.afterMessageId, options.limit) : [];
-    if (this.config.backend === "desktop-queue") return options.afterMessageId ? this.desktopQueue.messages(options.afterMessageId, options.limit) : [];
+    if (this.config.backend === "desktop-queue") return options.afterMessageId ? this.desktopQueue.messages(options.afterMessageId, options.limit, options.observeOnly) : [];
     const params = new URLSearchParams();
     if (options.afterMessageId) params.set("message_id", options.afterMessageId);
     else {

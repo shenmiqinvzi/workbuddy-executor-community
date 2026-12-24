@@ -75,6 +75,9 @@
 .stage-detail-row summary span { display:inline-block; font-weight:400; margin-left:12px }
 .stage-queue { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; padding-top:10px; border-top:1px solid #dce6df }
 .stage-queue p { flex-basis:100%; margin:0; color:#205f48; font-weight:600 }
+.stage-queue-hold,.stage-queue-owner { display:flex; flex:1 1 100%; flex-wrap:wrap; gap:6px 12px; align-items:baseline; min-width:0 }
+.stage-queue-hold { margin-top:4px; padding:10px 12px; border-radius:8px; background:#fff8eb; font-size:13px }
+.stage-queue-owner .master-link { margin:0 }
 .stage-detail-row summary[aria-current="step"] { color:#205f48 }
 .stage-detail-row summary .stage-queue-status { font-weight:600 }
 .stage-queue-note { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; margin-bottom:10px; padding:8px 12px;

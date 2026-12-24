@@ -625,8 +625,8 @@
     },
     {
       "path": "scripts/workbench-read-store.mjs",
-      "sha256": "8767c157d8478a8bf6543b866fbd9699492bd1d847248bd369df8d5f85797db7",
-      "bytes": 22502
+      "sha256": "47da68c8037e2f85485d9e00eef6bfb51701f2f8c4ca6052d9378481b73ade17",
+      "bytes": 22707
     },
     {
       "path": "scripts/workbench-smoke.mjs",
@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "ea9c249d357ff6b97f7afcabdcf6e86d464285541aadff48254a6920abd526db",
-      "bytes": 43796
+      "sha256": "d160d7c77e4b9bc326390a2c5197d474577ad3f1c99f5f1e9866d0c36efbc9d4",
+      "bytes": 44765
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -790,8 +790,8 @@
     },
     {
       "path": "src/coordinator.ts",
-      "sha256": "8dd71ac26424e0b973aaa4c05b15b6a815a809762b029fbb91bfca485d2a8402",
-      "bytes": 71196
+      "sha256": "193936c414011ac4ae6eb33a63b79dc4a57f101ce2e2d4edcf63e05532dc7290",
+      "bytes": 71264
     },
     {
       "path": "src/credit-balance.ts",
@@ -915,8 +915,8 @@
     },
     {
       "path": "src/desktop-queue.ts",
-      "sha256": "73aff9beebb03af527cebab8bba20c85df3620a23b5127b1b48bd5cb061ffebc",
-      "bytes": 60996
+      "sha256": "41f37bcf279c212ddaee9ed406cd0cfaac738ca5d9829db5b7792514cabc059b",
+      "bytes": 61123
     },
     {
       "path": "src/desktop-rework.ts",
@@ -1325,8 +1325,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "13390058cc9f77f98bf587a0297c9c694daa43a185468f19c5906372cd2f1ea8",
-      "bytes": 33488
+      "sha256": "8596c6ed35bda25bcc40d981a2604ed3c9d6ed5e2cd36651b435780ab79500ab",
+      "bytes": 34667
     },
     {
       "path": "src/service-cli.ts",
@@ -1369,19 +1369,24 @@
       "bytes": 12623
     },
     {
+      "path": "src/stage-queue-control.ts",
+      "sha256": "b9fb86bb7e17e8b19fa9a8056070e7a4beabc1e7dc581e43f3feddee8dda30d5",
+      "bytes": 5983
+    },
+    {
       "path": "src/stage-queue-store.ts",
       "sha256": "4fa8030377a9668db37214d70111d08541cdb84027fe7caa1b54f9e9337c1015",
       "bytes": 8987
     },
     {
       "path": "src/stage-queue-view.ts",
-      "sha256": "aa2988bda069abff6ad01ad8f89483ad31a95cb8123c6a5dacb42bb9275a3789",
-      "bytes": 4926
+      "sha256": "d55bfff2434f47a852f046a875312e9723f04033a2c93244a1edca47c321d030",
+      "bytes": 5726
     },
     {
       "path": "src/stage-queue.ts",
-      "sha256": "c7497038491f479f126959eee56d7bc255d09f8f421955e3fa9cefc0847f40bb",
-      "bytes": 7019
+      "sha256": "3d54c43a448977e5a1739484c1602a7d744088bd0e0bc277a9f4ab7058c3150b",
+      "bytes": 9716
     },
     {
       "path": "src/stage-visibility.ts",
@@ -1515,8 +1520,8 @@
     },
     {
       "path": "src/workbuddy-client.ts",
-      "sha256": "254937128b8d1c7ba82e3a27ef2736fe42aae37e7d476293380a8ba0409ff50a",
-      "bytes": 23345
+      "sha256": "c2a20906ee42f832eb1a91402f93a1fa2e79daea88bf7748a3c26510b725c245",
+      "bytes": 23389
     },
     {
       "path": "src/worker-result.ts",
@@ -2369,6 +2374,11 @@
       "bytes": 13196
     },
     {
+      "path": "test/stage-observe.test.ts",
+      "sha256": "debcd2d6cc02f7814808eaf62d99b9e64abb56452d236a90314882286550baf9",
+      "bytes": 3398
+    },
+    {
       "path": "test/stage-plan-validation.test.ts",
       "sha256": "4b8bf3c55dce11566f93379085077b0855707509cbaed07923082b583ea9d28e",
       "bytes": 12469
@@ -2379,19 +2389,24 @@
       "bytes": 10922
     },
     {
+      "path": "test/stage-queue-control.test.ts",
+      "sha256": "3ca0764550745fb6797be22ff889a9fd957f91dd8b259e891025e296ed7a12d1",
+      "bytes": 8503
+    },
+    {
       "path": "test/stage-queue-store.test.ts",
       "sha256": "8cd8c351de805740c04ae3cc6ff4569ad3ca8d6a612f900489928ff204f6ee1e",
       "bytes": 11004
     },
     {
       "path": "test/stage-queue.test.ts",
-      "sha256": "5b77406a45360be9a368771554698b9a32da0bb8d32bf4574c1c5f5025dde1c5",
-      "bytes": 7909
+      "sha256": "f663826337f391215bd9c756e5bd8365ede5fafa2f7299389ca6bdf21c44ce13",
+      "bytes": 11392
     },
     {
       "path": "test/stage-read-store.test.ts",
-      "sha256": "4100bda9b9cba21ce14309e07c3cb79af78c868f8716614fa25fc5e60dc341b8",
-      "bytes": 9417
+      "sha256": "32b13bacf253abf57011668999e09d7b45c126e2d02148c95eafddbe843e5925",
+      "bytes": 10249
     },
     {
       "path": "test/stage-reservation.test.ts",
@@ -2790,8 +2805,8 @@
     },
     {
       "path": "workbench/master-view.css",
-      "sha256": "d6d58d0c49769998f2d0987fa444df305daadefc44f9266589e98c0aca1c1671",
-      "bytes": 7091
+      "sha256": "23142b05d8dfb893038488155ef3f1e9ef63c7ecfcbc21417a37e1ef079bc387",
+      "bytes": 7381
     },
     {
       "path": "workbench/master-view.mjs",
@@ -2845,8 +2860,8 @@
     },
     {
       "path": "workbench/stage-plans.mjs",
-      "sha256": "e517f3e7dc3aa7c09a6320943ba920dba2dbe89ff7153ea116da17c216ee99e1",
-      "bytes": 31357
+      "sha256": "4df15b3b3b8a022c3f785f350ea624e19f376b00e1260b77378b07a206b974f6",
+      "bytes": 33010
     },
     {
       "path": "workbench/statistics.css",
@@ -2940,8 +2955,8 @@
     },
     {
       "path": "workbench/test/dispatch-project.test.mjs",
-      "sha256": "f2ee47c02bac27283d23fa32bef2f31a3e0d75e91c2c023145f55581ae523277",
-      "bytes": 35281
+      "sha256": "a7fcd7fbffedd1416c254d083ef60dc2caa72ce461cb8bd76b525856acfa66b4",
+      "bytes": 35532
     },
     {
       "path": "workbench/test/finish-acceptance-task-panel.test.mjs",
@@ -3015,8 +3030,8 @@
     },
     {
       "path": "workbench/test/stage-plans.test.mjs",
-      "sha256": "1ddd0ec1d066affbbf2624651aea6decf739c708514afd7e06b83b4ab9e5e41b",
-      "bytes": 22638
+      "sha256": "468b70e8f88912f7634a1e098ca92f9bfab65dcd53c860b14f215f5c29d577a8",
+      "bytes": 27271
     },
     {
       "path": "workbench/test/support/mini-dom.mjs",

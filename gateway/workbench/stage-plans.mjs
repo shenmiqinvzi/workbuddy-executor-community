@@ -127,6 +127,11 @@ function handoffDetail(entry) {
 const queueId = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cs}]/u.test(value);
 function matchedQueue(plan, queue) {
     if (queue?.revision !== plan.revision || !Array.isArray(queue.stages) || queue.stages.length > limit) return;
+    const {control,active} = queue;
+    if (control !== undefined && (typeof control?.paused !== 'boolean' ||
+        !Number.isSafeInteger(control.version) || control.version < 0)) return;
+    if (active != null && ![active.stageId,active.taskId,active.operationId].every(queueId)) return;
+    const paused = control?.paused === true;
     const rows = new Map();
     for (const row of queue.stages) {
         const binding = plan.bindings?.find(item => item.stageId === row?.stageId);
@@ -135,15 +140,32 @@ function matchedQueue(plan, queue) {
             (row.reason !== null && typeof row.reason !== 'string') ||
             (row.taskId !== null && !queueId(row.taskId))) continue;
         if (rows.has(row.stageId)) return;
-        rows.set(row.stageId,row);
+        const held = paused && (row.status==='waiting_confirmation' || row.status==='ready');
+        rows.set(row.stageId,held ? {...row,status:'paused',reason:null} : row);
     }
-    if (!rows.size) return;
-    const next = rows.get(queue.nextStageId);
+    if (!rows.size && !active && !paused) return;
+    const next = !paused && !active && rows.get(queue.nextStageId);
     const nextIndex = next?.status === 'waiting_confirmation' ? plan.stages.findIndex(stage => stage.id===next.stageId) : -1;
-    return {rows,nextIndex};
+    return {rows,nextIndex,paused,active};
 }
 
-function queueSummary(plan, {rows,nextIndex}) {
+function queueHold({rows,active,paused}, taskLink) {
+    if (!paused && !active) return null;
+    const row = active && rows.get(active.stageId);
+    const current = row && row.taskId===active.taskId && (!row.operationId || row.operationId===active.operationId);
+    return el('div',{class:'stage-queue-hold'},
+        paused ? el('strong',{class:'master-status warning'},'队列已暂停') : null,
+        paused ? el('span',{},'后续阶段暂停派工。') : null,
+        active ? el('div',{class:'stage-queue-owner'},
+            el('strong',{},'原任务仍占用执行名额'),
+            el('span',{},(current ? '阶段 ' : '原阶段 ') + active.stageId + (current ? '' : '（未关联当前草稿）')),
+            taskLink(active.taskId,'查看原任务 · '+active.taskId+' →'),
+            el('span',{},'操作编号 '+active.operationId)) : null,
+        active ? el('span',{},'恢复时只同步原任务，不会重复派工。如需终止执行中的任务，请在原执行器中停止并核对结果。') : null);
+}
+
+function queueSummary(plan, queue, taskLink) {
+    const {rows,nextIndex} = queue;
     const complete = plan.stages.every(stage => rows.has(stage.id));
     const count = (...statuses) => [...rows.values()].filter(row => statuses.includes(row.status)).length;
     const next = plan.stages[nextIndex];
@@ -153,6 +175,7 @@ function queueSummary(plan, {rows,nextIndex}) {
             ? '已完成 ' + count('completed') + ' / ' + plan.stages.length + ' · 待采纳 ' + count('waiting_adoption') +
                 ' · 阻塞 ' + count('blocked','reconcile') + ' · 已取消 ' + count('cancelled')
             : '部分阶段状态缺失，请刷新计划。'),
+        queueHold(queue,taskLink),
         next ? el('p',{},'下一步待确认 · 第 ' + (nextIndex+1) + ' 阶段 ' + next.role + '（' + next.id + '）') : null);
 }
 
@@ -161,7 +184,7 @@ function detail(plan, handoffs, queue, taskLink) {
         el('article', {class:'master-card'}, el('div', {class:'master-step'}, plan.id + ' · 第 ' + plan.revision + ' 版 · ' + plan.stages.length + ' 个阶段'),
             el('h2', {}, plan.title), el('p', {class:'master-text'}, plan.objective),
             hint('项目目录 ' + plan.workspace), hint('项目编号 ' + plan.projectId + (plan.updatedAt ? ' · 更新于 ' + formatTime(plan.updatedAt) : '')),
-            queue ? queueSummary(plan,queue) : null),
+            queue ? queueSummary(plan,queue,taskLink) : null),
         plan.stages.map((stage,index) => {
             const binding = plan.bindings?.find(item => item.stageId === stage.id);
             const entry = handoffFor(plan,binding,handoffs);

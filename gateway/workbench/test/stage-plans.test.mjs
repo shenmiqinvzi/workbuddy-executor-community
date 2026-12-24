@@ -254,6 +254,81 @@ test('U9.1 discarding edits refreshes queue data, previews and saved responses n
     assert.doesNotMatch(JSON.stringify(requests),/queue|nextStageId|waiting_confirmation/);
 });
 
+test('U9.2 pausing holds future work without hiding the running task or offering a new send',async()=>{
+    const {plan,queue}=queued(['completed','completed','running','waiting_confirmation','ready','waiting_dependency']);
+    queue.control={paused:true,version:1};
+    queue.active={stageId:'backend',taskId:'server-3',operationId:'send:3'};
+    Object.assign(queue.stages[2],queue.active);
+    queue.stages[3].reason='核对下一项并准备启动';
+    queue.stages[4].reason='已就绪，待启动';
+    const {panel,requests,reads,click}=await open({saved:plan,desktop:false,getDetail:()=>Response.json({plan,queue})});
+    const hold=panel.querySelector('.stage-queue-hold');
+    assert.match(hold.textContent,/队列已暂停.*原任务仍占用执行名额.*阶段 backend.*server-3.*操作编号 send:3/s);
+    assert.match(hold.textContent,/恢复时只同步原任务.*原执行器中停止并核对结果/);
+    assert.doesNotMatch(panel.textContent,/待确认|已就绪|启动|未关联当前草稿/);
+    assert.deepEqual(panel.querySelectorAll('.stage-queue-status').map(node=>node.textContent),
+        ['已完成','已完成','执行中','已暂停','已暂停','等待前置阶段']);
+    assert.equal(panel.querySelectorAll('summary').some(node=>node.getAttribute('aria-current')==='step'),false);
+    assert.equal(panel.querySelector('.stage-detail').querySelector('button'),null);
+    assert.equal(reads.length,3);
+    queue.control={paused:false,version:2};
+    await click('刷新计划');
+    assert.doesNotMatch(panel.textContent,/队列已暂停|下一步待确认/);
+    assert.match(panel.querySelector('.stage-queue-hold').textContent,/只同步原任务/);
+    assert.deepEqual(requests,[]);
+});
+
+test('U9.2 an idle paused queue has no task link and only a fresh unpaused response restores the next step',async()=>{
+    const {plan,queue}=queued();
+    queue.control={paused:true,version:1};
+    queue.active=null;
+    const {panel,click,requests}=await open({saved:plan,getDetail:()=>Response.json({plan,queue})});
+    const hold=panel.querySelector('.stage-queue-hold');
+    assert.match(hold.textContent,/队列已暂停/);
+    assert.doesNotMatch(panel.querySelector('.stage-queue').textContent,/占用执行名额|下一步待确认/);
+    assert.equal(hold.querySelector('.master-link'),null);
+    queue.control={paused:false,version:2};
+    await click('刷新计划');
+    assert.equal(panel.querySelector('.stage-queue-hold'),null);
+    assert.match(panel.querySelector('.stage-queue').textContent,/下一步待确认 · 第 3 阶段/);
+    assert.deepEqual(requests,[]);
+});
+
+test('U9.2 revised or removed stages keep the original task accessible without linking it to a new draft',async()=>{
+    for (const stageId of ['backend','retired']) {
+        const {plan,queue}=queued();
+        plan.revision=queue.revision=2;
+        plan.bindings[2].draftId='new-server';
+        queue.stages[2].draftId='new-server';
+        queue.control={paused:true,version:3};
+        queue.active={stageId,taskId:'原任务/A?#',operationId:'send:original'};
+        let opened;
+        const {panel,requests}=await open({saved:plan,desktop:false,onTask:id=>{opened=id;},
+            getDetail:()=>Response.json({plan,queue})});
+        const owner=panel.querySelector('.stage-queue-owner');
+        assert.match(owner.textContent,/未关联当前草稿.*原任务\/A.*操作编号 send:original/);
+        assert.doesNotMatch(panel.querySelectorAll('.stage-detail-row')[2].textContent,/原任务\/A|send:original/);
+        const link=owner.querySelector('.master-link');
+        assert.equal(link.href,'#taskId='+encodeURIComponent(queue.active.taskId));
+        link.onclick({preventDefault(){}});
+        assert.equal(opened,queue.active.taskId);
+        assert.equal(panel.open,false);
+        assert.deepEqual(requests,[]);
+    }
+});
+
+test('U9.2 malformed control or owner data never supplies a task link or next step',async()=>{
+    const {plan,queue}=queued();
+    const active={stageId:'backend',taskId:'old-task',operationId:'old-operation'};
+    for (const extra of [{control:{paused:'false',version:1}},{control:{paused:true,version:-1}},
+        {active:{...active,operationId:null}},{active:{...active,taskId:{}}},{active,revision:2}]) {
+        const {panel}=await open({saved:plan,getDetail:()=>Response.json({plan,queue:{...queue,...extra}})});
+        assert.equal(panel.querySelector('.stage-queue'),null);
+        assert.doesNotMatch(panel.textContent,/下一步待确认|old-task|old-operation/);
+        assert.equal(panel.querySelectorAll('.stage-detail-row').length,6);
+    }
+});
+
 test('U8.1 import six stages, review, save once, reopen, edit and reread without any execution actions',async()=>{
     const {view,panel,importFile,field,change,click,button,requests,saved}=await open({saved:null});
     await importFile({...proposal(),workspace:'C:/untrusted'});

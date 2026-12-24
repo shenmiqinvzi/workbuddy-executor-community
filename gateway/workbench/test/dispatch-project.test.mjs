@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installMiniDom,MiniElement} from './support/mini-dom.mjs';
 const {body}=installMiniDom();
+// Each mount replaces global fetch. A previous editor's delayed recommendation
+// must never run against the next test's transport.
+test.beforeEach(t => { t.mock.timers.enable({apis:['setTimeout']}); });
 Object.defineProperty(MiniElement.prototype,'id',{get(){return this.getAttribute('id')??''},set(v){this.setAttribute('id',v)}});
 Object.defineProperty(MiniElement.prototype,'options',{get(){return this.tagName==='SELECT'?this.children:undefined}});
 Object.defineProperty(MiniElement.prototype,'value',{get(){return this._value??''},set(v){this._value=this.tagName==='SELECT'&&!this.children.some(x=>x.value===String(v))?'':String(v)}});
@@ -405,7 +408,7 @@ test('U4 a changed input at commit keeps the identity but requires a new review'
     assert.equal(q('confirm-task').disabled, false);
 });
 
-test('U5 an unknown receipt reads only matching evidence and separates preparation from dispatch', async () => {
+test('U5 an unknown receipt reads only matching evidence and separates preparation from dispatch', async t => {
     setup();
     const receipt = { requestId:'request-1', operationId:'operation-1', taskId:'task-1', state:'outcome_unknown' };
     const evidence = { ...receipt, available:true, integrity:'verified', preparationEnteredAt:'2026-12-24T12:00:00Z',
@@ -420,6 +423,8 @@ test('U5 an unknown receipt reads only matching evidence and separates preparati
     await mountDesktopDispatch({onTask:async()=>{}});
     q('new-task').click();
     await until(()=>byText('BUTTON','查看恢复证据').length > 0);
+    t.mock.timers.tick(401);
+    await tick();
     assert.deepEqual(calls.map(row=>row.action), ['latest']);
     const read = () => byText('BUTTON','查看恢复证据')[0].click();
     read();

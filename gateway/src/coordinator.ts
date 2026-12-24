@@ -310,7 +310,7 @@ export class TaskCoordinator {
       return { ok: false, task: result.task, error: message };
     }
   }
-  async sync(taskId: string, limit = 100, expectedAttemptId?: string): Promise<StoredTask> {
+  async sync(taskId: string, limit = 100, expectedAttemptId?: string, observeOnly = false): Promise<StoredTask> {
     const task = this.requireTask(taskId);
     if (expectedAttemptId && task.attemptId !== expectedAttemptId) throw new AdmissionError("STALE_ATTEMPT", "The recovery attempt changed before observation.");
     // Background WorkBuddy readers share the ledger with Harness. Only the
@@ -331,7 +331,7 @@ export class TaskCoordinator {
     // an attempt to consume a nonexistent journal. Later evidence is still
     // collected whenever a snapshot exists for the same attempt.
     if (terminal && (!task.attemptId || !/^run-[a-f0-9-]{36}$/.test(task.attemptId) || !this.client.runSnapshot(task.attemptId))) return task;
-    const messages = await this.client.messages({ afterMessageId: task.lastMessageId, limit });
+    const messages = await this.client.messages({ afterMessageId: task.lastMessageId, limit, ...(observeOnly ? { observeOnly } : {}) });
     if (expectedAttemptId && this.requireTask(taskId).attemptId !== expectedAttemptId) throw new AdmissionError("STALE_ATTEMPT", "The recovery attempt changed during observation.");
     if (!messages.length) {
       // Nothing new on the wire; still reconcile run-file evidence (a stop
@@ -486,7 +486,7 @@ export class TaskCoordinator {
   }
   observeRecovery(taskId: string, expectedAttemptId?: string) {
     if (this.config.backend !== "desktop-queue") throw new AdmissionError("EXECUTOR_CAPABILITY_MISSING", "Recovery observation requires the original desktop queue source.");
-    return this.sync(taskId, 100, expectedAttemptId);
+    return this.sync(taskId, 100, expectedAttemptId, true);
   }
 
   /**
