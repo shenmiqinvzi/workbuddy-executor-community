@@ -605,6 +605,7 @@ try
     await MemoryTests.RunAsync(controller, Check);
     await StagePlanTests.RunAsync(controller, Check);
     await WorkflowTests.RunAsync(controller, Check);
+    await FeedbackTests.RunAsync(controller, Check);
 }
 finally
 {

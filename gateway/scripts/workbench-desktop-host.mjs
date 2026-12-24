@@ -27,6 +27,9 @@ import { createDesktopControlSession } from '../dist/desktop-control-runtime.js'
 import { DesktopIsolationSession } from '../dist/desktop-isolation.js';
 import { DesktopWorktreeSession } from '../dist/desktop-worktrees.js';
 import { desktopProductivityCommands, installDesktopCommands } from './workbench-desktop-commands.mjs';
+import { DesktopTemplateFeedback } from '../dist/desktop-template-feedback.js';
+import { templateEvidence } from '../dist/template-feedback-evidence.js';
+import { StagePlans } from '../dist/stage-plans.js';
 import { statisticsSources } from '../dist/statistics-http.js';
 import { exportStatisticsFrom, openProductivityRuntime, productivityDirectory } from '../dist/productivity-runtime.js';
 
@@ -105,7 +108,10 @@ const declarations = Object.freeze({
         return declarationWriter.stopDeclarations.declare({ ...input, snapshot });
     }
 });
-const productivityCommands = desktopProductivityCommands(productivity);
+const planReader = new StagePlans(config.dbFile, config.maxTaskAttempts ?? 3);
+const feedback = new DesktopTemplateFeedback(productivity.sources.templates,
+    template => templateEvidence(workbenchStageReadStore(store), planReader, template));
+const productivityCommands = desktopProductivityCommands(productivity, feedback);
 const dispatch = createDesktopDispatchSession(config);
 const isolation = new DesktopIsolationSession(config, dispatch);
 installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation,store.reviewedHistory);

@@ -34,7 +34,9 @@ import {
   type TaskContractRejection,
   type TaskContractScope,
 } from "./task-contract.js";
-import { parseCommandSpec } from "./command-spec.js";
+import { insideDirectory, parseCommandSpec } from "./command-spec.js";
+import { desktopProjectId, resolveDesktopProject } from "./desktop-projects.js";
+import { resolveWorkspaceRead } from "./workspace-protection.js";
 
 /** Current on-disk/API schema for one template version. */
 export const PROJECT_TEMPLATE_SCHEMA = "workbuddy-executor/project-template-2";
@@ -560,7 +562,141 @@ export function findCarriedIdentity(value: unknown): string | null {
   return null;
 }
 
-interface TemplateFile { schemaVersion: 1; templates: unknown[] }
+export type FeedbackDecision = {
+  id: string;
+  evidenceDigest: string;
+  evidence: string[];
+  action: "ignore" | "defer" | "adopt" | "rollback";
+  templateId: string;
+  sourceVersion: number;
+  sourceDigest: string;
+  projectId: string;
+  checkId: string;
+  from: string;
+  to: string;
+  resultVersion: number | null;
+  resultDigest: string | null;
+};
+
+type FeedbackResult = { ok: true; record: FeedbackDecision } | { ok: false; rejection: ProjectTemplateRejection };
+interface TemplateFile { schemaVersion: 1; templates: unknown[]; feedback?: FeedbackDecision[] }
+const feedbackFields = [
+  "id", "evidenceDigest", "evidence", "action", "templateId", "sourceVersion", "sourceDigest",
+  "projectId", "checkId", "from", "to", "resultVersion", "resultDigest",
+] as const;
+const hash = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const privatePath = /^(?:\.git|\.workbuddy|\.codex|\.agents|\.dsh|\.deepseek|\.ssh|\.aws|\.gnupg|\.kube|\.azure|\.npmrc|\.netrc|\.env|\.mcp|\.config|credentials|secrets|node_modules)(?:$|[.\-_])/i;
+function feedbackPath(value: unknown): value is string {
+  if (typeof value !== "string" || !value || value.length > 500 || value.normalize("NFKC") !== value) return false;
+  if (value === ".") return true;
+  return value.split("/").every(part => /^[\p{L}\p{N}_.-][\p{L}\p{N}_. -]*$/u.test(part) &&
+    !/[. ]$/.test(part) && !privatePath.test(part) && !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part));
+}
+
+// Refuse both client-supplied result fields and non-data properties which a
+// JSON round trip could drop or evaluate during the final write.
+function feedbackShape(item: unknown, stored: boolean): ProjectTemplateRejection | null {
+  const invalid = (field: string) => reject("invalid_value", field, "请重新核对建议编号、模板版本、检查项和目录。");
+  if (!isObject(item) || ![Object.prototype, null].includes(Object.getPrototypeOf(item))) return invalid("feedback");
+  for (const key of Reflect.ownKeys(item)) {
+    if (!feedbackFields.some(name => name === key)) return reject("unknown_field", "feedback", "建议不能添加其他字段。");
+  }
+  for (const field of feedbackFields) {
+    const descriptor = Object.getOwnPropertyDescriptor(item, field);
+    if (!descriptor?.enumerable || !("value" in descriptor)) return invalid(field);
+  }
+  for (const key of ["id", "sourceDigest", "evidenceDigest"]) if (!hash(item[key])) return invalid(key);
+  const refs = item.evidence;
+  if (!Array.isArray(refs) || Object.getPrototypeOf(refs) !== Array.prototype || refs.length < 3 || refs.length > 10 ||
+      Reflect.ownKeys(refs).length !== refs.length + 1) return invalid("evidence");
+  const seen = new Set<string>();
+  for (let i = 0; i < refs.length; i++) {
+    const entry = Object.getOwnPropertyDescriptor(refs, i);
+    if (!entry?.enumerable || typeof entry.value !== "string" || !/^[0-9a-f]{24}$/.test(entry.value) ||
+        seen.has(entry.value)) return invalid("evidence");
+    seen.add(entry.value);
+  }
+  if (typeof item.templateId !== "string" || !/^tmpl-[A-Za-z0-9-]{8,64}$/.test(item.templateId)) return invalid("templateId");
+  if (typeof item.projectId !== "string" || !/^project-[0-9a-f]{32}$/.test(item.projectId)) return invalid("projectId");
+  if (typeof item.checkId !== "string" || !item.checkId || item.checkId.trim() !== item.checkId ||
+      item.checkId.length > TASK_CONTRACT_LIMITS.checkIdCharacters || /[\p{Cc}\p{Cf}]/u.test(item.checkId)) return invalid("checkId");
+  const version = item.sourceVersion;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1 || version > Number.MAX_SAFE_INTEGER - 3)
+    return invalid("sourceVersion");
+  if (!feedbackPath(item.from)) return invalid("from");
+  if (!feedbackPath(item.to) || item.to === "." || (item.from !== "." && !item.to.startsWith(item.from + "/"))) return invalid("to");
+  if (typeof item.action !== "string" || !["defer", "ignore", "adopt", "rollback"].includes(item.action)) return invalid("action");
+  const added = stored && (item.action === "adopt" || item.action === "rollback");
+  const resultVersion = added ? version + (item.action === "adopt" ? 1 : 2) : null;
+  if (item.resultVersion !== resultVersion) return invalid("resultVersion");
+  if (added ? !hash(item.resultDigest) : item.resultDigest !== null) return invalid("resultDigest");
+  return null;
+}
+
+function follows(prior: FeedbackDecision | undefined, input: FeedbackDecision) {
+  if (!prior) return input.action !== "rollback";
+  if (!feedbackFields.every(k => k === "action" || k === "resultVersion" || k === "resultDigest" || k === "evidence" ||
+      prior[k] === input[k]) || canonicalTemplateJson(prior.evidence) !== canonicalTemplateJson(input.evidence)) return false;
+  return prior.action === "defer" ? input.action === "adopt" || input.action === "ignore"
+    : prior.action === "adopt" && input.action === "rollback";
+}
+
+function readDecisions(value: unknown): FeedbackDecision[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw Error();
+  const latest = new Map<string, FeedbackDecision>();
+  for (const item of value) {
+    if (feedbackShape(item, true) || !follows(latest.get(item.id), item)) throw Error();
+    latest.set(item.id, item);
+  }
+  return value;
+}
+
+function safeFeedbackStore(file: string | null | undefined, root: string) {
+  if (!file) return true;
+  const absolute = path.resolve(file);
+  if (insideDirectory(root, absolute)) return false;
+  // A directory link or short-name alias must not put the lock, backup or
+  // temporary file inside the selected project.
+  for (let dir = path.dirname(absolute); ; dir = path.dirname(dir)) {
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (stat && (!stat.isDirectory() || stat.isSymbolicLink() || insideDirectory(root, fs.realpathSync.native(dir)))) return false;
+    if (dir === path.dirname(dir)) return true;
+  }
+}
+
+function feedbackCommand(source: ProjectTemplate, input: FeedbackDecision, file?: string | null): string | null {
+  const root = source.project.workspaceRoot;
+  if (!root || /^[\\/]{2}/.test(root)) return null;
+  const current = resolveDesktopProject(root);
+  if (!current.ok || current.linked || desktopProjectId(current.identity) !== input.projectId ||
+      path.relative(current.identity.realPath, root) || !safeFeedbackStore(file, root)) return null;
+  const check = source.project.requiredChecks.find(row => row.id === input.checkId);
+  if (!check || check.kind !== "command") return null;
+  // Reject repeated JSON keys. parseCommandSpec also rejects any extra key.
+  if (check.definition.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length !== 6) return null;
+  const parsed = parseCommandSpec(check.definition, { workspaceRoot: root });
+  if (!parsed.ok) return null;
+  const { cwd, inputs, args, executable } = parsed.spec;
+  const expected = input.from === "." ? path.resolve(root) : resolveWorkspaceRead(root, input.from);
+  const target = resolveWorkspaceRead(root, input.to);
+  const exact = (a: string, b: string) => a.split(path.sep).join("/") === b.split(path.sep).join("/");
+  if (!exact(cwd, expected) || !fs.lstatSync(expected).isDirectory() || !fs.lstatSync(target).isDirectory() ||
+      !insideDirectory(expected, target) || !path.relative(expected, target) || !exact(target, path.join(root, input.to))) return null;
+  const regular = (name: string) => {
+    if (!path.isAbsolute(name) || !insideDirectory(target, name)) return false;
+    const relative = path.relative(root, name).split(path.sep).join("/");
+    if (!feedbackPath(relative) || !exact(name, path.resolve(root, relative))) return false;
+    const actual = resolveWorkspaceRead(root, relative);
+    const entry = fs.lstatSync(actual);
+    return exact(name, actual) && entry.isFile() && entry.nlink === 1;
+  };
+  if (!regular(path.join(target, "package.json")) || executable !== process.execPath ||
+      args.length !== 3 || args[0] !== "--test" || args[1] !== "--test-reporter=tap" ||
+      !/\.(?:js|mjs|cjs)$/i.test(args[2]!) || !inputs?.includes(args[2]!) || !inputs.every(regular)) return null;
+  const result = JSON.stringify({ ...parsed.spec, cwd: target });
+  return parseCommandSpec(result, { workspaceRoot: root }).ok ? result : null;
+}
 
 function templateBytes(file: string): Buffer | null {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -605,6 +741,8 @@ export type TemplateSaveResult =
  */
 export class ProjectTemplateStore {
   private cache: ProjectTemplate[] = [];
+  private decisions: FeedbackDecision[] = [];
+  private invalidFeedback = false;
   // undefined means no successful read, null means a verified absent file.
   private observed: string | null | undefined;
   private stale = false;
@@ -635,16 +773,69 @@ export class ProjectTemplateStore {
     }
     return [...latest.values()]
       .filter(template => options.includeArchived === true || template.archivedAt === null)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(item => structuredClone(item));
   }
 
   versions(templateId: string): ProjectTemplate[] {
-    return this.load().filter(template => template.templateId === templateId).sort((a, b) => b.templateVersion - a.templateVersion);
+    return structuredClone(this.load().filter(template => template.templateId === templateId).sort((a, b) => b.templateVersion - a.templateVersion));
   }
 
   get(templateId: string, version?: number): ProjectTemplate | null {
     this.load();
-    return this.fromCache(templateId, version);
+    return structuredClone(this.fromCache(templateId, version));
+  }
+
+  /** Decisions live alongside versions, never inside the reusable preset. */
+  feedback(templateId: string): FeedbackDecision[] {
+    this.load();
+    return structuredClone(this.decisions.filter(d => d.templateId === templateId));
+  }
+
+  decideFeedback(input: FeedbackDecision): FeedbackResult {
+    const fail = (rejection: ProjectTemplateRejection): FeedbackResult => ({ ok: false, rejection });
+    const shape = feedbackShape(input, false);
+    if (shape) return fail(shape);
+    const record = structuredClone(input);
+    const problem = this.writeProblem();
+    if (problem) return fail(problem);
+    const { templateId, sourceVersion, sourceDigest, action } = record;
+    const changed = () => fail(reject("template_store_changed", "sourceVersion", "建议或模板版本已变化，请重新核对。"));
+    const source = this.fromCache(templateId, sourceVersion), latest = this.fromCache(templateId);
+    if (!source || !latest || this.needsBackup || templateContentHash(source) !== sourceDigest) return changed();
+    if (latest.archivedAt || source.archivedAt) return fail(reject("template_archived", "templateId", "已归档的模板不能采纳建议。"));
+    if (source.kind !== "manual") return fail(reject("policy_activation_unsupported", "kind", "建议只适用于手动模板。"));
+    const previous = this.decisions.filter(item => item.id === record.id).at(-1);
+    if (!follows(previous, record)) return changed();
+    if (action === "rollback") {
+      if (previous?.resultVersion !== latest.templateVersion || previous.resultDigest !== templateContentHash(latest)) return changed();
+    } else if (latest !== source) return changed();
+
+    const command = () => {
+      try { return feedbackCommand(source, record, this.options.file); }
+      catch { return null; }
+    };
+    const updated = command();
+    if (!updated) return fail(reject("invalid_value", "checkId", "请核对项目身份、模板保存位置、模块目录和 Node 测试输入。"));
+    const guard = () => command() === updated;
+    const history = [...this.decisions, record];
+    if (action === "ignore" || action === "defer") {
+      const error = this.publish(this.cache, history, guard);
+      return error ? fail(error) : { ok: true, record: structuredClone(record) };
+    }
+
+    // Reconstruct the only legal edit from the original. On rollback even a
+    // valid but unrelated newer template must never be overwritten.
+    const adopted = structuredClone(source);
+    adopted.templateVersion++;
+    adopted.project.requiredChecks.find(check => check.id === record.checkId)!.definition = updated;
+    if (action === "rollback" && templateContentHash(adopted) !== previous!.resultDigest) return changed();
+    const target = action === "rollback" ? source : adopted;
+    const next = validateProjectTemplate(target, { templateId, templateVersion: latest.templateVersion + 1, createdAt: source.createdAt });
+    if (!next.ok) return fail(next.rejection);
+    record.resultVersion = next.template.templateVersion;
+    record.resultDigest = templateContentHash(next.template);
+    const saved = this.appendVersion(next.template, history, guard);
+    return saved.ok ? { ok: true, record: structuredClone(record) } : fail(saved.rejection);
   }
 
   private fromCache(templateId: string, version?: number): ProjectTemplate | null {
@@ -675,7 +866,7 @@ export class ProjectTemplateStore {
     return this.appendVersion(validated.template);
   }
 
-  private appendVersion(template: ProjectTemplate): TemplateSaveResult {
+  private appendVersion(template: ProjectTemplate, decisions = this.decisions, guard?: () => boolean): TemplateSaveResult {
     const all = this.cache;
     const sameId = all.filter(item => item.templateId === template.templateId);
     const kept = sameId.length >= PROJECT_TEMPLATE_LIMITS.versionsPerTemplate
@@ -687,15 +878,23 @@ export class ProjectTemplateStore {
       const oldest = this.list({ includeArchived: true }).at(-1);
       if (oldest) next = next.filter(item => item.templateId !== oldest.templateId);
     }
+    const retained = new Set(next.map(t => t.templateId + "@" + t.templateVersion));
+    const history = decisions.filter(d => retained.has(d.templateId + "@" + d.sourceVersion));
+    const problem = this.publish(next, history, guard);
+    if (problem) return { ok: false, rejection: problem };
+    return { ok: true, template: structuredClone(template), created: sameId.length === 0 };
+  }
+
+  private publish(templates: ProjectTemplate[], decisions: FeedbackDecision[], guard?: () => boolean) {
     try {
-      const problem = this.persist(next);
-      if (problem) return { ok: false, rejection: problem };
+      const problem = this.persist(templates, decisions, guard);
+      if (problem) return problem;
+    } catch {
+      return reject("template_store_unavailable", "template", "模板未保存。请检查配置目录的写入权限、可用空间和文件占用情况后重试。");
     }
-    catch {
-      return { ok: false, rejection: reject("template_store_unavailable", "template", "模板未保存。请检查配置目录的写入权限、可用空间和文件占用情况后重试。") };
-    }
-    this.cache = next;
-    return { ok: true, template, created: sameId.length === 0 };
+    this.cache = templates;
+    this.decisions = decisions;
+    return null;
   }
 
   /**
@@ -720,7 +919,7 @@ export class ProjectTemplateStore {
     if (problem) return { ok: false, rejection: problem };
     const previous = this.fromCache(templateId);
     if (!previous) return { ok: false, rejection: reject("template_not_found", "templateId", "No template with that identity exists.") };
-    return { ok: true, template: previous };
+    return { ok: true, template: structuredClone(previous) };
   }
 
   archive(templateId: string, now: Date = this.now()): TemplateSaveResult {
@@ -734,6 +933,7 @@ export class ProjectTemplateStore {
 
   private writeProblem(): ProjectTemplateRejection | null {
     this.load();
+    if (this.invalidFeedback) return reject("template_store_unavailable", "feedback", "无法核对建议记录，已暂停写入模板文件。");
     if (this.readFailed) return reject("template_store_unavailable", "template", "无法核对模板文件。请检查读取权限和文件占用情况后重新打开工作台。");
     return this.stale ? changedStore() : null;
   }
@@ -756,12 +956,19 @@ export class ProjectTemplateStore {
     if (this.observed !== undefined) this.stale = true;
     this.observed = digest;
     this.cache = [];
+    this.decisions = [];
+    this.invalidFeedback = false;
     this.problems.length = 0;
     this.needsBackup = false;
     if (!raw) return this.cache;
     try {
       const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)) as Partial<TemplateFile>;
       if (!parsed || parsed.schemaVersion !== PROJECT_TEMPLATE_FILE_SCHEMA || !Array.isArray(parsed.templates)) throw Error("shape");
+      try { this.decisions = readDecisions(parsed.feedback); }
+      catch {
+        this.invalidFeedback = true;
+        this.problems.push("模板建议记录无法核对，已保留原文件并暂停写入。");
+      }
       for (const entry of parsed.templates) {
         const validated = readTemplateVersion(entry, this.now());
         if (!validated.ok) {
@@ -781,8 +988,9 @@ export class ProjectTemplateStore {
     return this.cache;
   }
 
-  private persist(templates: ProjectTemplate[]): ProjectTemplateRejection | null {
+  private persist(templates: ProjectTemplate[], feedback: FeedbackDecision[], guard?: () => boolean): ProjectTemplateRejection | null {
     const file = this.options.file;
+    if (guard && !guard()) return changedStore();
     if (!file) return null;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const lock = file + ".lock", temporary = `${file}.tmp-${randomUUID()}`;
@@ -797,7 +1005,7 @@ export class ProjectTemplateStore {
     try {
       const raw = templateBytes(file);
       if (this.stale || this.readFailed || this.observed !== fileDigest(raw)) return changedStore();
-      const body: TemplateFile = { schemaVersion: PROJECT_TEMPLATE_FILE_SCHEMA, templates };
+      const body: TemplateFile = { schemaVersion: PROJECT_TEMPLATE_FILE_SCHEMA, templates, ...(feedback.length ? { feedback } : {}) };
       const next = Buffer.from(`${JSON.stringify(body, null, 2)}\n`);
       const temp = fs.openSync(temporary, "wx", 0o600);
       ownsTemporary = true;
@@ -809,7 +1017,7 @@ export class ProjectTemplateStore {
         fs.writeFileSync(backup, raw, { mode: 0o600, flag: "wx", flush: true });
         if (!fs.readFileSync(backup).equals(raw)) throw Error("Template backup verification failed.");
       }
-      if (this.observed !== fileDigest(templateBytes(file))) return changedStore();
+      if ((guard && !guard()) || this.observed !== fileDigest(templateBytes(file))) return changedStore();
       if (raw === null) fs.linkSync(temporary, file); // exclusive first publication
       else { fs.renameSync(temporary, file); ownsTemporary = false; }
       this.observed = fileDigest(next);

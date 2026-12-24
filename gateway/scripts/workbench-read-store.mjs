@@ -333,13 +333,16 @@ export function openWorkbenchReadStore(file, options = {}) {
         });
         const stage = {
             file, database, get: store.get, getContract: store.getContract, listAttempts: store.listAttempts,
+            listTaskEvents: store.listTaskEvents,
             recoveries: Object.freeze({ closure: id => recoveries.closure(id) }),
             operations: Object.freeze({
                 get: id => operations.get(id),
                 isClosed: task => operations.isClosed(task),
+                pendingForWorktree: id => operations.pendingForWorktree(id),
             }),
             collaboration: Object.freeze({
                 getTaskAdmission: id => collaboration.getTaskAdmission(id),
+                listAttemptAdmissions: id => collaboration.listAttemptAdmissions(id),
                 getAttempt: id => collaboration.getAttempt(id),
             }),
             dshBindings: Object.freeze({ forTask: id => dsh.forTask(id) }),

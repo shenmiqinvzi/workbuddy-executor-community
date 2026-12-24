@@ -6,9 +6,10 @@ import {runProductivityCommand} from '../dist/desktop-productivity.js';
 import path from 'node:path';
 
 // Saving, listing and loading must all see the same versioned store.
-export function desktopProductivityCommands(runtime) {
+export function desktopProductivityCommands(runtime, feedback = null) {
     return Object.freeze({
         sources: runtime.sources,
+        feedback,
         run: (method, parameters) => runProductivityCommand(runtime.commands, method, parameters),
     });
 }
@@ -40,6 +41,9 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (method === 'memory_preview' && session?.memory) return session.memory.preview(parameters);
         if (method === 'memory_review' && session?.memory) return session.memory.review(parameters);
         if (method === 'memory_commit' && session?.memory) return session.memory.commit(parameters);
+        if (method === 'feedback_list' && productivity?.feedback) return productivity.feedback.list(parameters);
+        if (method === 'feedback_preview' && productivity?.feedback) return productivity.feedback.preview(parameters);
+        if (method === 'feedback_commit' && productivity?.feedback) return productivity.feedback.commit(parameters);
         if (productivity && session?.stagePlans && ['workflow_catalog','workflow_detail','workflow_check','workflow_save','workflow_preview'].includes(method))
             return session.stagePlans.workflow(method, parameters, productivity.sources.templates);
         if (method === 'stages_preview' && session?.stagePlans) return session.stagePlans.preview(parameters);

@@ -195,8 +195,13 @@
     },
     {
       "path": "desktop/DesktopControlPolicy.cs",
-      "sha256": "eaa4f7e8564a8af84bee8be7c8abbc829cc4fc50df71d0fbb78278a9b4f5e4f4",
-      "bytes": 28735
+      "sha256": "59792e5461425c4b1b40b13918d3ecba2eefb8da0aec9e4efbe89144dadfd9b6",
+      "bytes": 30061
+    },
+    {
+      "path": "desktop/DesktopFeedbackConfirmation.cs",
+      "sha256": "fb4b7af738995fd85e358591de0c5107230bb2a56b103c170aee96f1461b31a0",
+      "bytes": 4284
     },
     {
       "path": "desktop/DesktopMemoryConfirmation.cs",
@@ -230,8 +235,8 @@
     },
     {
       "path": "desktop/Program.cs",
-      "sha256": "5a7fa61bd68eaebbf76485b263dbf41a62a9009e73941bbe3889c8216f504a82",
-      "bytes": 46697
+      "sha256": "b5c0823d460ed743f597874b937ab29fe8a4838f9914d291397a57523bf51dc3",
+      "bytes": 47947
     },
     {
       "path": "desktop/StartupProgress.cs",
@@ -259,19 +264,24 @@
       "bytes": 346
     },
     {
+      "path": "desktop/test/FeedbackTests.cs",
+      "sha256": "46718dfb8bdb880987b1f7c14e9498998f418956cf67d8b4abac4d4aeadc1256",
+      "bytes": 7793
+    },
+    {
       "path": "desktop/test/MemoryTests.cs",
       "sha256": "95dd84788951d07c33f511d396688ed6c76a9b10c3159159aa304ddabc19cff0",
       "bytes": 10951
     },
     {
       "path": "desktop/test/PolicyTests.csproj",
-      "sha256": "fdb612f8af023289cb0b86e161cc990fe6c8160abf77de7567947d31d4be2bcc",
-      "bytes": 1207
+      "sha256": "5668e090b2355bc36be825235718831ac31fea8aef4810cfd34499f289720f5e",
+      "bytes": 1326
     },
     {
       "path": "desktop/test/Program.cs",
-      "sha256": "5aa7ab68f1fca466ba4047256c66403a49d90107d374c1570789e6b9ff3d8c47",
-      "bytes": 60981
+      "sha256": "464bbab11e844fed7874dc92b16ce4fc730ea142fee169dc1a1d3b27d2a5c46c",
+      "bytes": 61035
     },
     {
       "path": "desktop/test/ReworkPermissionTests.cs",
@@ -545,8 +555,8 @@
     },
     {
       "path": "scripts/package.mjs",
-      "sha256": "5c7f3d334da5854325c55a2b9f601762f3497e2c21f3b16a7fd046094dcd625a",
-      "bytes": 23363
+      "sha256": "1b533ea4aa64596e13d66649a3e28d995133218673eb0843d336930e43f721a1",
+      "bytes": 23420
     },
     {
       "path": "scripts/plan.mjs",
@@ -620,13 +630,13 @@
     },
     {
       "path": "scripts/workbench-desktop-commands.mjs",
-      "sha256": "bef13b6cd0b3144b17c394080bf328facb54b379c3a67334d5dbcabc4a57080c",
-      "bytes": 13986
+      "sha256": "3bd19458c241a913b5d841feee0d50eaf9c7b63bee78944192af5faf1e53f2db",
+      "bytes": 14370
     },
     {
       "path": "scripts/workbench-desktop-host.mjs",
-      "sha256": "58c219315f07a1dcb2ebf199b851fd7d6bbed379fdb06ce499af117596d79bf0",
-      "bytes": 8594
+      "sha256": "1d471d625edab33d1597139e3f6d0a7522c57f2433062b6a4d9866921023dc1e",
+      "bytes": 9056
     },
     {
       "path": "scripts/workbench-dispatch-worker.mjs",
@@ -635,8 +645,8 @@
     },
     {
       "path": "scripts/workbench-read-store.mjs",
-      "sha256": "b8994b92d8ec3f4e7bcdc9157cbee6b22de8a840405c006e60ee5ff7667c3dcd",
-      "bytes": 24640
+      "sha256": "043c4340382a891b634df1d7d2dab151e4d2c9699caf7a046d62ee4875677212",
+      "bytes": 24853
     },
     {
       "path": "scripts/workbench-smoke.mjs",
@@ -685,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "0e2151d759295b44ed51fed16cd01c6fb28fea3f0e4e2ba5b4e3215a94447f3b",
-      "bytes": 56896
+      "sha256": "1fe7f43b88b4349b38f53dfd79ec64c7b0049553f7387919053f98b319fb9824",
+      "bytes": 58230
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -1009,6 +1019,11 @@
       "bytes": 6289
     },
     {
+      "path": "src/desktop-template-feedback.ts",
+      "sha256": "22f0b93c9a149cace55bac595c703e37fdd2ca87f99b4f1698fce791ee6dbbbb",
+      "bytes": 6421
+    },
+    {
       "path": "src/desktop-template.ts",
       "sha256": "b28d4a96bcb3eabcda3654a5ee6caa7d200d2d9c0ffda6477d25e2d310db088c",
       "bytes": 3464
@@ -1300,8 +1315,8 @@
     },
     {
       "path": "src/project-template.ts",
-      "sha256": "66853451908320ad5a2a5844a6528ed5e21c8aba09fcfa3dfa9bc6a6c6bf3935",
-      "bytes": 44247
+      "sha256": "8c6d198d5154ba501eacfdb892a8980e531f6171f6cdbd96f40668da45529848",
+      "bytes": 57333
     },
     {
       "path": "src/quota-observation.ts",
@@ -1602,6 +1617,16 @@
       "path": "src/task-worktrees.ts",
       "sha256": "2aac154c087663eb0c7f672fa8f724dab59fce0573fc1c6a136a85b698dfa827",
       "bytes": 38920
+    },
+    {
+      "path": "src/template-feedback-evidence.ts",
+      "sha256": "df87924a1201c7ee4cec66c3403a22c30c08014ccdd6ffd74801cd02e29c6ea6",
+      "bytes": 9277
+    },
+    {
+      "path": "src/template-feedback-rule.ts",
+      "sha256": "da3b057ca79cbd5b307ebdd84691f24a1b6e286228fe4219a9dd9de8bf583b1c",
+      "bytes": 7900
     },
     {
       "path": "src/token-store.ts",
@@ -2069,6 +2094,11 @@
       "bytes": 8297
     },
     {
+      "path": "test/desktop-template-feedback.test.ts",
+      "sha256": "9ea904f6793538d4a1878a3397d95a0943ab8708be4fa1b946414fd928613611",
+      "bytes": 7871
+    },
+    {
       "path": "test/desktop-template.test.ts",
       "sha256": "4147464d083fdc2e52e757315182a77499a077a899b0110d7432c73271b818e2",
       "bytes": 18584
@@ -2350,8 +2380,8 @@
     },
     {
       "path": "test/package.test.ts",
-      "sha256": "71c596055cb979c2e452319c861af58b341ecf15186e4cbe8b0de77030564b66",
-      "bytes": 28768
+      "sha256": "f043088f94afb985af646abb7b1e6cc16a8a748aeeb2a1038b4f25699572ff89",
+      "bytes": 28884
     },
     {
       "path": "test/path-contains.test.ts",
@@ -2427,6 +2457,11 @@
       "path": "test/project-preflight.test.ts",
       "sha256": "88c6680347a27c057c2ea95f888637f53b27be6add6e3ca3cdbbb312d2d63a7f",
       "bytes": 8535
+    },
+    {
+      "path": "test/project-template-feedback.test.ts",
+      "sha256": "a698043401d7cbd04aa847f21bb69c71581860c0e3b62b36c06354aa12a827c5",
+      "bytes": 16376
     },
     {
       "path": "test/project-template.test.ts",
@@ -2894,6 +2929,11 @@
       "bytes": 4666
     },
     {
+      "path": "test/template-feedback-evidence.test.ts",
+      "sha256": "9acab9aea2300f5bd69b86c4732992b09263011e7bf29582ccc5834a45566b34",
+      "bytes": 11725
+    },
+    {
       "path": "test/token-store.test.ts",
       "sha256": "11e4a14fc0c5f962600f9da2845e95f4681af2280250ba206ef6428465396ca9",
       "bytes": 1173
@@ -3050,8 +3090,8 @@
     },
     {
       "path": "workbench/dispatch.mjs",
-      "sha256": "ccae6ae75a2034ea50d53b2bfe2a6da839ca17329b5b71044c3eeeb3838ac0f8",
-      "bytes": 91531
+      "sha256": "775f1f869a02c2693d12052b17c2b66f2ea63c3707b6cf05edd5253b847f06bf",
+      "bytes": 91550
     },
     {
       "path": "workbench/draft-templates.mjs",
@@ -3115,13 +3155,13 @@
     },
     {
       "path": "workbench/productivity.css",
-      "sha256": "ae0fb8edf6fb259c0df0dcc0554ceaff5c81dddb70c3821db8ad1e7df9936ee7",
-      "bytes": 4856
+      "sha256": "b7d2da28614e3341ceb8c81f366463c3bb9f054d8c7a9b90ba7cd29143e55143",
+      "bytes": 6304
     },
     {
       "path": "workbench/productivity.mjs",
-      "sha256": "fd231940fe10c3d77f9bb45f081851ab17bce4a9776c37c3c3a177766a164e49",
-      "bytes": 49466
+      "sha256": "850c34707e9129e6cb2c2c8b3dea81108b93a97d20ee554f3e08ec06be070ffe",
+      "bytes": 56381
     },
     {
       "path": "workbench/resources-model.mjs",
@@ -3357,6 +3397,11 @@
       "path": "workbench/test/task-panel-recovery.test.mjs",
       "sha256": "3528fa83f73aaeb4de26c381d7c0189bebb50b9bff6b98339aaf8a77077e80fd",
       "bytes": 8880
+    },
+    {
+      "path": "workbench/test/template-feedback-view.test.mjs",
+      "sha256": "e33806dde53995dd628baf77308195b9289d03204a822ec788737f2f238cfae5",
+      "bytes": 8119
     },
     {
       "path": "workbench/test/workbench-layout-probe.mjs",

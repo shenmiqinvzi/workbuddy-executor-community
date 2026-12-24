@@ -32,6 +32,7 @@ internal static class DesktopControlPolicy
             or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"
             or "rework_permission_preview" or "rework_permission" or "memory_list" or "memory_preview" or "memory"
             or "stages_preview" or "stages_save"
+            or "feedback_list" or "feedback_decide"
             or "workflow_catalog" or "workflow_detail" or "workflow_check" or "workflow_save" or "workflow_preview"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
@@ -43,6 +44,8 @@ internal static class DesktopControlPolicy
         if (action == "stages_save" && !IsDraftReference(parameters))
             throw new ArgumentException("A stage plan request and digest are required.");
         if (action == "stages_preview") ValidateStagePlan(parameters);
+        if (action is "feedback_list" or "feedback_decide" && !IsFeedbackRequest(action, parameters))
+            throw new ArgumentException("Expected an exact template feedback reference.");
         if (action.StartsWith("workflow_", StringComparison.Ordinal)) ValidateWorkflow(action, parameters);
         if (action == "preflight")
         {
@@ -254,6 +257,21 @@ internal static class DesktopControlPolicy
             if (!names.Add(property.Name)) throw new ArgumentException("Duplicate plan or workflow field.");
             CheckKeys(property.Value);
         }
+    }
+
+    internal static bool IsFeedbackRequest(string action, JsonElement fields)
+    {
+        static bool Digest(JsonElement value) => value.ValueKind == JsonValueKind.String && IsFingerprint(value.GetString());
+        if (action == "feedback_list")
+            return HasExactFields(fields, "templateId") && IsTemplateId(fields.GetProperty("templateId"));
+        return action == "feedback_decide"
+            && HasExactFields(fields, "templateId", "id", "evidenceDigest", "sourceVersion", "action")
+            && IsTemplateId(fields.GetProperty("templateId"))
+            && Digest(fields.GetProperty("id")) && Digest(fields.GetProperty("evidenceDigest"))
+            && fields.GetProperty("sourceVersion").ValueKind == JsonValueKind.Number
+            && fields.GetProperty("sourceVersion").TryGetInt64(out var version) && version is >= 1 and <= 9_007_199_254_740_988
+            && fields.GetProperty("action").ValueKind == JsonValueKind.String
+            && fields.GetProperty("action").GetString() is "ignore" or "defer" or "adopt" or "rollback";
     }
 
     private static void ValidateWorkflow(string action, JsonElement fields)

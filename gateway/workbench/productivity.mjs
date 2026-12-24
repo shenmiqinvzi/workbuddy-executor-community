@@ -506,6 +506,99 @@ function workflowPanel(desktop, disposed) {
   return root;
 }
 
+const feedbackStates = {proposed:"待处理", deferred:"稍后处理", adopted:"已采纳", rolled_back:"已回退"};
+const feedbackActions = {adopt:"采纳", defer:"稍后处理", ignore:"忽略", rollback:"回退"};
+function feedbackCard(item, decide) {
+  const {state,sourceVersion,resultVersion,recurrence} = item;
+  const pending = state==="proposed" || state==="deferred";
+  const actions = pending ? ["adopt", ...(state==="proposed"?["defer"]:[]), "ignore"]
+    : state==="adopted" && item.canRollback===true ? ["rollback"] : [];
+  const version = "源模板 v"+sourceVersion+(resultVersion ? " · 结果 v"+resultVersion : "");
+  return h("li", {class:"feedback-item","data-feedback-id":item.id},
+    h("div",{class:"productivity-toolbar"},h("strong",{text:"Node 测试 · "+item.checkId}),
+      h("span",{class:"feedback-state",text:feedbackStates[state]}),
+      h("span",{class:"productivity-meta",text:version})),
+    h("p",{text:"命中 "+item.hits+" / "+item.samples+" 个任务 · 项目 "+item.projectId}),
+    h("p",{class:"productivity-note",text:"只调整该项检查的工作目录（cwd），从原目录改到对应子模块。"}),
+    h("dl",{class:"feedback-diff"},
+      h("dt",{text:"原目录"}),h("dd",{class:"feedback-from",text:item.from}),
+      h("dt",{text:"建议目录"}),h("dd",{class:"feedback-to",text:item.to})),
+    h("div",{class:"feedback-evidence"},"证据引用",
+      item.evidence.map(ref=>h("code",{text:ref}))),
+    !pending ? h("p",{class:"feedback-recurrence",text:recurrence
+      ? "采纳后复发 "+recurrence.hits+" / "+recurrence.samples+" 个任务"+(recurrence.samples<10?"，样本不足，继续观察。":"")
+      : "采纳后复发情况尚无统计，继续观察。"}) : null,
+    state==="adopted" ? h("p",{class:"productivity-note",text:item.canRollback
+      ? "回退将按源版本恢复工作目录，并保存为新版本。" : "当前版本不支持直接回退，请核对版本历史。"}) : null,
+    actions.length ? h("div",{class:"productivity-toolbar"},actions.map(action=>
+      h("button",{type:"button",class:"productivity-button","data-feedback-action":action,
+        text:feedbackActions[action]+"…",onclick:()=>decide(item,action)}))) : null);
+}
+
+// A panel belongs to a single detail request. Neither detached controls nor a
+// late confirmation from a different template can replace the current view.
+async function loadFeedback(host, templateId, desktop, current, refresh, message) {
+  const status = h("p",{id:"feedback-status",class:"productivity-note",role:"status",text:message||"正在核对任务证据…"});
+  const list = h("ul",{class:"productivity-list"});
+  let busy = false;
+  const reload = h("button",{type:"button",id:"feedback-refresh",class:"productivity-button",text:"刷新建议",
+    onclick:()=>{ if (current() && !busy) refresh(); }});
+  const observation = h("p",{id:"feedback-observation",class:"productivity-note"});
+  host.replaceChildren(h("div",{class:"productivity-toolbar"},
+    h("h3",{class:"productivity-subheading",text:"改进建议 · "+templateId}),reload),
+    h("p",{class:"productivity-note",text:"请在桌面窗口核对并确认处理。采纳和回退只影响后续草稿，保留原任务、模型和写入范围，不派工。"}),
+    status,observation,list);
+  const available = () => desktop?.available && typeof desktop.request==="function";
+  const error = text => {
+    list.replaceChildren();
+    observation.textContent="";
+    status.className="productivity-issue";
+    status.textContent=text;
+  };
+  const offline = "当前连接无法查看改进建议，请在受控桌面端重新打开已保存任务。";
+  async function decide(item,action) {
+    if (!current() || busy) return;
+    if (!available()) return error(offline);
+    busy = true;
+    reload.disabled = true;
+    for (const button of list.querySelectorAll("button")) button.disabled=true;
+    status.textContent="请在桌面窗口确认"+feedbackActions[action]+"。";
+    try {
+      const {id,evidenceDigest,sourceVersion}=item;
+      const result=await desktop.request("feedback_decide",{templateId,id,evidenceDigest,sourceVersion,action});
+      if (!current()) return;
+      if (!available()) return error(offline);
+      if (result?.ok!==true) return error("未收到有效回执。请刷新建议核对结果。");
+      refresh("已"+feedbackActions[action]+"。",true);
+    } catch (e) {
+      if (!current()) return;
+      if (!available()) return error(offline);
+      if (e?.code==="CONFIRMATION_CANCELLED") {
+        status.textContent="已取消，未改动模板。";
+        for (const button of list.querySelectorAll("button")) button.disabled=false;
+      } else error((e?.message || "未能核对处理结果。")+" 请刷新建议后再处理。");
+    } finally {
+      busy=false;
+      reload.disabled=false;
+    }
+  }
+  try {
+    if (!available()) return error(offline);
+    const result=await desktop.request("feedback_list",{templateId});
+    if (!current()) return;
+    if (!available()) return error(offline);
+    if (!Array.isArray(result?.items) || typeof result.observation!=="string" || result.items.some(item=>
+      item?.templateId!==templateId || !item.id || !item.evidenceDigest || !Number.isSafeInteger(item.sourceVersion)
+      || !Object.hasOwn(feedbackStates,item.state) || !Array.isArray(item.evidence)))
+      return error("建议与当前模板不匹配，请刷新建议。");
+    observation.textContent=result.observation;
+    status.textContent=(message||"")+(result.items.length ? "" : "当前没有可显示的建议。");
+    list.replaceChildren(...result.items.map(item=>feedbackCard(item,decide)));
+  } catch (e) {
+    if (current()) error((message||"")+"无法读取改进建议。"+(e?.message??"请核对桌面版本。"));
+  }
+}
+
 /** Mount the productivity view into a host element owned by the shell. */
 export function mountProductivity({ root, fetchJson, desktop = null }) {
   if (!root) throw new Error("mountProductivity needs a root element");
@@ -519,6 +612,7 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
   const templateList = h("ul", { class: "productivity-list", "aria-live": "polite" });
   const templateIssues = h("p", { class: "productivity-issue", role: "status" });
   const detailHost = h("div", { class: "productivity-detail" });
+  const feedbackHost = h("div", { id:"template-feedback", class:"productivity-detail" });
   const includeArchived = h("input", { type: "checkbox", id: "productivity-archived" });
   const refreshTemplates = h("button", { type: "button", class: "productivity-button", text: "刷新模板" });
 
@@ -546,7 +640,14 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
   let previewBody = null;
   saveButton.disabled = true;
 
+  function clearDetail() {
+    detailRequest++;
+    detailHost.replaceChildren();
+    feedbackHost.replaceChildren();
+  }
+
   async function loadTemplates() {
+    clearDetail();
     const request = ++templatesRequest;
     refreshTemplates.disabled = true;
     try {
@@ -564,6 +665,10 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
             onclick: () => loadDetail(summary.templateId),
           }),
           ...(desktop?.available ? [h("button", {
+            type:"button",class:"productivity-link feedback-open","data-template-id":summary.templateId,
+            text:"改进建议","aria-label":"查看 "+(summary.name??summary.templateId)+" 的改进建议",
+            onclick:()=>{ if (!disposed && request===templatesRequest) loadDetail(summary.templateId,true); },
+          }),h("button", {
             type: "button",
             class: "productivity-link",
             text: "归档",
@@ -582,8 +687,16 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
     }
   }
 
-  async function loadDetail(templateId) {
-    const request = ++detailRequest;
+  async function loadDetail(templateId, feedback=false, message="") {
+    clearDetail();
+    const request = detailRequest;
+    if (feedback) {
+      const current=()=>!disposed && request===detailRequest;
+      void loadFeedback(feedbackHost,templateId,desktop,current,(notice,changed)=>{
+        if (changed) void loadTemplates();
+        void loadDetail(templateId,true,notice);
+      },message);
+    }
     try {
       const body = await fetchJson(`${TEMPLATES}/${encodeURIComponent(templateId)}`);
       if (disposed || request !== detailRequest) return;
@@ -825,6 +938,7 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
     }
   }
 
+  globalThis.window?.addEventListener?.("workbench-sourcechange",clearDetail);
   refreshTemplates.addEventListener("click", loadTemplates);
   includeArchived.addEventListener("change", loadTemplates);
   refreshNotifications.addEventListener("click", loadNotifications);
@@ -840,6 +954,7 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
     h("div", { class: "productivity-toolbar" }, refreshTemplates, h("label", { class: "productivity-check", for: "productivity-archived" }, includeArchived, " 显示已归档")),
     templateIssues,
     templateList,
+    feedbackHost,
     h("div", { class: "productivity-toolbar" }, templateIdInput, saveTemplateButton),
     templateBodyInput,
     templateActionHost,
@@ -863,7 +978,10 @@ export function mountProductivity({ root, fetchJson, desktop = null }) {
   loadTemplates();
   loadNotifications();
   return {
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+      globalThis.window?.removeEventListener?.("workbench-sourcechange",clearDetail);
+    },
     reload() {
       if (disposed) return;
       loadTemplates();
