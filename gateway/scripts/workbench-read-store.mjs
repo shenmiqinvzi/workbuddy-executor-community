@@ -312,7 +312,10 @@ export function openWorkbenchReadStore(file, options = {}) {
                 getAttempt: id => collaboration.getAttempt(id),
             }),
             dshBindings: Object.freeze({ forTask: id => dsh.forTask(id) }),
-            worktrees: Object.freeze({ status: id => trees.status(id) }),
+            worktrees: Object.freeze({
+                status: id => trees.status(id),
+                waitingCrossReview: id => trees.waitingCrossReview(id),
+            }),
             workspaceProtection: Object.freeze({
                 readView: (id, attempt) => protection.readView(id, attempt),
                 latest: (id, attempt) => protection.latest(id, attempt),

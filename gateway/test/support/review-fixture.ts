@@ -18,7 +18,7 @@ import type { CommandSpec } from "../../src/bounded-command.js";
 
 /** Synthetic native adapters only. Actual temp files, Git, SQLite and report authentication. */
 export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: {
-  semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean;
+  semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean; crossReview?: boolean;
   commandSpec?: (workspace: string) => CommandSpec;
   beforeSend?: (store: TaskStore, workspace: string, command: CommandSpec, runs: string) => Promise<void>;
 } = {}) {
@@ -40,7 +40,7 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
   let store = new TaskStore(config.dbFile);
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
   if (options.isolated) {
-    workspace = store.worktrees.prepare("task", original).workspace;
+    workspace = store.worktrees.prepare("task", original, undefined, options.crossReview).workspace;
     source = path.join(workspace, "src", "input.js");
   }
   const native = new DatabaseSync(path.join(root, "workbuddy.db"));

@@ -7,15 +7,28 @@ export function worktreeDetailPath(id) {
     return id === '.' || id === '..' ? route + '?taskId=' + id : route + '/' + encodeURIComponent(id);
 }
 const kinds = { added: '新增', modified: '修改', deleted: '删除' };
+const crossReviewLabels = {
+    WORKTREE_CROSS_REVIEW_REQUIRED: '等待交叉审查',
+    WORKTREE_CROSS_REVIEW_STALE: '交叉审查已失效',
+    WORKTREE_CROSS_REVIEW_BLOCKED: '交叉审查有待解决的问题',
+};
 const blockers = {
     SOURCE_HEAD_CHANGED: '原项目分支或提交已改变，请核对基线。',
     ISOLATED_INDEX_CHANGED: '隔离目录暂存区已改变，请核对原暂存状态。',
     PATCH_CONFLICT: '补丁无法完整应用，请核对原项目的本地修改。',
     WORKTREE_REVIEW_REQUIRED: '尚无本轮通过的独立验收，请查看原任务。',
     WORKTREE_REVIEW_STALE: '文件或审查证据已变化，请重新核对审查记录。',
+    WORKTREE_CROSS_REVIEW_REQUIRED: '当前补丁还需由另一执行器独立进行只读交叉审查，再由 Codex 核对审查意见。',
+    WORKTREE_CROSS_REVIEW_STALE: '原交叉审查结论已失效，请针对当前补丁重新审查。',
+    WORKTREE_CROSS_REVIEW_BLOCKED: '交叉审查仍有待裁决的意见或尚未修复的阻断问题，请核对原任务记录。',
     WORKTREE_NOT_DELIVERABLE: '文件超出已验收的交付范围。',
     WORKTREE_ACTIVE: '请先在原任务核对停止证据并完成验收或关闭。',
 };
+function adoptionBlocker(row) {
+    if (row.adoptionBlocker) return row.adoptionBlocker;
+    if (row.crossReview === true && row.taskState === 'accepted' && row.canAdopt !== true && !row.conflicts?.length)
+        return 'WORKTREE_CROSS_REVIEW_REQUIRED';
+}
 const issues = {
     limit: '差异超过 256 KiB。',
     binary: '包含二进制文件。',
@@ -65,7 +78,11 @@ export function treeLabel(row) {
     }
     if (row.stage !== 'open') return (row.stage === 'creating' ? '创建' : '处理') + '结果待核对';
     if (row.taskState === null) return '尚未派工';
-    if (row.taskState === 'accepted') return row.canAdopt === false ? '采纳受阻' : '已验收，待采纳';
+    if (row.taskState === 'accepted') {
+        const code = adoptionBlocker(row);
+        if (Object.hasOwn(crossReviewLabels, code)) return '已验收，' + crossReviewLabels[code];
+        return row.canAdopt === false ? '采纳受阻' : '已验收，待采纳';
+    }
     return ({ queued: '排队中', working: '执行中', completed: '等待验收', needs_review: '等待验收',
         cancelled: '已取消，待处理', failed: '执行失败', blocked: '任务受阻' })[row.taskState] ?? '查看原任务';
 }
@@ -163,6 +180,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     }
     function changes(row) {
         const patches = filePatches(row);
+        const code = adoptionBlocker(row);
         const conflicts = row.conflictFiles ?? row.conflicts.filter(item => !Object.hasOwn(blockers, item) && item !== 'INCOMPLETE_TEXT_DIFF');
         const incomplete = row.diffIssue || (!row.conflictFiles && row.conflicts.includes('INCOMPLETE_TEXT_DIFF')) || (row.changes.length > 0 && !row.diff);
         return [
@@ -170,8 +188,10 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             conflicts.map(file => h('p', { class: 'notice error' }, '冲突文件 · ', file)),
             row.conflicts.filter(item => Object.hasOwn(blockers, item) && !conflicts.includes(item))
                 .map(item => h('p', { class: 'notice error' }, blockers[item])),
-            row.adoptionBlocker && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(row.adoptionBlocker)
-                && h('p', { class: 'notice' }, blockers[row.adoptionBlocker] ?? '审查或范围检查已失效，请核对原任务。', ' ', row.adoptionBlocker),
+            Object.hasOwn(crossReviewLabels, code)
+                ? h('p', { class: 'notice' }, blockers[code], ' 当前不能采纳。关闭窗口可保留隔离修改，待审查后再处理。')
+                : code && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(code)
+                    && h('p', { class: 'notice' }, blockers[code] ?? '审查或范围检查已失效，请核对原任务。', ' ', code),
             h('h3', {}, row.changes.length ? '文件变化 · ' + row.changes.length : incomplete ? '清单不完整' : '没有文件变化'),
             h('div', { class: 'tree-files' }, row.changes.map(({ file, kind }) => {
                 const label = [h('span', { class: 'tree-kind', 'data-kind': kind }, kinds[kind] ?? '变化'), file];
@@ -187,7 +207,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
         if (row.stage === 'cleanup') return decided(row) ? decide('cleanup', '重试清理') : null;
         if (!row.canDiscard && !row.canAdopt) return null;
         return h('div', { class: 'tree-actions' },
-            row.canAdopt && !row.adoptionBlocker && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
+            row.canAdopt && !adoptionBlocker(row) && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
             row.canDiscard && decide('discard', '放弃隔离修改'),
             h('span', {}, '关闭可保留现场。放弃会移除隔离目录及其中的临时和忽略文件。'));
     }
@@ -203,6 +223,7 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             if (result?.taskId !== taskId || !['closed', 'cleanup'].includes(result.stage)) throw Error();
         } catch (error) {
             if (error.code === 'CONFIRMATION_CANCELLED') message = '已取消本次确认，未提交操作。';
+            else if (Object.hasOwn(crossReviewLabels, error.code)) message = crossReviewLabels[error.code] + '，本次未采纳。';
             else if (/^(WORKTREE_|CONFIRMATION_|GATEWAY_UPGRADE_REQUIRED|DISPATCH_NOT_ENABLED)/.test(error.code)) {
                 message = error.code === 'WORKTREE_STALE' ? '文件或审查状态已变化，旧确认已失效。请重新核对。'
                     : '操作未完成，请核对最新回执。' + (error.message || error.code);

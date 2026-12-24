@@ -240,6 +240,8 @@ export function stageHandoffs(plans:StagePlans,store:TaskStore,runsDir:string) {
   return new StageHandoffs(plans,{
     evidence:input => {
       queue.assertSource(input.planId,input.draftId,input.inputDigest,input.taskId);
+      if (store.worktrees.waitingCrossReview(input.taskId))
+        return refuse("STAGE_CROSS_REVIEW_REQUIRED","请先完成这份隔离修改的交叉审查，再交接成果。");
       return verifyStageSource(store,runsDir,input);
     },
     target:input => verifyStageVisibility(store,input),

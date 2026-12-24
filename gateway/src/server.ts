@@ -139,7 +139,8 @@ server.tool("workbuddy_prepare_worker", "Generate instructions for the selected 
 
 server.tool("workbuddy_prepare_worktree", "Opt in before sending a new task. Create one isolated detached Git worktree from committed HEAD. Local edits are not copied. Use the returned workspace and the same taskId for submission and checks. Does not choose a model or dispatch.", {
   taskId, source: z.string().min(1).describe("Absolute root of the original Git project"),
-}, ({ taskId, source }) => guard(async () => ({ ok: true, ...store.worktrees.prepare(taskId, source) })));
+  crossReview: z.boolean().optional().describe("Only by explicit choice on a new task. Holds adoption and stage delivery for independent cross-executor review. This preview cannot yet clear the hold. Does not start a reviewer."),
+}, ({ taskId, source, crossReview }) => guard(async () => ({ ok: true, ...store.worktrees.prepare(taskId, source, undefined, crossReview) })));
 
 server.tool("workbuddy_get_worktree", "Read the durable worktree path, stage and decision receipt after reconnect. Never dispatches or retries a write.", {
   taskId,

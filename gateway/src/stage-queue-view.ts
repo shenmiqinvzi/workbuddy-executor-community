@@ -12,6 +12,7 @@ const messages = {
   running:"原任务仍占用执行名额，请查看该任务。",
   needs_review:"执行报告待独立核对。",
   waiting_handoff:"请核对原任务并记录交接。",
+  waiting_cross_review:"实现已验收，隔离修改等待另一执行器独立审查。审查完成前不计入交付。",
   waiting_adoption:"后继阶段需要原项目中的已采纳成果。",
   completed:"已核对交接和独立验收依据。",
   blocked:"请核对原任务、停止证据或交接记录。",
@@ -102,6 +103,8 @@ export function stageQueueView(store:TaskStore,flow:StageHandoffs,plan:StagePlan
     const operationId = current?.intent.operationId ?? null;
     let status:QueueStatus;
     if (current && (current.open || current.status === "cancelled" || current.status === "blocked")) status = current.status;
+    else if (taskId && store.get(taskId)?.state === "accepted" && store.worktrees.waitingCrossReview(taskId))
+      status = "waiting_cross_review";
     else if (issue) status = issue === "STAGE_WAITING" ? "waiting_dependency" : "blocked";
     else if (current && !record) status = current.status;
     else if (!record) status = control.paused ? "paused" : "waiting_confirmation";

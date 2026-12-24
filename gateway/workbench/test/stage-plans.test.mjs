@@ -198,6 +198,16 @@ test('U9.1 read-only queue counts deliveries and highlights only the next stage 
     assert.deepEqual(requests,[]);
 });
 
+test('U10 pending cross review is neither a delivery nor an adoption request',async()=>{
+    const {plan,queue}=queued(['completed','completed','waiting_cross_review','waiting_dependency','waiting_dependency','waiting_dependency']);
+    const {panel,requests}=await open({saved:plan,desktop:false,getDetail:()=>Response.json({plan,queue})});
+    const summary=panel.querySelector('.stage-queue').textContent;
+    assert.match(summary,/已完成 2 \/ 6 · 待采纳 0/);
+    assert.doesNotMatch(summary,/下一步待确认/);
+    assert.equal(panel.querySelectorAll('.stage-queue-status')[2].textContent,'等待交叉审查');
+    assert.deepEqual(requests,[]);
+});
+
 test('U9.1 distinguishes queue state from prior handoffs and opens the exact original task with no dispatch',async()=>{
     const {plan,queue}=queued(['ready','running','needs_review','waiting_handoff','paused','reconcile']);
     const taskId='任务/x?#&2';

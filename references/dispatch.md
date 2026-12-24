@@ -13,6 +13,10 @@
 
 ## 用 Git Worktree 隔离一次修改
 
+交叉审查仍在开发。仅在用户明确选择质量模式且接受等待审查的前提下，才为全新的隔离任务在 `workbuddy_prepare_worktree` 额外传 `crossReview: true`。原任务不能切换模式。当前开发节点只提供采纳保护，尚不能签发审查通过结论。不要用此模式处理需要立即写回的任务。
+
+实现任务仍需独立验收。出现 `WORKTREE_CROSS_REVIEW_REQUIRED` 或 `waiting_cross_review` 时，保留隔离修改和原任务证据。未通过交叉审查的修改不能交接或写回。不要重复建树、绕过保护或自动放弃。审查需要另一执行器单独确认，开启保护不会自动派工。
+
 这是统一网关 MCP 的可选流程。直接派工沿用原流程。适合在有提交记录的本地 Git 项目中试做一次小型代码修改。需要已安装 Git，原项目根目录与隔离目录都应可写。
 
 1. 在派工前调用 `workbuddy_prepare_worktree`，传入新的任务编号和原项目绝对路径，例如 `{"taskId":"button-fix-01","source":"D:/projects/shop"}`。只有 `stage` 为 `open` 时才继续。记录返回的 `base` 和 `workspace`。新目录从当前提交检出，原目录中的未提交修改、未跟踪文件和本地依赖不会复制进去。

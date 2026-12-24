@@ -4,7 +4,7 @@ import { desktopTimeout } from '../dispatch.mjs';
 import { treeLabel, filePatches, worktreeDetailPath, mountWorktrees } from '../worktrees.mjs';
 import { installMiniDom } from './support/mini-dom.mjs';
 
-test('U5 conflicting, interrupted and occupied worktrees expose only the original decision or its cleanup', async () => {
+async function openTree(overrides = {}, writable = true) {
     const {body, document} = installMiniDom();
     const h = (tag, attrs, ...children) => {
         const node = document.createElement(tag);
@@ -21,9 +21,9 @@ test('U5 conflicting, interrupted and occupied worktrees expose only the origina
     const taskId = 'worktree-1', previewId = 'a'.repeat(64), writes = [];
     const row = { taskId, stage:'open', source:'C:/source', workspace:'C:/tree', taskState:'accepted', previewId,
         diff:'diff', changes:[{file:'src/value.txt',kind:'added'}], canAdopt:false, canDiscard:true,
-        conflicts:['src/value.txt'], adoptionBlocker:'WORKTREE_CONFLICT' };
+        conflicts:['src/value.txt'], adoptionBlocker:'WORKTREE_CONFLICT', ...overrides };
     const api = {kind:'live', read:async path => ({ok:true,value:path.endsWith(taskId) ? row : {items:[row]}})};
-    const trees = mountWorktrees({h,source:()=>api,attentionIds:()=>[],canWrite:()=>true,request:async (action,params)=>{
+    const trees = mountWorktrees({h,source:()=>api,attentionIds:()=>[],canWrite:()=>writable,request:async (action,params)=>{
         writes.push({action,params}); throw Error('lost reply');
     }});
     const tick = () => new Promise(resolve=>setImmediate(resolve));
@@ -31,9 +31,15 @@ test('U5 conflicting, interrupted and occupied worktrees expose only the origina
     const refresh = async () => { id('refresh').click(); await tick(); };
     const dialog = body.querySelector('dialog');
     dialog.showModal = () => {dialog.open = true;};
+    dialog.close = () => {dialog.open = false;dialog.dispatch('close');};
     trees.attachTask(pane,taskId);
     pane.querySelector('.tree-task').click();
     await tick();
+    return {dialog,id,row,writes,tick,refresh,taskId,previewId};
+}
+
+test('U5 conflicting, interrupted and occupied worktrees expose only the original decision or its cleanup', async () => {
+    const {dialog,id,row,writes,tick,refresh,taskId,previewId} = await openTree();
     assert.match(dialog.textContent, /隔离修改暂不能采纳.*不能强制覆盖.*src\/value.txt/);
     assert.equal(id('adopt'), null);
     Object.assign(row, {stage:'resolving',conflicts:[],adoptionBlocker:null,canAdopt:true});
@@ -63,6 +69,53 @@ test('U5 conflicting, interrupted and occupied worktrees expose only the origina
     await refresh();
     assert.equal(id('cleanup'),null);
     assert.match(dialog.textContent,/操作结果尚未确认/);
+});
+
+test('U10 waiting for independent cross-review retains the patch on close in desktop and read-only views', async () => {
+    for (const writable of [true,false]) {
+        const {dialog,id,writes} = await openTree({conflicts:[],crossReview:true,
+            adoptionBlocker:'WORKTREE_CROSS_REVIEW_REQUIRED'},writable);
+        assert.equal(dialog.querySelector('.tree-label').textContent,'已验收，等待交叉审查');
+        assert.match(dialog.textContent,/另一执行器.*独立.*只读交叉审查.*当前不能采纳.*关闭窗口可保留隔离修改.*src\/value.txt/);
+        assert.equal(id('adopt'),null);
+        assert.equal(Boolean(id('discard')),writable);
+        id('close').click();
+        assert.equal(dialog.open,false);
+        assert.deepEqual(writes,[]);
+    }
+});
+
+test('U10 distinguishes stale evidence and unresolved findings without granting adoption or masking a receipt', async () => {
+    const {dialog,id,row,writes,refresh,taskId,previewId} = await openTree({conflicts:[],adoptionBlocker:'WORKTREE_CROSS_REVIEW_STALE'});
+    assert.match(dialog.textContent,/交叉审查已失效.*当前补丁重新审查.*当前不能采纳/);
+    assert.equal(id('adopt'),null);
+    Object.assign(row,{canAdopt:true,adoptionBlocker:'WORKTREE_CROSS_REVIEW_BLOCKED'});
+    await refresh();
+    assert.match(dialog.textContent,/待裁决的意见.*尚未修复的阻断问题.*当前不能采纳/);
+    assert.equal(id('adopt'),null);
+    Object.assign(row,{stage:'closed',receipt:{taskId,previewId,decision:'discard',cleanupPending:false,
+        resolvedAt:'2026-12-23T08:00:00.000Z',files:['src/value.txt']}});
+    await refresh();
+    assert.match(dialog.textContent,/已放弃，已清理/);
+    assert.doesNotMatch(dialog.textContent,/交叉审查|关闭窗口可保留/);
+    assert.deepEqual(writes,[]);
+});
+
+test('U10 the optional cross-review flag leaves ordinary worktrees and other current blockers unchanged', async () => {
+    assert.equal(treeLabel({stage:'open',taskState:'accepted',crossReview:true}),'已验收，等待交叉审查');
+    const {dialog,id,row,writes,refresh} = await openTree({conflicts:[],adoptionBlocker:null,canAdopt:true});
+    assert.ok(id('adopt'));
+    assert.doesNotMatch(dialog.textContent,/交叉审查/);
+    Object.assign(row,{crossReview:true,canAdopt:false});
+    await refresh();
+    assert.match(dialog.textContent,/等待交叉审查/);
+    assert.equal(id('adopt'),null);
+    row.adoptionBlocker='WORKTREE_REVIEW_STALE';
+    await refresh();
+    assert.match(dialog.textContent,/文件或审查证据已变化/);
+    assert.doesNotMatch(dialog.textContent,/交叉审查/);
+    assert.equal(treeLabel({...row,taskState:'working'}),'执行中');
+    assert.deepEqual(writes,[]);
 });
 
 test('MCP dot identifiers survive browser URL normalization and remain distinct from literal escapes', () => {

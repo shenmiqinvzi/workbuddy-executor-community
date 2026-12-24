@@ -55,6 +55,8 @@ function textFor({ action, previewId }: Request, view: Detail): string {
   if (!hasPreview(view) || view.previewId !== previewId)
     refuse("WORKTREE_STALE", "文件、任务或决定已变化，请刷新预览。");
   const adopt = action === "adopt";
+  if (adopt && view.adoptionBlocker === "WORKTREE_CROSS_REVIEW_REQUIRED")
+    refuse(view.adoptionBlocker, "这份隔离修改仍在等待交叉审查。请保留原工作树，完成独立审查后再核对采纳。");
   if (adopt && (!view.canAdopt || !view.diff || view.diffIssue))
     refuse(view.adoptionBlocker ?? "WORKTREE_CONFLICT", "无法采纳，请核对冲突文件、完整差异和最新独立验收记录。");
   if (!view.canDiscard) refuse("WORKTREE_ACTIVE", "请先在原任务核对停止证据并完成验收或关闭。");

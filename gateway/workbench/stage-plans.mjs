@@ -7,6 +7,7 @@ const queueStatuses = {
     waiting_dependency:['等待前置阶段','neutral'], waiting_confirmation:['待确认','warning'],
     ready:['已就绪','active'], running:['执行中','active'], needs_review:['待验收','warning'],
     waiting_handoff:['待交接','warning'], waiting_adoption:['待采纳','warning'], completed:['已完成','positive'],
+    waiting_cross_review:['等待交叉审查','warning'],
     blocked:['已阻塞','negative'], cancelled:['已取消','neutral'], paused:['已暂停','warning'], reconcile:['待对账','warning']
 };
 const fieldLabels = {id:'编号', title:'计划名称', objective:'目标', workspace:'项目目录', expectedRevision:'计划版本',
