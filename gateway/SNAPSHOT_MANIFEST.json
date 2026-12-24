@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "ab09f46ad4da067f07fc39a40b55c5df3d07b97f947455657686e13bbd436e19",
-      "bytes": 53226
+      "sha256": "bddf5dd3cd2ed899a430c44f238711446d47f83ee4ffec729d60e2643e02b961",
+      "bytes": 54142
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -740,8 +740,8 @@
     },
     {
       "path": "src/check-comparison.ts",
-      "sha256": "42d7e4058d96ae12571b9247da7e23f76f4aec82724e1db5d9a42a2594fcb1c6",
-      "bytes": 10823
+      "sha256": "cd7ed0c1f9472841545624c441c3cec14732abce8d41f8f898088f6a429420f2",
+      "bytes": 12605
     },
     {
       "path": "src/check-copy.ts",
@@ -900,8 +900,8 @@
     },
     {
       "path": "src/delivery-export.ts",
-      "sha256": "7897e79c9309f9ddd1e72147e4154c32723b82f10dabf2797c69418a5fd4596a",
-      "bytes": 29703
+      "sha256": "d9085e9933fb9e8e934a5e97e92356eb4193eed19f177de837f18a39ad1f21b8",
+      "bytes": 32925
     },
     {
       "path": "src/deployment-acceptance.ts",
@@ -1385,13 +1385,18 @@
     },
     {
       "path": "src/scenario-evidence.ts",
-      "sha256": "7bef3ac6a041cde1515bdac2a4069453e2853aebf054fdd15dd78ae5eeaccde6",
-      "bytes": 4323
+      "sha256": "2558b53dfc1ac85a16170ffe7410ad8efe5e87fa35754357145ab0a5614ecb17",
+      "bytes": 5140
     },
     {
       "path": "src/scenario-files.ts",
-      "sha256": "a8c518aedecc45a312bf04367df459ab4d9faf68f327490349c17baf739d1139",
-      "bytes": 9180
+      "sha256": "082126f68ff273cc1557723ab8e6c095c0961724a8e2fa9147345fbc40fc6663",
+      "bytes": 10501
+    },
+    {
+      "path": "src/scenario-observations.ts",
+      "sha256": "4ca0677bb7bfdbc6fb610e42f9cf1b57ccdfe151271e65e9ff6b9968be59cae4",
+      "bytes": 3914
     },
     {
       "path": "src/schema-report.ts",
@@ -1520,8 +1525,8 @@
     },
     {
       "path": "src/task-reviews.ts",
-      "sha256": "8b6e67c6a190cefa6ac6518cf78fdb29100292b59ceeb81b1aebfc6374c61278",
-      "bytes": 43065
+      "sha256": "dc5f735d0811fe78c2fb02d3387655f76d8bf3fda3fea3829e1e5bebdfdf83b5",
+      "bytes": 43120
     },
     {
       "path": "src/task-store.ts",
@@ -1560,8 +1565,8 @@
     },
     {
       "path": "src/task-worktrees.ts",
-      "sha256": "fa677e935a367de322bcaa0cb3f3aeebb4817729f0424840f1b56b3244d7ab4e",
-      "bytes": 38916
+      "sha256": "2aac154c087663eb0c7f672fa8f724dab59fce0573fc1c6a136a85b698dfa827",
+      "bytes": 38920
     },
     {
       "path": "src/token-store.ts",
@@ -1900,8 +1905,8 @@
     },
     {
       "path": "test/delivery-scenarios.test.ts",
-      "sha256": "a612793ce468dee0f856fb6b5cde01c040e4367fc3e48b98c0aa44d16c37c8c8",
-      "bytes": 9765
+      "sha256": "b40ecc0d77463277a1c885730991aadf6a9f0fa4eadd81eea4d5b76f5b6d5cd5",
+      "bytes": 15809
     },
     {
       "path": "test/deployment.test.ts",
@@ -2504,6 +2509,11 @@
       "bytes": 11109
     },
     {
+      "path": "test/scenario-classification.test.ts",
+      "sha256": "279a919960d5cb95bc9d58d2c6a80550da9460bccdd5fa33393ae9ba5af2062f",
+      "bytes": 5741
+    },
+    {
       "path": "test/scenario-evidence.test.ts",
       "sha256": "f627b7b56e78d3d964a8bc749a4838ffaa677a4f63a67996d21d6b707d5db4cd",
       "bytes": 6575
@@ -2512,6 +2522,11 @@
       "path": "test/scenario-files.test.ts",
       "sha256": "17c07920b37070aa3dc17b6033c987aecc5d75cd6c6f5a4aa561d37553852e01",
       "bytes": 8490
+    },
+    {
+      "path": "test/scenario-observations.test.ts",
+      "sha256": "23633562023e102a226f945609d6d742b2d7ab9be5862efa13b169571362b0ef",
+      "bytes": 8365
     },
     {
       "path": "test/skill-copies.test.ts",
@@ -3035,13 +3050,13 @@
     },
     {
       "path": "workbench/scenarios.css",
-      "sha256": "bc6a27a0771c83247859720522be2982e8a1504f2c17cc51e7abe0b9368c39df",
-      "bytes": 2741
+      "sha256": "2ec565dd9fa3d8eefcb8b5453a3159fc2a29c3841d1344e2d4098cc633233d85",
+      "bytes": 4126
     },
     {
       "path": "workbench/scenarios.mjs",
-      "sha256": "505800e91cea9d4fbdf277889fad947091231693f03fc0e756207e788abb80c7",
-      "bytes": 11787
+      "sha256": "3ec56d9a138b22442b018c9f4928394225a9171ee308962b772cc9d0ab7c0516",
+      "bytes": 19334
     },
     {
       "path": "workbench/stage-plans.mjs",
@@ -3215,8 +3230,8 @@
     },
     {
       "path": "workbench/test/scenarios.test.mjs",
-      "sha256": "3199559ebc1ffdf796d8e7ba2fc47070d25ecda8fd4b6143676e061dcd9b10e4",
-      "bytes": 8392
+      "sha256": "3c173296d72e638000867cc7c0f5e7d9d7f35b52867b33d5511ba4225b87383f",
+      "bytes": 17773
     },
     {
       "path": "workbench/test/stage-plans.test.mjs",

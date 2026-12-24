@@ -79,9 +79,9 @@ function highlight(canvas, images, { viewport: { width, height }, masks }) {
     return area + count + ' 个像素变化。左上角 (' + left + ', ' + top + ')，范围 ' + w + ' × ' + h + ' 像素。';
 }
 
-function pictures(h, taskId, check, pair) {
+function pictures(h, taskId, check, pair, timeouts) {
     const [before, after] = pair;
-    const reason = comparable(check, before, after);
+    const reason = timeouts ? '截图采集超时。' : comparable(check, before, after);
     const note = h('p', { class: 'scenario-result', role: 'status' }, reason ? reason + '仅查看已有截图。' : '正在读取两张截图…');
     const controls = h('div', { class: 'scenario-controls', role: 'group', 'aria-label': '截图显示方式' });
     const canvas = h('canvas', { role: 'img', hidden: true });
@@ -130,7 +130,7 @@ function pictures(h, taskId, check, pair) {
         const scenario = pair[index];
         const figure = h('figure', {}, h('figcaption', {}, label[stage]));
         if (!hash(scenario?.imageId)) {
-            figure.append(h('p', {}, '缺少可核实的截图。'));
+            figure.append(h('p', {}, timeouts?.[index] ? '采集异常 · 截图超时' : '缺少可核实的截图。'));
             return figure;
         }
         const image = images[index] = h('img', {
@@ -152,10 +152,12 @@ function pictures(h, taskId, check, pair) {
     return h('div', { class: 'scenario-images' }, controls, note, grid, canvas);
 }
 
-function scene(h, taskId, check, pair) {
+function scene(h, taskId, check, pair, timeouts) {
     const title = pair[1]?.title || pair[0]?.title || '未命名场景';
     const evidence = h('div', { class: 'scenario-body' });
     const badge = (stage, index) => {
+        if (timeouts?.[index]) return h('span', { class: 'scenario-state', 'data-status': 'checker_error' },
+            label[stage] + '采集异常');
         const status = pair[index]?.status;
         return h('span', { class: 'scenario-state', 'data-status': validStatus(status) ? status : 'unknown' },
             label[stage] + (status === 'passed' ? '通过' : status === 'failed' ? '失败' : '缺失'));
@@ -173,23 +175,128 @@ function scene(h, taskId, check, pair) {
         // Closing releases large pixel buffers. Reopening reads the current
         // evidence again so a stale or removed file cannot reuse a verdict.
         evidence.replaceChildren();
-        if (detail.open) evidence.append(...stages.map(assertion).filter(Boolean), pictures(h, taskId, check, pair));
+        if (detail.open) evidence.append(...stages.map(assertion).filter(Boolean), pictures(h, taskId, check, pair, timeouts));
     } }, h('summary', {}, h('strong', {}, title), stages.map(badge)), evidence);
     return detail;
 }
 
+const stepKinds = { api: '接口断言', capture: '页面截图', schema: '测试库结构' };
+const httpCode = value => Number.isInteger(value) && value >= 100 && value <= 599;
+const nullable = column => column.nullable ? '可空' : '不可空';
+const definition = column => column.type + ' · ' + nullable(column);
+
+function named(items, valid) {
+    return Array.isArray(items) && items.length > 0 &&
+        items.every(item => text(item?.name) && /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(item.name) && valid(item)) &&
+        new Set(items.map(item => item.name.toLowerCase())).size === items.length;
+}
+
+function validObservation(item, status) {
+    if (!text(item?.id) || !text(item.title) || !text(item.assertion) || !text(item.caseId) ||
+        !positive(item.step) || !validStatus(item.status)) return false;
+    if (item.kind === 'capture') return status === 'checker_error' && item.reason === 'timeout' && item.status === 'failed';
+    if (!validStatus(status)) return false;
+    if (item.kind === 'api') return ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(item.method) &&
+        httpCode(item.expected) && httpCode(item.actual) && (item.status === 'failed' || item.actual === item.expected);
+    return item.kind === 'schema' && named(item.tables, table => named(table.columns,
+        column => text(column.type) && /^[a-zA-Z]+$/.test(column.type) && typeof column.nullable === 'boolean'));
+}
+
+// Compare structure by name, regardless of export order. Never project rows, defaults or SQL.
+function schemaChanges(h, before, after) {
+    const changes = [];
+    const add = (kind, title, name, detail) => changes.push(
+        h('li', { class: 'scenario-schema-change', 'data-change': kind },
+            h('strong', {}, title), ' ', h('code', {}, name), detail ? ' · ' + detail : null));
+    const byName = items => new Map(items.map(item => [item.name, item]));
+    const previous = byName(before.tables), current = byName(after.tables);
+    for (const [name, table] of previous) {
+        const next = current.get(name);
+        if (!next) { add('remove', '删除表', name); continue; }
+        const left = byName(table.columns), right = byName(next.columns);
+        for (const [key, a] of left) {
+            const b = right.get(key);
+            const field = name + '.' + key;
+            if (!b) { add('remove', '删除字段', field, definition(a)); continue; }
+            if (a.type !== b.type) add('type', '类型变化', field, a.type + ' → ' + b.type);
+            if (a.nullable !== b.nullable) add('nullable', '可空性变化', field, nullable(a) + ' → ' + nullable(b));
+        }
+        for (const [key, b] of right) if (!left.has(key)) add('add', '新增字段', name + '.' + key, definition(b));
+    }
+    for (const name of current.keys()) if (!previous.has(name)) add('add', '新增表', name);
+    return h('div', { class: 'scenario-change', 'data-kind': 'schema' },
+        changes.length ? [h('strong', {}, '结构变化 · ' + changes.length + ' 处'), h('ul', {}, changes)] : '表和字段结构未变化。');
+}
+
+function observationStage(h, stage, item) {
+    if (!item) return null;
+    const capture = item.kind === 'capture';
+    const kind = capture ? 'checker_error' : item.status;
+    const verdict = capture ? '采集异常 · 截图超时' : kind === 'passed' ? '通过' :
+        item.kind === 'api' ? '业务失败' : '结构断言失败';
+    let detail;
+    if (item.kind === 'api') detail = h('div', {}, item.method + ' · 预期 ' + item.expected + ' · 实际 ' + item.actual);
+    if (item.kind === 'schema') {
+        const columns = item.tables.reduce((total, table) => total + table.columns.length, 0);
+        detail = h('details', { class: 'scenario-schema' },
+            h('summary', {}, item.tables.length + ' 张表 · ' + columns + ' 个字段'),
+            item.tables.map(table => h('div', {}, h('strong', {}, table.name),
+                table.columns.map(column => h('div', {}, h('code', {}, column.name), ' · ', definition(column))))));
+    }
+    return h('div', { class: 'scenario-stage', 'data-stage': stage, 'data-status': kind },
+        h('strong', {}, label[stage] + ' · ' + verdict), detail,
+        h('code', { class: 'scenario-step-assertion' }, item.assertion));
+}
+
+function observation(h, check, pair, screenshot) {
+    const [a, b] = pair, item = b || a;
+    let change;
+    if (item.kind !== 'capture') {
+        const same = check.comparable === true && !check.reason && a && b && a.kind === b.kind &&
+            a.caseId === b.caseId && a.assertion === b.assertion && a.step === b.step &&
+            a.dataVersion === b.dataVersion;
+        if (same && item.kind === 'schema') change = schemaChanges(h, a, b);
+        else if (same && a.method === b.method && a.expected === b.expected)
+            change = h('div', { class: 'scenario-change', 'data-kind': 'api' },
+                '接口状态码 ' + a.actual + ' → ' + b.actual);
+        else change = h('p', { class: 'scenario-warning' }, '步骤记录不全或条件不同，仅查看各阶段结果。');
+    }
+    return h('section', { class: 'scenario-step', 'data-kind': item.kind, 'data-step': item.step },
+        h('h5', {}, '步骤 ' + item.step + ' · ' + item.title, h('small', {}, stepKinds[item.kind])),
+        h('div', { class: 'scenario-stages' }, stages.map((stage, i) => observationStage(h, stage, pair[i]))),
+        change, screenshot);
+}
+
 function checkSection(h, evidence, check) {
     const warnings = new Set();
-    const pairs = new Map();
-    if (check.reason) warnings.add(check.reason);
+    const pairs = new Map(), steps = new Map();
+    if (check.reason || check.comparable !== true || check.before?.dataVersion !== check.after?.dataVersion)
+        warnings.add('检查条件不同或采集未完成，仅查看各阶段记录。');
     for (const [index, stage] of stages.entries()) {
         const source = check[stage];
+        const observations = source?.observations === undefined ? [] : source.observations;
+        const error = source?.status === 'checker_error';
         if (!source || source.stage !== stage || source.attemptId !== (index ? evidence.attemptId : null) ||
-            !validStatus(source.status) || !Array.isArray(source.scenarios) || !source.scenarios.length) {
-            warnings.add(label[stage] + '采集记录缺失、失效或轮次不符。' + (source?.reason || ''));
+            (!validStatus(source.status) && !error) || !Array.isArray(source.scenarios) || !Array.isArray(observations) ||
+            (!observations.length && (!source.scenarios.length || error))) {
+            warnings.add(label[stage] + '采集记录缺失、失效或轮次不符。');
             continue;
         }
-        if (source.reason) warnings.add(label[stage] + ' · ' + source.reason);
+        if (error || source.reason) warnings.add(label[stage] + '采集异常，无法比较。');
+        const ids = new Set(), numbers = new Set();
+        for (const item of observations) {
+            if (!validObservation(item, source.status) || ids.has(item.id.toLowerCase()) || numbers.has(item.step)) {
+                warnings.add(label[stage] + '步骤记录无效或重复。');
+                continue;
+            }
+            ids.add(item.id.toLowerCase());
+            numbers.add(item.step);
+            const key = JSON.stringify([item.id, item.kind, item.step]);
+            const pair = steps.get(key) ?? [null, null];
+            pair[index] = item;
+            steps.set(key, pair);
+        }
+        if (error) continue;
         for (const item of source.scenarios) {
             if (!text(item?.id)) { warnings.add('场景编号缺失。'); continue; }
             const pair = pairs.get(item.id) ?? [null, null];
@@ -199,8 +306,19 @@ function checkSection(h, evidence, check) {
         }
     }
     const allowed = warnings.size ? { comparable: false } : check;
+    const stepNumber = pair => (pair[1] || pair[0]).step;
+    const observations = [...steps.values()].sort((a, b) => stepNumber(a) - stepNumber(b)).map(pair => {
+        const item = pair[1] || pair[0];
+        let screenshot;
+        if (item.kind === 'capture' && pairs.has(item.id)) {
+            screenshot = scene(h, evidence.taskId, allowed, pairs.get(item.id), pair);
+            pairs.delete(item.id);
+        }
+        return observation(h, allowed, pair, screenshot);
+    });
     return h('section', { class: 'scenario-check' }, h('h4', {}, '检查项 · ', check.checkId),
         [...warnings].map(reason => h('p', { class: 'scenario-warning' }, reason)),
+        observations,
         [...pairs.values()].map(pair => scene(h, evidence.taskId, allowed, pair)));
 }
 
@@ -210,11 +328,14 @@ export function renderScenarios(h, detail) {
     const current = text(evidence.taskId) && !/[\ud800-\udfff]/u.test(evidence.taskId) &&
         detail.taskId === evidence.taskId && text(evidence.attemptId) &&
         (!detail.view || detail.view.attempt?.id === evidence.attemptId);
-    return h('section', { class: 'section scenario-evidence', 'aria-label': '页面场景对照' },
-        h('div', { class: 'section-title' }, h('h3', {}, '页面场景对照'), h('small', {}, '只读')),
+    const hasSteps = evidence.checks.some(check => stages.some(stage => check?.[stage]?.observations?.length));
+    const title = hasSteps ? '场景与步骤对照' : '页面场景对照';
+    return h('section', { class: 'section scenario-evidence', 'aria-label': title },
+        h('div', { class: 'section-title' }, h('h3', {}, title), h('small', {}, '只读')),
         current ? [
-            h('p', { class: 'muted' }, '展开场景，查看前后断言与截图。仅在采集条件一致时比较像素。'),
+            h('p', { class: 'muted' }, hasSteps ? '按步骤核对断言与采集结果。仅在检查条件一致时对照变化。'
+                : '展开场景，查看前后断言与截图。仅在采集条件一致时比较像素。'),
             evidence.checks.map(check => check && text(check.checkId) ? checkSection(h, evidence, check)
-                : h('p', { class: 'scenario-warning' }, '检查编号缺失，无法核对截图。')),
+                : h('p', { class: 'scenario-warning' }, '检查编号缺失，无法核对场景。')),
         ] : h('p', { class: 'scenario-warning' }, '任务或轮次与当前记录不符，请刷新后核对。'));
 }

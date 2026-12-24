@@ -8,6 +8,36 @@
 .scenario-evidence p { margin: 6px 0 10px }
 .scenario-check h4 { margin: 16px 0 8px; font-size: 14px }
 .scenario-warning { color: var(--warning) }
+.scenario-step {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.scenario-step h5 {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.scenario-step h5 small, .scenario-step-assertion { font-size: 12px; font-weight: 400; color: var(--muted) }
+.scenario-stages { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(174px, 100%), 1fr)) }
+.scenario-stage { min-width: 0 }
+.scenario-stage[data-status=checker_error] > strong, .scenario-state[data-status=checker_error] { color: var(--warning) }
+.scenario-stage[data-status=failed] > strong { color: var(--negative) }
+.scenario-stage[data-status=passed] > strong { color: var(--positive) }
+.scenario-step code { white-space: normal; overflow-wrap: anywhere }
+.scenario-step-assertion { display: block }
+.scenario-schema summary { cursor: pointer; padding-block: 4px }
+.scenario-schema > div { margin: 4px 0 6px }
+.scenario-change, .scenario-step .scenario-card { margin-top: 10px }
+.scenario-change { border-top: 1px solid var(--border); padding-top: 8px; font-variant-numeric: tabular-nums }
+.scenario-change ul { margin: 4px 0 0; padding-inline-start: 18px }
+.scenario-schema-change + .scenario-schema-change { margin-top: 4px }
 .scenario-card {
   border: 1px solid var(--border);
   border-radius: 9px;

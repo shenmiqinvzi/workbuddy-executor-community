@@ -76,10 +76,11 @@ test("U12 screenshot export links stages with hashes and never forwards image ha
   const { scenarioIndex: index, reviews } = document.evidence;
   assert(index);
   assert.equal(index.status, "available");
-  assert.deepEqual(index.entries.map(r => [r.kind, r.stage, r.status, r.bytes]), [
+  assert.deepEqual(index.entries.map(r => r.kind === "screenshot" && [r.kind, r.stage, r.status, r.bytes]), [
     ["screenshot", "before", "passed", 1200], ["screenshot", "after", "failed", 1500],
   ]);
   const before = index.entries[0]!, after = index.entries[1]!;
+  assert(before.kind === "screenshot" && after.kind === "screenshot");
   assert.equal(before.scenarioHash, after.scenarioHash);
   assert.equal(before.checkHash, after.checkHash);
   assert.notEqual(before.imageHash, after.imageHash);
@@ -159,4 +160,112 @@ test("U12 a missing or invalid stage is never shown as passed and stale previews
   assert(!saved.ok);
   assert.equal(saved.code, "export_stale");
   assert.deepEqual(fs.readdirSync(directory), []);
+});
+
+function observation(kind: string, step: number, status: string) {
+  return {
+    id: "private-" + kind + "-" + step, kind, step, status, observationId: sha(kind + step + status),
+    title: script, assertion: "sensitive assertion", caseId: "business-value",
+    ...(kind === "capture" ? { reason: "timeout" }
+      : kind === "api" ? { method: "PATCH", expected: 204, actual: status === "passed" ? 204 : 503 }
+        : { tables: [{ name: "private_users", columns: ["private_balance"] }] }),
+    get response(): never { throw Error("unexpected field access"); },
+  };
+}
+
+function withObservations() {
+  const { store, evidence, check, build } = fixture();
+  const before = { ...check.before, observations: [observation("api", 1, "passed"), observation("schema", 9999, "passed")] };
+  const after = { ...check.after, observations: [observation("api", 1, "failed"), observation("schema", 9999, "failed")] };
+  before.scenarios = [];
+  after.scenarios = [];
+  store.reviews.scenarioEvidence = () => ({ ...evidence, checks: [{ ...check, before, after }] });
+  return { before, after, check, build };
+}
+
+test("U12.2 API and schema steps work without screenshots and only publish hashes and outcomes", () => {
+  const { before, after, build } = withObservations();
+  const { bytes, digest, document } = build();
+  privateFieldsAbsent(bytes);
+  for (const value of ["PATCH", "private_users", "private_balance", "private-api", "private-schema",
+    ...before.observations.concat(after.observations).map(item => item.observationId)])
+    assert(!bytes.includes(value), value);
+  const index = document.evidence.scenarioIndex!;
+  assert.equal(index.status, "available");
+  assert.deepEqual(index.entries.map(row => row.kind !== "screenshot" && [row.kind, row.step, row.stage, row.status]), [
+    ["api", 1, "before", "passed"], ["schema", 9999, "before", "passed"],
+    ["api", 1, "after", "failed"], ["schema", 9999, "after", "failed"],
+  ]);
+  const first = index.entries[0]!, last = index.entries[2]!;
+  assert(first.kind === "api" && last.kind === "api");
+  assert.equal(first.scenarioHash, last.scenarioHash);
+  assert.notEqual(first.observationHash, last.observationHash);
+  assert.deepEqual(Object.keys(first).sort(),
+    ["checkHash", "kind", "observationHash", "scenarioHash", "stage", "stageStatus", "status", "step"]);
+  for (const field of ["expected", "actual", "reason", "method", "response", "tables", "title", "imageHash", "bytes", "observationId"]) {
+    assert.equal(findUnlistedExportKey({ scenarioIndex: { ...index, entries: [{ ...first, [field]: script }] } }), field);
+  }
+  for (const field of ["kind", "stage", "stageStatus", "status", "scenarioHash", "observationHash", "step"]) {
+    assert.equal(findUnlistedExportKey({ scenarioIndex: { ...index, entries: [{ ...first, [field]: script }] } }), field);
+  }
+  after.observations[1]!.observationId = sha("replacement");
+  assert.notEqual(build().digest, digest);
+});
+
+test("U12.2 checker errors export failed capture timeouts only and link the next successful screenshot", () => {
+  const { before, after, check, build } = withObservations();
+  before.status = "checker_error";
+  const capture = observation("capture", 7, "failed");
+  assert("reason" in capture);
+  capture.id = "customer-123";
+  before.observations.push(capture);
+  after.scenarios = check.after.scenarios;
+  after.scenarios[0]!.status = "passed";
+  const { document, bytes } = build();
+  privateFieldsAbsent(bytes);
+  assert(!bytes.includes(capture.observationId));
+  const index = document.evidence.scenarioIndex!;
+  assert.equal(index.status, "available");
+  assert.deepEqual(index.entries.map(row => [row.kind, row.stageStatus, row.status]), [
+    ["capture", "checker_error", "failed"], ["screenshot", "failed", "passed"],
+    ["api", "failed", "failed"], ["schema", "failed", "failed"],
+  ]);
+  const failed = index.entries[0]!, recovered = index.entries[1]!;
+  assert(failed.kind === "capture" && recovered.kind === "screenshot");
+  assert.equal(failed.step, 7);
+  assert.equal(failed.scenarioHash, recovered.scenarioHash);
+  for (const field of ["reason", "imageHash", "bytes"]) assert(!Object.hasOwn(failed, field));
+  for (const field of ["step", "observationHash"]) {
+    assert.equal(findUnlistedExportKey({ scenarioIndex: { ...index, entries: [{ ...recovered, [field]: 1 }] } }), field);
+  }
+  capture.status = "passed";
+  assert.equal(build().document.evidence.scenarioIndex?.status, "unavailable");
+  capture.status = "failed";
+  capture.reason = script;
+  assert.equal(build().document.evidence.scenarioIndex?.status, "unavailable");
+  capture.reason = "timeout";
+  before.status = "failed";
+  assert.equal(build().document.evidence.scenarioIndex?.status, "unavailable");
+});
+
+test("U12.2 refuses forged observation identities, invalid steps, duplicate ids and oversized batches", () => {
+  for (const change of [
+    { id: "../unsafe" }, { id: "PRIVATE-SCHEMA-9999" }, { kind: script }, { status: script },
+    { observationId: token }, { observationId: "F".repeat(64) }, { step: 0 }, { step: 10000 }, { step: 0.5 },
+  ]) {
+    const { before, build } = withObservations();
+    Object.assign(before.observations[0]!, change);
+    const { document, bytes } = build();
+    privateFieldsAbsent(bytes);
+    assert.deepEqual(document.evidence.scenarioIndex, { status: "unavailable", entries: [] });
+  }
+  const { after, check, build } = withObservations();
+  after.scenarios = check.after.scenarios;
+  after.observations[0]!.id = after.scenarios[0]!.id;
+  assert.equal(build().document.evidence.scenarioIndex?.status, "unavailable");
+  after.scenarios = [];
+  after.observations = Array.from({ length: 64 }, (_, i) => observation("api", i + 1, "failed"));
+  assert.equal(build().document.evidence.scenarioIndex?.status, "available");
+  after.observations.push(observation("api", 65, "failed"));
+  assert.deepEqual(build().document.evidence.scenarioIndex, { status: "unavailable", entries: [] });
 });

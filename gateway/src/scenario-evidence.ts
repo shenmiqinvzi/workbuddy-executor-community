@@ -16,7 +16,12 @@ function stageView(value: CheckStage | null, current: string) {
   const scenarios = !value.evidenceInvalid && value.screens && ["passed","failed"].includes(status)
     ? value.screens.bundle.scenarios.map(({png,sha256,...meta}) =>
         ({...meta,imageId:imageKey(value,current,meta.id,sha256)})) : [];
-  return {stage,attemptId,checkedAt,status,reason,scenarios};
+  const observations = !value.evidenceInvalid && value.observations
+    ? value.observations.bundle.observations
+      .filter(item => status === "passed" || status === "failed" || (status === "checker_error" && item.kind === "capture"))
+      .map(item => ({...item,observationId:operationDigest(
+        ["observation/1",value.taskId,value.checkId,value.stage,current,value.id,item])})) : [];
+  return {stage,attemptId,checkedAt,status,reason,scenarios,observations};
 }
 
 function pair(db: DatabaseSync, scope: Scope, checkId: string) {
@@ -31,7 +36,7 @@ function pair(db: DatabaseSync, scope: Scope, checkId: string) {
 export function scenarioIndex(db: DatabaseSync, scope: Scope) {
   const checks = scope.checkIds.flatMap(checkId => {
     const {before,after} = pair(db,scope,checkId);
-    if (!before?.screens && !before?.screenIssue && !after?.screens && !after?.screenIssue) return [];
+    if (![before,after].some(s => s?.screens || s?.observations || s?.screenIssue)) return [];
     const {comparable,reason} = compareChecks(before,after);
     return [{checkId,before:stageView(before,scope.attemptId),after:stageView(after,scope.attemptId),comparable,reason}];
   });
@@ -39,7 +44,7 @@ export function scenarioIndex(db: DatabaseSync, scope: Scope) {
 }
 
 // Resolve through the active check, not a path or stage supplied by a browser.
-// A new attempt, rerun or replacement of either image invalidates the old URL.
+// An image belongs to the attempt and to the stage where it was collected.
 export function scenarioImage(db: DatabaseSync, scope: Scope, imageId: string) {
   if (!/^[0-9a-f]{64}$/.test(imageId)) return;
   for (const checkId of scope.checkIds) {
@@ -55,13 +60,20 @@ export function scenarioImage(db: DatabaseSync, scope: Scope, imageId: string) {
 
 // Keep references to the exact evidence used in the independent review. The
 // ordinary hash check still covers the command, inputs and supervisor output.
-export function screenHashes(db: DatabaseSync, taskId: string, attemptId: string, checkId: string, workspace: string) {
+export function scenarioHashes(db: DatabaseSync, taskId: string, attemptId: string, checkId: string, workspace: string) {
   const {before,after} = pair(db,{taskId,attemptId,workspace,checkIds:[checkId]},checkId);
   const values: Record<string,string> = {};
   for (const stage of [before,after]) {
-    if (!stage?.screens) continue;
-    if (stage.evidenceInvalid || !stage.fingerprint || !["passed","failed"].includes(stage.status))
+    if (!stage || (!stage.screens && !stage.observations)) continue;
+    const timedOut = stage === before && stage.status === "checker_error" &&
+      stage.observations?.bundle.observations.some(item => item.kind === "capture");
+    if (stage.evidenceInvalid || !stage.fingerprint || (!timedOut && !["passed","failed"].includes(stage.status)))
       throw Error("The scenario evidence is stale.");
+    if (stage.observations) {
+      const {record,bundle} = stage.observations;
+      values[path.join(record + ".scenarios","observations.json")] = bundle.sha256;
+    }
+    if (!stage.screens) continue;
     const {record,bundle} = stage.screens;
     const root = record + ".scenarios";
     values[path.join(root,"scenarios.json")] = bundle.sha256;
@@ -72,10 +84,10 @@ export function screenHashes(db: DatabaseSync, taskId: string, attemptId: string
   return values;
 }
 
-export function screensCurrent(db: DatabaseSync, taskId: string, attemptId: string, workspace: string,
+export function scenariosCurrent(db: DatabaseSync, taskId: string, attemptId: string, workspace: string,
     checks: Array<{checkId:string; kind:string; fileHashes:Record<string,string>}>) {
   try {
     return checks.every(check => check.kind !== "command" || !check.fileHashes.$scenarios ||
-      screenHashes(db,taskId,attemptId,check.checkId,workspace).$scenarios === check.fileHashes.$scenarios);
+      scenarioHashes(db,taskId,attemptId,check.checkId,workspace).$scenarios === check.fileHashes.$scenarios);
   } catch { return false; }
 }

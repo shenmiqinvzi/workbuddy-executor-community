@@ -32,28 +32,58 @@ export interface ExportStatistics {
 
 export const DELIVERY_EXPORT_SCHEMA = "workbuddy-executor/delivery-export-1";
 
-// The local evidence reader owns the PNG and validates its content. Never
-// follow a path or copy a local image handle into a shareable document.
+// The local evidence reader owns the PNG, responses and schema. Only use
+// its validated identifiers and outcomes, never the underlying material.
 interface ScenarioStage {
   stage: string;
   attemptId: string | null;
   status: string;
   scenarios: ReadonlyArray<{ id: string; status: string; imageId: string; bytes: number }>;
+  observations?: ReadonlyArray<{
+    id: string; status: string; kind: string; step: number; observationId: string; reason?: string;
+  }>;
 }
 interface ScenarioEvidence {
   taskId: string;
   attemptId: string;
   checks: ReadonlyArray<{ checkId: string; before: ScenarioStage | null; after: ScenarioStage | null }>;
 }
+type Outcome = "passed" | "failed";
+type ExportScenarioRow = {
+  stage: "before" | "after"; checkHash: string; scenarioHash: string; status: Outcome;
+} & (
+  | { kind: "screenshot"; stageStatus: Outcome; imageHash: string; bytes: number }
+  | { kind: "api" | "schema"; stageStatus: Outcome; observationHash: string; step: number }
+  | { kind: "capture"; stageStatus: "checker_error"; status: "failed"; observationHash: string; step: number }
+);
 interface ExportScenarioIndex {
   status: "available" | "partial" | "unavailable";
-  entries: Array<{
-    kind: "screenshot"; stage: "before" | "after"; stageStatus: "passed" | "failed";
-    checkHash: string; scenarioHash: string; imageHash: string; status: "passed" | "failed"; bytes: number;
-  }>;
+  entries: ExportScenarioRow[];
 }
-const imageFields = new Set(["stage", "stageStatus", "checkHash", "scenarioHash", "imageHash", "bytes"]);
-const scenarioKeys = new Set(["kind", "status", ...imageFields]);
+const scenarioFields = new Set(["stage", "stageStatus", "checkHash", "scenarioHash", "imageHash", "bytes", "observationHash", "step"]);
+const commonFields = ["kind", "status", "stage", "stageStatus", "checkHash", "scenarioHash"];
+const imageKeys = new Set([...commonFields, "imageHash", "bytes"]);
+const observationKeys = new Set([...commonFields, "observationHash", "step"]);
+const isDigest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+const isOutcome = (v: unknown): v is Outcome => v === "passed" || v === "failed";
+const isStep = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 9999;
+const isImageSize = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 4 * 1024 * 1024;
+
+function invalidScenarioField(row: Record<string, unknown>): string | null {
+  const { kind, stage, stageStatus, status } = row;
+  if (kind !== "screenshot" && kind !== "api" && kind !== "schema" && kind !== "capture") return "kind";
+  const allowed = kind === "screenshot" ? imageKeys : observationKeys;
+  for (const field of Object.keys(row)) if (!allowed.has(field)) return field;
+  for (const field of allowed) if (!Object.hasOwn(row, field)) return field;
+  if (stage !== "before" && stage !== "after") return "stage";
+  if (kind === "capture" ? stageStatus !== "checker_error" : !isOutcome(stageStatus)) return "stageStatus";
+  if (!isOutcome(status) || (kind === "capture" && status !== "failed")) return "status";
+  for (const key of ["checkHash", "scenarioHash", kind === "screenshot" ? "imageHash" : "observationHash"])
+    if (!isDigest(row[key])) return key;
+  if (kind === "screenshot" && !isImageSize(row.bytes)) return "bytes";
+  if (kind !== "screenshot" && !isStep(row.step)) return "step";
+  return null;
+}
 
 export const DELIVERY_EXPORT_LIMITS = {
   bytes: 4 * 1024 * 1024,
@@ -83,7 +113,7 @@ export const EXPORT_KEY_WHITELIST: ReadonlySet<string> = new Set([
   "claims", "savings", "superiority", "redactions", "count", "fields",
   "tasksRead", "tasksIncluded", "tasksExcludedOutsideWindow", "tasksWithoutEvents", "tasksIncomplete",
   "eventsRead", "tasksTruncated", "eventsTruncated",
-  "scenarioIndex", "entries", ...scenarioKeys,
+  "scenarioIndex", "entries", ...scenarioFields,
 ]);
 
 const SECRET_KEY = /(secret|token|passwd|password|credential|cookie|authorization|api[-_]?key|private[-_]?key|access[-_]?key|session[-_]?key)/i;
@@ -154,19 +184,18 @@ export function findUnlistedExportKey(value: unknown, dynamic = false): string |
   }
   if (typeof value !== "object" || value === null) return null;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (!dynamic && (!EXPORT_KEY_WHITELIST.has(key) || key === "entries" || imageFields.has(key))) return key;
+    if (!dynamic && (!EXPORT_KEY_WHITELIST.has(key) || key === "entries" || scenarioFields.has(key))) return key;
     // Fields such as title and definition belong elsewhere in the export.
     // Even globally whitelisted free text is forbidden inside this index.
     if (!dynamic && key === "scenarioIndex") {
       if (!item || typeof item !== "object" || Array.isArray(item)) return key;
       for (const field of Object.keys(item)) if (field !== "status" && field !== "entries") return field;
       const { entries, status } = item as Record<string, unknown>;
-      if (typeof status !== "string" || !Array.isArray(entries)) return key;
+      if ((status !== "available" && status !== "partial" && status !== "unavailable") || !Array.isArray(entries)) return key;
       for (const row of entries) {
         if (!row || typeof row !== "object" || Array.isArray(row)) return "entries";
-        for (const [field, value] of Object.entries(row)) {
-          if (!scenarioKeys.has(field) || typeof value !== (field === "bytes" ? "number" : "string")) return field;
-        }
+        const issue = invalidScenarioField(row);
+        if (issue !== null) return issue;
       }
       continue;
     }
@@ -260,7 +289,43 @@ function reviewChecks(record: ReviewRecord): ReviewCheck[] {
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const checkHash = (taskId: string, checkId: string) => sha256(JSON.stringify(["scenario-check/1", taskId, checkId]));
 
-function screenshotIndex(store: DeliveryExportStore, taskId: string, task: StoredTask,
+function stageRows(item: ScenarioStage, stage: "before" | "after", hash: string): ExportScenarioRow[] {
+  const { status: stageStatus, scenarios, observations = [] } = item;
+  if (!Array.isArray(scenarios) || scenarios.length > 12 ||
+      !Array.isArray(observations) || observations.length > 64) throw Error();
+  if (!isOutcome(stageStatus) && stageStatus !== "checker_error") return [];
+
+  const rows: ExportScenarioRow[] = [];
+  const seen = new Set<string>();
+  const identity = (id: string) => {
+    if (typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id) || seen.has(id.toLowerCase())) throw Error();
+    seen.add(id.toLowerCase());
+    return { checkHash: hash, scenarioHash: sha256(JSON.stringify(["scenario/1", hash, id])) };
+  };
+  if (isOutcome(stageStatus)) {
+    let total = 0;
+    for (const { id, status, bytes, imageId } of scenarios) {
+      if (!isDigest(imageId) || !isOutcome(status) || !isImageSize(bytes) || (total += bytes) > 16 * 1024 * 1024) throw Error();
+      rows.push({ kind: "screenshot", stage, stageStatus, ...identity(id), imageHash: sha256(imageId), status, bytes });
+    }
+  }
+  for (const observation of observations) {
+    const { id, kind, status, step, observationId } = observation;
+    if (stageStatus === "checker_error" && kind !== "capture") continue;
+    if (!isDigest(observationId) || !isOutcome(status) || !isStep(step)) throw Error();
+    const fields = { ...identity(id), observationHash: sha256(observationId), step };
+    if (kind === "capture") {
+      if (stageStatus !== "checker_error" || observation.reason !== "timeout" || status !== "failed") throw Error();
+      rows.push({ kind, stage, stageStatus, ...fields, status });
+    } else {
+      if ((kind !== "api" && kind !== "schema") || !isOutcome(stageStatus)) throw Error();
+      rows.push({ kind, stage, stageStatus, ...fields, status });
+    }
+  }
+  return rows;
+}
+
+function scenarioIndex(store: DeliveryExportStore, taskId: string, task: StoredTask,
     contract: TaskContractRead): { index: ExportScenarioIndex; ids: Set<string> | null } | null {
   try {
     const read = store.reviews.scenarioEvidence;
@@ -283,24 +348,10 @@ function screenshotIndex(store: DeliveryExportStore, taskId: string, task: Store
       for (const stage of ["before", "after"] as const) {
         const item: ScenarioStage | null = check[stage];
         if (item === null) { incomplete = true; continue; }
-        if (item.stage !== stage || item.attemptId !== (stage === "before" ? null : data.attemptId) ||
-            !Array.isArray(item.scenarios) || item.scenarios.length > 12) throw Error();
-        const stageStatus = item.status;
-        if ((stageStatus !== "passed" && stageStatus !== "failed") || !item.scenarios.length) {
-          incomplete = true;
-          continue;
-        }
-        let total = 0;
-        const seen = new Set<string>();
-        for (const { id, status, bytes, imageId } of item.scenarios) {
-          if (typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id) || seen.has(id) ||
-              typeof imageId !== "string" || !/^[a-f0-9]{64}$/.test(imageId) ||
-              (status !== "passed" && status !== "failed") || !Number.isSafeInteger(bytes) ||
-              bytes < 1 || bytes > 4 * 1024 * 1024 || (total += bytes) > 16 * 1024 * 1024) throw Error();
-          seen.add(id);
-          entries.push({ kind: "screenshot", stage, stageStatus, checkHash: hash,
-            scenarioHash: sha256(JSON.stringify(["scenario/1", hash, id])), imageHash: sha256(imageId), status, bytes });
-        }
+        if (item.stage !== stage || item.attemptId !== (stage === "before" ? null : data.attemptId)) throw Error();
+        const rows = stageRows(item, stage, hash);
+        if (!rows.length) incomplete = true;
+        entries.push(...rows);
       }
     }
     const status = !entries.length ? "unavailable" : incomplete ? "partial" : "available";
@@ -344,7 +395,7 @@ export function buildDeliveryExport(
   }
   catch { eventsReadable = false; }
   const reviews = store.reviews.list(taskId);
-  const scenarios = screenshotIndex(store, taskId, task, contract);
+  const scenarios = scenarioIndex(store, taskId, task, contract);
   const indexed = (id: string, kind: string) =>
     kind === "command" && scenarios !== null && (scenarios.ids === null || scenarios.ids.has(id));
   const limitations: string[] = [
@@ -361,7 +412,9 @@ export function buildDeliveryExport(
 
   const redactionFields: string[] = [];
   if (scenarios) {
-    limitations.push("场景索引只保留摘要、类型、阶段、状态和大小。原图和场景命令请在本机核对。");
+    limitations.push(scenarios.index.entries.some(entry => entry.kind !== "screenshot")
+      ? "场景索引只保留摘要、类型、阶段、步骤、状态和截图大小。原始证据和场景命令请在本机核对。"
+      : "场景索引只保留摘要、类型、阶段、状态和大小。原图和场景命令请在本机核对。");
     if (scenarios.index.status !== "available") limitations.push("部分或全部场景证据无法核实，不能据此认定页面无差异。");
   }
   // R2 follow-up: the title and a reviewer correction are free text as well.

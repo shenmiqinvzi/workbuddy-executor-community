@@ -14,16 +14,16 @@ const dimension = z.number().int().min(1).max(4096);
 const viewport = z.object({ width: dimension, height: dimension }).strict();
 const offset = z.number().int().nonnegative();
 const mask = viewport.extend({ x: offset, y: offset }).strict();
-const label = (max: number) => z.string().min(1).max(max).refine(value => {
+export const scenarioLabel = (max: number) => z.string().min(1).max(max).refine(value => {
   const text = value.normalize("NFKC");
   return text === text.trim() && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>\ufffd]/u.test(text) && !scrubText(text).redacted;
 });
 const scenario = z.object({
-  id: label(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
-  title: label(120), assertion: label(256), status: z.enum(["passed", "failed"]),
-  png: label(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)*\.png$/)
+  id: scenarioLabel(64).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+  title: scenarioLabel(120), assertion: scenarioLabel(256), status: z.enum(["passed", "failed"]),
+  png: scenarioLabel(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)*\.png$/)
     .refine(name => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name)),
-  browser: label(96), viewport, dataVersion: label(96), masks: z.array(mask).max(16),
+  browser: scenarioLabel(96), viewport, dataVersion: scenarioLabel(96), masks: z.array(mask).max(16),
 }).strict();
 const schema = z.object({ version: z.literal(1), scenarios: z.array(scenario).min(1).max(12) }).strict();
 export type ScreenMeta = z.infer<typeof scenario> & { caseId: string; sha256: string; bytes: number };
@@ -60,10 +60,13 @@ function same(a: fs.BigIntStats, b: fs.BigIntStats) {
 
 // A bounded descriptor read prevents a file growing past the budget between
 // stat and read. Reject replacement, parent redirection and shared files.
-function read(file: string, budget: number) {
+function fileInfo(file: string, budget: number) {
   const before = fs.lstatSync(file, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(budget) ||
       fs.realpathSync.native(file) !== file) invalid();
+  return before;
+}
+function read(file: string, before: fs.BigIntStats) {
   const bytes = Buffer.alloc(Number(before.size));
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
@@ -75,7 +78,7 @@ function read(file: string, budget: number) {
     }
     if (!same(before, fs.fstatSync(fd, { bigint: true }))) invalid();
   } finally { fs.closeSync(fd); }
-  return { bytes, before };
+  return bytes;
 }
 
 // Browser screenshots only: 8-bit RGB/RGBA, no interlacing, auxiliary data,
@@ -108,34 +111,70 @@ function png(bytes: Buffer, { width, height }: ScreenMeta["viewport"]) {
   invalid();
 }
 
-function inspect(record: string, cases: ParsedCheckReport["cases"] | null, id?: string) {
+export function parseScenarioJson(raw: Buffer): unknown {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  const parsed: unknown = JSON.parse(text);
+  // Count structural keys before stripping any untrusted response fields.
+  const fields = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length;
+  if (fields(text) !== fields(JSON.stringify(parsed))) invalid();
+  return parsed;
+}
+
+// Both manifests share one closed file list. A metadata-only observation
+// read verifies the directory and file identities without inflating images.
+function scenarioFiles(record: string) {
   const root = directory(record);
   if (!root) return;
   const { rootDir } = root, names = new Set<string>();
   const handle = fs.opendirSync(rootDir);
   try {
     for (let entry; (entry = handle.readSync());) {
-      if (!entry.isFile() || names.size >= 13) invalid();
+      if (!entry.isFile() || names.size >= 14) invalid();
       names.add(entry.name);
     }
   } finally { handle.closeSync(); }
   if (!names.size) return;
-  if (!names.has(manifest) || !cases) invalid();
   const files = new Map<string, fs.BigIntStats>();
-  function load(name: string, cap: number) {
+  function register(name: string, cap: number) {
     if (!names.delete(name)) invalid();
-    const file = path.join(rootDir, name), { bytes, before } = read(file, cap);
-    files.set(file, before);
-    return bytes;
+    const info = fileInfo(path.join(rootDir, name), cap);
+    files.set(name, info);
+    return Number(info.size);
   }
-  const raw = load(manifest, 64 * 1024), text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
-  const parsed = schema.parse(JSON.parse(text));
-  // JSON.parse silently keeps only the last spelling of a repeated field.
-  const fields = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length;
-  if (fields(text) !== fields(JSON.stringify(parsed))) invalid();
+  const load = (name: string) => read(path.join(rootDir, name), files.get(name)!);
+  const observations = "observations.json";
+  if (names.has(observations)) register(observations, 64 * 1024);
+  if (names.has(manifest)) register(manifest, 64 * 1024);
+  const raw = files.has(manifest) ? load(manifest) : undefined;
+  const scenarios = raw ? schema.parse(parseScenarioJson(raw)).scenarios : [];
+  let remaining = 4 * limit;
+  for (const item of scenarios) remaining -= register(item.png, Math.min(limit, remaining));
+  if (names.size) invalid();
+  function finish() {
+    const again = directory(record);
+    if (!again || again.rootDir !== rootDir || !same(root!.stat, again.stat)) invalid();
+    for (const [name, before] of files)
+      if (!same(before, fs.lstatSync(path.join(rootDir, name), { bigint: true }))) invalid();
+  }
+  return { raw, scenarios, load, finish, observations: files.has(observations) ? observations : undefined };
+}
+
+export function observationBytes(record: string) {
+  const files = scenarioFiles(record);
+  if (!files) return;
+  const bytes = files.observations ? files.load(files.observations) : undefined;
+  files.finish();
+  return bytes;
+}
+
+function inspect(record: string, cases: ParsedCheckReport["cases"] | null, id?: string) {
+  const files = scenarioFiles(record);
+  if (!files?.raw) { files?.finish(); return; }
+  if (!cases) invalid();
+  const { raw } = files;
   const ids = new Set<string>(), images = new Set<string>(), assertions = new Set<string>();
-  let remaining = 4 * limit, selected: Buffer | undefined;
-  const scenarios = parsed.scenarios.map(item => {
+  let selected: Buffer | undefined;
+  const scenarios = files.scenarios.map(item => {
     const { width, height } = item.viewport;
     let masked = 0;
     for (const m of item.masks) {
@@ -147,16 +186,13 @@ function inspect(record: string, cases: ParsedCheckReport["cases"] | null, id?: 
     ids.add(item.id.toLowerCase()); images.add(item.png.toLowerCase()); assertions.add(item.assertion);
     const matches = cases.filter(c => c.name === item.assertion);
     if (matches.length !== 1 || matches[0]!.status !== item.status) invalid();
-    const caseId = label(2048).parse(matches[0]!.id);
-    const bytes = load(item.png, Math.min(limit, remaining));
+    const caseId = scenarioLabel(2048).parse(matches[0]!.id);
+    const bytes = files.load(item.png);
     png(bytes, item.viewport);
-    remaining -= bytes.length;
     if (item.id === id) selected = bytes;
     return { ...item, caseId, bytes: bytes.length, sha256: hash(bytes) };
   });
-  const again = directory(record);
-  if (names.size || !again || again.rootDir !== rootDir || !same(root.stat, again.stat)) invalid();
-  for (const [file, before] of files) if (!same(before, fs.lstatSync(file, { bigint: true }))) invalid();
+  files.finish();
   const bundle: ScreenBundle = { version: 1, sha256: hash(raw), bytes: raw.length, scenarios };
   return { bundle, selected };
 }

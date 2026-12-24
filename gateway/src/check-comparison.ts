@@ -4,6 +4,7 @@ import type { CommandSpec, runBounded } from "./bounded-command.js";
 import type { CheckFingerprint } from "./check-fingerprint.js";
 import { parseCheckReport, type ParsedCheckReport } from "./check-report.js";
 import { collectScreens, type ScreenBundle } from "./scenario-files.js";
+import { collectObservations, type ObservationBundle } from "./scenario-observations.js";
 
 type Outcome = Awaited<ReturnType<typeof runBounded>>;
 type Status = "passed" | "failed" | "unknown" | "checker_error" | "not_run";
@@ -18,6 +19,7 @@ export type CheckStage = StageKey & {
   evidenceRef: string | null; hashes: Record<string, string>;
   evidenceInvalid?: boolean;
   screens?: {record:string; bundle:ScreenBundle; redaction:"local_only"};
+  observations?: {record:string; bundle:ObservationBundle; redaction:"allowlist"};
   screenIssue?: boolean;
 };
 export type Adoption = "not_applicable" | "pending" | "adopted" | "discarded";
@@ -45,6 +47,11 @@ export function currentStage(value: CheckStage): CheckStage {
       const {record,bundle} = value.screens;
       if (!value.hashes[record] || JSON.stringify(collectScreens(record,value.report)) !== JSON.stringify(bundle))
         throw Error("Changed scenario evidence");
+    }
+    if (value.observations) {
+      const {record,bundle} = value.observations;
+      if (!value.hashes[record] || JSON.stringify(collectObservations(record,value.report)) !== JSON.stringify(bundle))
+        throw Error("Changed observation evidence");
     }
     if (value.hashes[value.evidenceRef] &&
         Object.entries(value.hashes).every(([file, hash]) => digest(bytes(file)) === hash)) return value;
@@ -91,11 +98,24 @@ export function observeResult(key: StageKey, fingerprint: CheckFingerprint, resu
     try {
       const record = "copyRecord" in result && typeof result.copyRecord === "string" ? result.copyRecord : result.record;
       const bundle = collectScreens(record,report);
+      const observations = collectObservations(record,report);
+      if (observations) {
+        const ids = new Set(bundle?.scenarios.map(item => item.id.toLowerCase()));
+        if (observations.observations.some(item => ids.has(item.id.toLowerCase())))
+          throw Error("Duplicate evidence id in one stage.");
+        stage.observations = {record,bundle:observations,redaction:"allowlist"};
+        if (observations.observations.some(item => item.kind === "capture")) {
+          // A failed screenshot cannot prove a product regression. Keep the
+          // original runner result and do not let it supply a passing check.
+          stage.status = "checker_error";
+          stage.reason = "截图采集超时，请先核对采集条件。";
+        }
+      }
       if (bundle) stage.screens = {record,bundle,redaction:"local_only"};
     } catch {
       stage.status = "checker_error";
       stage.screenIssue = true;
-      stage.reason = "场景清单、截图或用例关联无法核实，请检查采集结果。";
+      stage.reason = "场景清单、检查产物或用例关联无法核实，请检查采集结果。";
     }
   }
   return stage;
@@ -153,7 +173,14 @@ export function requireCoverage(before: CheckStage | null, after: CheckStage): C
     ? "测试脚本变化，需重新核实约定。"
     : before.report.cases.some(c => !present.has(c.id)) ? "原有用例消失，不能以退出码通过验收。"
     : before.screens?.bundle.scenarios.some(c => !after.screens?.bundle.scenarios.some(n => n.id === c.id && n.caseId === c.caseId))
-    ? "缺少原有场景的本轮截图，请先核实采集结果。" : null;
+    ? "缺少原有场景的本轮截图，请先核实采集结果。"
+    : before.observations?.bundle.observations.some(item => {
+      if (item.kind === "capture")
+        return !after.screens?.bundle.scenarios.some(s => s.id === item.id && s.caseId === item.caseId);
+      return !after.observations?.bundle.observations.some(n => n.id === item.id && n.caseId === item.caseId &&
+        n.kind === item.kind && n.step === item.step &&
+        (item.kind !== "api" || (n.kind === "api" && n.method === item.method && n.expected === item.expected)));
+    }) ? "缺少原始场景步骤的有效结果或采集超时后没有对应截图。" : null;
   return reason ? { ...after, status: "unknown", reason } : after;
 }
 

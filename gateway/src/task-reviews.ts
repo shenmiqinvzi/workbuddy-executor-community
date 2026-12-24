@@ -16,7 +16,7 @@ import { captureCheckFingerprint } from "./check-fingerprint.js";
 import { executeInCopy } from "./check-copy.js";
 import { observeResult, requireCoverage, unavailable } from "./check-comparison.js";
 import { baseline, comparisons, lookupStage, prepareLedger, saveStage } from "./check-ledger.js";
-import { scenarioIndex, scenarioImage, screenHashes, screensCurrent } from "./scenario-evidence.js";
+import { scenarioIndex, scenarioImage, scenarioHashes, scenariosCurrent } from "./scenario-evidence.js";
 import type { TaskViewCheckResult } from "./task-view.js";
 
 export type CheckStatus = "passed" | "failed" | "unknown" | "not_applicable" | "checker_error";
@@ -307,19 +307,20 @@ export class TaskReviews {
               if (this.fileHash(record.path) !== record.sha256) return fail("REVIEW_STALE", "Independent command evidence changed.");
               result = this.check(required.id, "command", task, record.status, [record.path], { [record.path]: record.sha256 }, "Independent checker outcome; no worker failure or budget change inferred"); break;
             }
-            let images: Record<string,string> = {};
+            let artifacts: Record<string,string> = {};
             if (record.stageId) {
               const stage = lookupStage(this.db, "gateway", { taskId: task.taskId, checkId: required.id, attemptId: task.attemptId!, stage: "after" });
               if (stage?.id !== record.stageId || stage.status !== "passed" || stage.evidenceRef !== record.path)
                 return fail("REVIEW_STALE", "Independent command outputs no longer match the latest observation.");
-              if (stage.screens) images = screenHashes(this.db,task.taskId,task.attemptId!,required.id,task.workspace!);
+              if (stage.screens || stage.observations)
+                artifacts = scenarioHashes(this.db,task.taskId,task.attemptId!,required.id,task.workspace!);
             }
             verifyValidationEvidence(this.config(runsDir), task.attemptId!, [record]);
             const command = JSON.parse(fs.readFileSync(record.path, "utf8"));
             if (!this.matches(required.definition, command)) return fail("REVIEW_STALE", "The latest check definition changed.");
             if (!Object.keys(command.after ?? {}).length) return fail("REVIEW_EVIDENCE_INVALID", "A command must fingerprint its actual inputs.");
             for (const output of [command.stdout, command.stderr]) if (typeof output !== "string" || path.dirname(output) !== path.dirname(record.path)) return fail("REVIEW_EVIDENCE_INVALID", "Command output does not belong to the command directory.");
-            const hashes = { ...command.after, ...images, [record.path]: record.sha256, [command.stdout]: this.fileHash(command.stdout), [command.stderr]: this.fileHash(command.stderr) };
+            const hashes = { ...command.after, ...artifacts, [record.path]: record.sha256, [command.stdout]: this.fileHash(command.stdout), [command.stderr]: this.fileHash(command.stderr) };
             if (record.stageId && typeof command.copyRecord === "string") {
               if (path.dirname(command.copyRecord) !== path.dirname(record.path)) return fail("REVIEW_STALE", "Copy evidence is outside the command directory.");
               hashes[command.copyRecord] = this.fileHash(command.copyRecord);
@@ -476,8 +477,8 @@ export class TaskReviews {
     const batch = this.read<Batch>(record.machineCheckIds[0]!, task.taskId, "machine"), binding = this.binding(current, batch.runsDir);
     if (binding.digest !== record.bindingDigest || operationDigest(binding.agreement) !== operationDigest(record.agreement)) return fail("REVIEW_STALE", "Current agreement, execution, source or report evidence differs from the review.");
     this.store.workspaceProtection.assertAcceptance(task.taskId, task.attemptId!);
-    if (!screensCurrent(this.db,task.taskId,task.attemptId!,current.workspace!,record.checks))
-      return fail("REVIEW_STALE","Scenario images or their source observations changed.");
+    if (!scenariosCurrent(this.db,task.taskId,task.attemptId!,current.workspace!,record.checks))
+      return fail("REVIEW_STALE","Scenario evidence or its source observations changed.");
     this.verifyHashes(record.checks);
     return record;
   }

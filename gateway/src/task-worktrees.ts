@@ -7,7 +7,7 @@ import { comparisonDraft, validateComparisonTerms, assertCommittedInputs } from 
 import { assertCleanCandidate } from "./worktree-git.js";
 import { operationDigest } from "./operation-admission.js";
 import { comparisonEvidence } from "./comparison-evidence.js";
-import { screensCurrent } from "./scenario-evidence.js";
+import { scenariosCurrent } from "./scenario-evidence.js";
 import { compareCandidateChecks } from "./comparison-checks.js";
 import { readChoice, reserveChoice, completeChoice, type ChoiceRecord, type ChoiceRequest } from "./comparison-decisions.js";
 import { assertCandidateSequence, assertCandidateStopped, assertGroupIdle, assertCandidateCreation } from "./comparison-sequence.js";
@@ -482,7 +482,7 @@ export class TaskWorktrees {
         this.store.reviews.list(task.taskId).at(-1)?.reviewId !== record.reviewId ||
         record.attemptId !== task.attemptId || record.sessionId !== task.sessionId || record.runtimeSource !== task.runtimeSource ||
         !check?.inventoryDigest || scope?.status !== "passed" || scope.fileHashes.inventory !== check.inventoryDigest ||
-        !screensCurrent(this.store.database,task.taskId,task.attemptId,binding.workspace,record.checks))
+        !scenariosCurrent(this.store.database,task.taskId,task.attemptId,binding.workspace,record.checks))
       return "WORKTREE_REVIEW_STALE";
     this.store.workspaceProtection.assertAcceptance(task.taskId, task.attemptId);
     const allowed = new Set(check.changes.filter(change => change.category === "deliverable").flatMap(change => [change.path, change.previousPath]));
