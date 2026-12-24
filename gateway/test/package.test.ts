@@ -80,6 +80,10 @@ async function fixture() {
   files["bin/workbuddy-recovery.cmd"] = "@echo off\n"; files["docs/OPERATION_RECOVERY.md"] = "Recovery guide\n";
   files["docs/DUAL_EXECUTOR.md"] = "# Dual executor\n";
   files["src/master-tasks.ts"] = "export {};\n";
+  for (const name of ["preview-cli", "preview-page"]) {
+    files[`src/${name}.ts`] = "export {};\n";
+    files[`dist/${name}.js`] = "export {};\n";
+  }
   files["dist/master-tasks.js"] = "export {};\n";
   files["src/workspace-protection.ts"] = "export {};\n"; files["dist/workspace-protection.js"] = "export {};\n"; files["dist/workspace-protection.d.ts"] = "export {};\n";
   files["scripts/dsh-host-check.mjs"] = "// isolated host verification fixture\n";
@@ -185,10 +189,11 @@ test("release archive uses a file allowlist and hashes every included file", asy
   } finally { await fs.rm(value.root, { recursive: true, force: true }); }
 });
 
-test("release collection requires the persistent service wrapper and complete native runtime", async () => {
+test("release collection requires the service wrapper, complete native runtime and local preview", async () => {
   const value = await fixture();
   try {
-    for (const relative of ["bin/workbuddy-service", "dist/persistent-service.js", "dist/service-cli.js", "dist/native-desktop-trigger.js"]) {
+    for (const relative of ["bin/workbuddy-service", "dist/persistent-service.js", "dist/service-cli.js",
+      "dist/native-desktop-trigger.js", "src/preview-page.ts", "src/preview-cli.ts", "dist/preview-page.js", "dist/preview-cli.js"]) {
       const filename = path.join(value.source, relative);
       const content = await fs.readFile(filename);
       await fs.rm(filename);

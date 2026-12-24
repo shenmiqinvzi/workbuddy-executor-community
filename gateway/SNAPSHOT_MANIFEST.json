@@ -535,8 +535,8 @@
     },
     {
       "path": "scripts/package.mjs",
-      "sha256": "91376f685f5cab1ae2651e39ae8f1f1a6c4d9ccee515a3b62dd07cac79f0e7a9",
-      "bytes": 23054
+      "sha256": "4963b1ac41756f7efc76897b47ba04f71a0b071680eb9b3216e5b7ee094983e0",
+      "bytes": 23166
     },
     {
       "path": "scripts/plan.mjs",
@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "bddf5dd3cd2ed899a430c44f238711446d47f83ee4ffec729d60e2643e02b961",
-      "bytes": 54142
+      "sha256": "b220e0d1214f5ee591a7bc6b1dbfbe07eef5dfcaa6882a23d9b4eaaf971d66d4",
+      "bytes": 55056
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -1257,6 +1257,16 @@
       "path": "src/preparation-protocol.ts",
       "sha256": "656e51f02190d011b0c48241610bb415be534eab9ca0a8e52339987417a39265",
       "bytes": 4974
+    },
+    {
+      "path": "src/preview-cli.ts",
+      "sha256": "d0d885b98ea17848b44eb74ee93778382fcf5e18456240a386d35331c2bd1635",
+      "bytes": 5672
+    },
+    {
+      "path": "src/preview-page.ts",
+      "sha256": "32e451e835088d8344992ce200b24f569053804126cc5de9a8f0e6c21cf0e001",
+      "bytes": 10731
     },
     {
       "path": "src/productivity-runtime.ts",
@@ -2300,8 +2310,8 @@
     },
     {
       "path": "test/package.test.ts",
-      "sha256": "8330750bb1a8b680063134d350b9d525a7aeecd436db7c59b2eef2c6ee61f45f",
-      "bytes": 28038
+      "sha256": "7132e55177bc1b152bed76fcd3bbf0d9501f6c9fa76f15c4e3aa0695a7adaa07",
+      "bytes": 28293
     },
     {
       "path": "test/path-contains.test.ts",
@@ -2347,6 +2357,16 @@
       "path": "test/preparation-protocol.test.ts",
       "sha256": "9a69c86d2f97756f2ba45434ee218f7347a93055af9c3c2fa645a788d9f042c2",
       "bytes": 9073
+    },
+    {
+      "path": "test/preview-cli.test.ts",
+      "sha256": "61eb6c9c0332f83790fdac9f9f930126620a0b2f35eab41e2a5d06d8ad5c1160",
+      "bytes": 10354
+    },
+    {
+      "path": "test/preview-page.test.ts",
+      "sha256": "81facb8f2c4179f2a53cc6dc76e502505be8e787a14b818ab26df2edf1ae7862",
+      "bytes": 6882
     },
     {
       "path": "test/productivity-http.test.ts",
