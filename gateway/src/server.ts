@@ -21,6 +21,7 @@ import { StagePlans } from "./stage-plans.js";
 import { StageQueue } from "./stage-queue.js";
 import { manualStageAdmission } from "./stage-manual-admission.js";
 import { CrossReviewInputs } from "./cross-review-inputs.js";
+import { CrossReviewDrafts } from "./cross-review-drafts.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -167,6 +168,14 @@ server.tool("workbuddy_get_review_input","Verify the original acceptance, patch,
   {inputId:reviewInputId},({inputId}) => guard(async()=>({ok:true,input:reviewInputs.get(inputId)})));
 
 const selectedCatalog = (preferred:string[]) => desktopModelCatalog(config,process.env,readOnlyCatalogReaders(),preferred);
+const reviewDrafts = new CrossReviewDrafts(reviewInputs,store,tasks,selectedCatalog);
+const reviewDraftSelection = {inputId:reviewInputId,requirementsPath:z.string().min(1).max(1024)
+  .describe("Original relative path of a nonempty requirements file already approved in the input context.")};
+server.tool("workbuddy_draft_cross_review","Derive a read-only review draft and the required opposite executor. Uses the verified input only. No model choice, confirmation, dispatch or verdict.",
+  reviewDraftSelection,input=>guard(async()=>({ok:true,draft:reviewDrafts.draft(input)})));
+server.tool("workbuddy_preflight_cross_review","Recheck the exact draftDigest, separately authorized vnext-2 contract and live catalog. Does not authorize dispatch, consume approval, or clear the adoption gate.",
+  {...reviewDraftSelection,expectedDigest:stageHash,taskId,sessionId:z.string().min(1).optional(),contract:z.unknown()},
+  input=>guard(async()=>({ok:true,review:await reviewDrafts.inspect({...input,contract:input.contract})})));
 const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
   inspectGatewayRequest(input,store,config.dbFile,selectedCatalog);
 const stageQueue = new StageQueue(store,tasks,stagePlans,runsDirectory(config),selectedCatalog);

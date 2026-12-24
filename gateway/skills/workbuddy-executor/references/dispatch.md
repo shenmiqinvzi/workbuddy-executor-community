@@ -23,6 +23,13 @@
 2. 确认清单后，使用同样的参数，加上 `expectedDigest`（预览的 `snapshotDigest`）和新生成的小写 v4 UUID `inputId`，调用 `workbuddy_prepare_review_input`。保存本次编号。只在任务库旁创建独立目录，包含 `patch.diff` 和 `files/` 下列明的文件。纯删除可以只有补丁。不要把目录路径、原始补丁或报告转发到外部。
 3. 回读用 `workbuddy_get_review_input` 和原 `inputId`。同号同请求重试只校验原件。出现 `CROSS_REVIEW_INCOMPLETE` 时保留现场并核对创建进程。出现 `CROSS_REVIEW_STALE` 时停止使用旧材料，查明原因后重新预览。不得手动修补目录或借用另一轮回执。目录没有系统级写保护。不得将材料准备、清点或同一执行器的报告当成交叉审查结论。
 
+### 生成只读审查草稿
+
+1. 从已经核对过的 `context` 选取正式需求文件。以 `inputId` 和原始相对路径 `requirementsPath` 调用 `workbuddy_draft_cross_review`。例如选择 `requirements.md` 时，审查方看到 `files/requirements.md`。未提供需求文件时先确认所需材料并重新准备，不用实现报告或改动文件代替需求。
+2. 核对 `requiredExecutor`、目录、实现轮次和 `draftDigest`。DSH 实现只能由 WorkBuddy 审查，反向同理。更换同端会话或模型不满足独立性。沿用 `terms` 中的只读范围、语义检查和单次执行上限。此步不选模型。
+3. 仅在用户为另一执行器单独选定来源、模型和推理档位，核对费用及范围，并通过本机受信入口确认新的手动约定后，才可用 `workbuddy_preflight_cross_review` 检查。提供原 `inputId`、`requirementsPath`、`expectedDigest`（草稿的 `draftDigest`）、新的 `taskId`、完整 `contract` 及适用的 `sessionId`。不传其他目录。报价未知时保持未知。任务、模型、档位、目录、材料或授权有变化时重新核对。
+4. 预检成功仍为 `dispatchAuthorized: false` 和 `reviewCompleted: false`。本开发节点只提供草稿与预检，尚不支持审查派工、裁决或采纳放行。保留实现和材料，禁止改用通用派工或把普通报告补记成审查结论。
+
 这是统一网关 MCP 的可选流程。直接派工沿用原流程。适合在有提交记录的本地 Git 项目中试做一次小型代码修改。需要已安装 Git，原项目根目录与隔离目录都应可写。
 
 1. 在派工前调用 `workbuddy_prepare_worktree`，传入新的任务编号和原项目绝对路径，例如 `{"taskId":"button-fix-01","source":"D:/projects/shop"}`。只有 `stage` 为 `open` 时才继续。记录返回的 `base` 和 `workspace`。新目录从当前提交检出，原目录中的未提交修改、未跟踪文件和本地依赖不会复制进去。
