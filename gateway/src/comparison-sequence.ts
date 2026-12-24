@@ -25,6 +25,22 @@ export function assertGroupIdle(store: TaskStore) {
   }
 }
 
+export function assertCandidateStopped(store: TaskStore, taskId: string) {
+  const task = store.get(taskId);
+  ready(task?.attemptId && task.sessionId && store.operations.isClosed(task) &&
+    !store.operations.pendingForWorktree(taskId) && !store.dshBindings.forTask(taskId)?.runOpen);
+  // A rejected send or manual declaration can close a workflow without
+  // proving that the candidate actually ran and stopped.
+  const closure = store.recoveries.closure(taskId);
+  if (closure) ready(closure.proof === "native_stopped" && closure.attemptId === task.attemptId);
+  else {
+    let proof;
+    try { proof = JSON.parse(task.runEvidenceDigest ?? ""); } catch { ready(false); }
+    ready(proof?.stopped === true && proof.attemptId === task.attemptId);
+  }
+  return task;
+}
+
 export function assertCandidateSequence(store: TaskStore, { group, slot }: ComparisonMember) {
   const { taskA, taskB, source } = group.spec;
   if (operationDigest(repository(source)) !== operationDigest(group.repo))
@@ -33,18 +49,7 @@ export function assertCandidateSequence(store: TaskStore, { group, slot }: Compa
     ready(!store.database.prepare("SELECT 1 FROM task_worktrees WHERE task_id=?").get(taskB));
     return;
   }
-  const task = store.get(taskA);
-  ready(task?.attemptId && task.sessionId && store.operations.isClosed(task) &&
-    !store.operations.pendingForWorktree(taskA) && !store.dshBindings.forTask(taskA)?.runOpen);
-  // A rejected send or a manual declaration can close a workflow without
-  // proving that A actually ran and stopped. Neither unlocks B.
-  const closure = store.recoveries.closure(taskA);
-  if (closure) ready(closure.proof === "native_stopped" && closure.attemptId === task.attemptId);
-  else {
-    let proof;
-    try { proof = JSON.parse(task.runEvidenceDigest ?? ""); } catch { ready(false); }
-    ready(proof?.stopped === true && proof.attemptId === task.attemptId);
-  }
+  const task = assertCandidateStopped(store, taskA);
   const row = store.database.prepare("SELECT * FROM task_worktrees WHERE task_id=?").get(taskA) as
     Parameters<typeof loadTreeBinding>[0] | undefined;
   ready(row?.stage === "open" && row.receipt === null && row.workspace === task.workspace);
@@ -58,7 +63,7 @@ export function assertCandidateSequence(store: TaskStore, { group, slot }: Compa
   assertComparisonTerms({group, slot:"A"}, binding.workspace, saved.record.contract);
   if (task.state === "accepted") {
     ready(task.evidence?.[0] && store.reviews.list(taskA).at(-1)?.reviewId === task.evidence[0]);
-    store.workspaceProtection.assertAcceptance(taskA, task.attemptId);
+    store.workspaceProtection.assertAcceptance(taskA, task.attemptId!);
   }
 }
 

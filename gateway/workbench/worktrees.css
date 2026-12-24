@@ -40,8 +40,14 @@
 .tree-label { color: var(--accent) }
 .tree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px }
 .tree-actions span { color: var(--muted); font-size: 13px }
+.tree-choices { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border) }
+.tree-choices p { margin: 6px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.6 }
+.tree-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.tree-options > div { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 8px }
+.tree-options code { font-size: 13px; color: var(--muted); white-space: normal; overflow-wrap: anywhere }
+.tree-options .button { margin-top: auto; color: var(--accent); border-color: currentColor }
 #tree-adopt { color: var(--surface); background: var(--accent) }
-#tree-discard { color: var(--negative) }
+#tree-discard, #tree-discardBoth { color: var(--negative) }
 .tree-files details { border-top: 1px solid var(--border) }
 .tree-files summary { cursor: pointer; padding: 12px 4px }
 .tree-kind { font-size: 13px; margin: 0 12px 0 6px; color: var(--accent) }
@@ -55,6 +61,6 @@
 @media (max-width: 600px) {
   .tree-bar, .tree-content { padding: 12px }
   .tree-bar h2 { order: -1; width: 100% }
-  .tree-row { grid-template-columns: 1fr }
+  .tree-row, .tree-options { grid-template-columns: 1fr }
   .tree-content dl > div { grid-template-columns: 1fr; gap: 2px }
 }

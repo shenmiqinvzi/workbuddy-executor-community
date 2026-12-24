@@ -81,7 +81,8 @@ const server = new WorkbenchHttpServer({
     productivity: productivity.sources,
     readiness: { observe: () => observeReadiness({ config, origin: 'scripts/workbench-desktop-host.mjs', probes: readinessProbes }) },
 });
-const worktrees = new DesktopWorktreeSession(config, id => store.worktrees.panel(id));
+const worktrees = new DesktopWorktreeSession(config, id => store.worktrees.panel(id),
+    (groupId, expectedDigest) => store.worktrees.previewChoice(groupId, expectedDigest));
 try {
     const port = await server.listen(0);
     console.log(JSON.stringify({ event: 'desktop_host_ready', port, readOnly: true, desktopCommands: true, worktrees: worktrees.available, productivity: true, runtime: runtimeVersion }));

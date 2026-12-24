@@ -211,7 +211,23 @@ export class TaskApplicationService {
     if (!panel.comparison) return panel;
     try {
       const {groupId,groupDigest} = panel.comparison;
-      return {...panel, comparisonEvidence:trees.evidence(groupId,groupDigest,panel)};
+      const groupDecision = trees.choiceStatus(groupId);
+      const row = groupDecision ? {...panel, groupDecision} : panel;
+      try {
+        const comparisonEvidence = trees.evidence(groupId,groupDigest,panel);
+        const report = {...row, comparisonEvidence};
+        if (groupDecision || !comparisonEvidence.candidates.every(c => c.closed && c.stage === "open")) return report;
+        try {
+          const {choiceId,decisionVersion,canDiscardAll,candidates} = trees.previewChoice(groupId,groupDigest);
+          return {...report, groupPreview:{groupId,groupDigest,choiceId,decisionVersion,canDiscardAll,
+            candidates:candidates.map(({slot,taskId,canAdopt,blocker}) => ({slot,taskId,canAdopt,blocker}))}};
+        } catch {
+          return {...report, comparisonUnavailable:true};
+        }
+      } catch {
+        // Even a missing peer must not hide a pending write.
+        return {...row, comparisonUnavailable:true};
+      }
     } catch {
       // A stale peer cannot grant rights or prevent inspection of this tree.
       return {...panel, comparisonUnavailable:true};

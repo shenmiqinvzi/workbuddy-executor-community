@@ -342,7 +342,14 @@ internal static class DesktopWorktreeConfirmation
             throw new DesktopCommandError("CONFIRMATION_CANCELLED", "已取消本次操作，可返回核对最新状态。");
         CheckConnection();
         if (creating) return await call("isolate_commit", JsonSerializer.SerializeToElement(new { confirmationId = ticket.ConfirmationId }));
-        return await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId = revision, confirmationId = ticket.ConfirmationId }));
+        var receipt = await call("worktree_commit", JsonSerializer.SerializeToElement(new { taskId, action, previewId = revision, confirmationId = ticket.ConfirmationId }));
+        var expected = action switch { "chooseA" => "A", "chooseB" => "B", "discardBoth" => "discard", _ => null };
+        if (expected is null) return receipt;
+        bool Matches(string key, string value) => receipt.ValueKind == JsonValueKind.Object
+            && receipt.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String && item.GetString() == value;
+        if (!Matches("taskId", taskId) || !Matches("stage", "decided") || !Matches("choice", expected))
+            throw new DesktopCommandError("COMPARISON_PENDING", "尚未核实本组决定，请先查询原回执，不要重复写回。");
+        return JsonSerializer.SerializeToElement(new { taskId, stage = "decided", choice = expected });
     }
 
     public static DialogAnswer Show(IWin32Window owner, ConfirmationTicket ticket, string text, DateTimeOffset expiresAt)
@@ -353,6 +360,9 @@ internal static class DesktopWorktreeConfirmation
             "worktree_adopt" => ("采纳隔离修改", "我已核对原项目、基线和完整差异，同意写回全部文件", "确认采纳"),
             "worktree_discard" => ("放弃隔离修改", "我同意移除隔离目录，包括临时文件和忽略文件", "确认放弃"),
             "worktree_cleanup" => ("重试清理隔离目录", "我已核对原决定，同意仅清理隔离目录", "确认清理"),
+            "worktree_chooseA" => ("仅采纳候选 A", "我已核对两份候选和完整差异，同意仅写回 A，另行确认清理 B", "确认采纳 A"),
+            "worktree_chooseB" => ("仅采纳候选 B", "我已核对两份候选和完整差异，同意仅写回 B，另行确认清理 A", "确认采纳 B"),
+            "worktree_discardBoth" => ("全部放弃候选 A 和 B", "我同意放弃两份候选并清理两棵隔离目录，了解此决定不可撤销", "确认全部放弃"),
             _ => throw new ArgumentException("Unsupported worktree decision.")
         };
         return ConfirmationDialogs.Show(owner, title, $"请于 {expiresAt.ToLocalTime():HH:mm:ss} 前核对确认，过期自动关闭。\n\n{text}\n\n确认编号  {ticket.ConfirmationId}",

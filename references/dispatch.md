@@ -370,10 +370,16 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 - 只有明确比较两种实现时使用统一网关的 `workbuddy_begin_comparison`。先固定两个任务编号、相同的目标、范围和命令检查，以及各自策略。提交内应包含共同输入。保存组编号和摘要，首次只准备 A 的隔离目录。
 - 只使用本候选返回的 `draft.terms`、任务编号和工作目录。分别核对执行器、来源、模型、推理档位、费用和范围。每次都走独立会话、单独的 vnext-2 手动计划与确认，五分钟内完成准入。不得复用对端计划或自行选择模型。
 - A 有原生停止证据并已关闭、容量可用后才调用 `workbuddy_prepare_comparison_b`，将原组摘要作为 `expectedDigest`。保留 A 的目录。B 必须从同一提交开始，不能读取另一份候选或原项目的本地改动。
-- 重连后先用 `workbuddy_get_comparison` 核对本组，再按原任务回读。单份候选验收不授予写回或交接权限。本节点仅可保留待处理或在明确确认后放弃，已有 B 时先处理 B。旧版网关和独立 DSH 任务库不共享完整比较锁。
+- 重连后先用 `workbuddy_get_comparison` 核对本组，再按原任务回读。单份候选验收不授予写回或交接权限。旧版网关和独立 DSH 任务库不共享完整比较锁。
 
 ## 比较候选的检查记录
 
 - 查询 `workbuddy_compare_candidates` 时提供 `groupId` 和原组摘要 `expectedDigest`。可在工作台的隔离修改详情看到同一组数据。对照仅供查看，不触发派工、选优、关闭或写回。
 - 分开看独立审查、必需命令和任务状态。原生端报告已完成仍可能有失败检查。先复现、保存失败用例和审查记录，再核对停止证据与关闭事件。不要把关闭任务理解为验收通过。
 - 只有实际报告能提供用例数。环境、脚本、逻辑命令、报告格式、用例集合不同或证据失效时，按原因复核。耗时是任务历时。缺少完整归属明细时保留费用未知，不能将确认时的目录价格当作实付金额。
+
+## 确认比较组决定
+
+- 两项任务均已停止并关闭时，用 `workbuddy_preview_comparison_choice({groupId,expectedDigest})` 查看双方最新差异和阻断原因。向用户说明原项目、共同基线、目标补丁和清理范围。用户可稍后决定，此时不写入。
+- 仅在用户明确确认本次预览后，原样提交 `groupId`、`groupDigest`、`choiceId`、`decisionVersion`，加上新的小写 UUIDv4 `requestId` 和明确的 `choice`，调用 `workbuddy_decide_comparison`。`A` 或 `B` 只能写回一份通过验收的补丁，`discard` 放弃两份。预览过期须重新核对确认。不得自动选优或组合补丁。
+- 连接中断时用 `workbuddy_get_comparison_choice({groupId})` 和双方的 `workbuddy_get_worktree` 查原回执。`pending`、`resolving`、不一致或结果不明时保留目录及任务库，核对写回前后证据，禁止重试写回、改选或清理。成功后保留未选目录，如需移除须重新预览并另行确认放弃。已写回但清理失败时仅重试原回执的清理。

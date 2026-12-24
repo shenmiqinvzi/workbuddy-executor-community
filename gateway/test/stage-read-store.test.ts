@@ -38,7 +38,9 @@ function desktop(file: string, runs: string) {
   assert.equal(reader.database.prepare("SELECT 1").run, undefined);
   assert.throws(() => reader.database.prepare("CREATE TABLE forbidden(id)"));
   const trees = Reflect.get(store, "worktrees");
-  assert.deepEqual(Object.keys(trees).sort(), ["evidence", "panel", "summaries"]);
+  assert.deepEqual(Object.keys(trees).sort(), ["choiceStatus", "evidence", "panel", "previewChoice", "summaries"]);
+  assert.equal(trees.choiceStatus("00000000-0000-4000-8000-000000000001"), undefined);
+  assert.throws(() => trees.previewChoice("00000000-0000-4000-8000-000000000001", "0".repeat(64)), {code:"COMPARISON_CONFLICT"});
   assert(Object.isFrozen(trees));
   assert.throws(() => trees.evidence("00000000-0000-4000-8000-000000000001", "0".repeat(64)), {code:"COMPARISON_CONFLICT"});
   const view = workbenchStagePlans(reader, runs, 3);

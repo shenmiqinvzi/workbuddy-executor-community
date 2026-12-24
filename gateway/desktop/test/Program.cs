@@ -90,7 +90,7 @@ foreach (var frame in new[] { "{}", "{\"worktrees\":false}", "{\"worktrees\":\"t
 var previewId = new string('d', 64);
 string WorktreeBody(object parameters, string action = "worktree") => JsonSerializer.Serialize(new { action, parameters });
 var reference = new { taskId = "中文任务", action = "adopt", previewId };
-foreach (var decision in new[] { "adopt", "discard", "cleanup" })
+foreach (var decision in new[] { "adopt", "discard", "cleanup", "chooseA", "chooseB", "discardBoth" })
     Check(DesktopControlPolicy.Decode(WorktreeBody(new { reference.taskId, action = decision, previewId })).Action == "worktree", "page can request a native confirmation for " + decision);
 foreach (var method in new[] { "worktree_review", "worktree_commit" })
     Reject(() => DesktopControlPolicy.Decode(WorktreeBody(reference, method)), "page cannot invoke private method " + method);
@@ -99,6 +99,10 @@ foreach (var invalid in new object[] {
     new { reference.taskId, reference.action, previewId, text = "unverified diff" },
     new { reference.taskId, reference.action, previewId, path = "another folder" },
     new { reference.taskId, action = "force", previewId },
+    new { reference.taskId, action = "chooseA", previewId, groupId = Guid.NewGuid() },
+    new { reference.taskId, action = "chooseB", previewId, choice = "A" },
+    new { reference.taskId, action = "discardBoth", previewId, confirmationId = Guid.NewGuid() },
+    new { reference.taskId, action = "chooseBoth", previewId },
     new { reference.taskId, reference.action },
     new { taskId = "task\n1", reference.action, previewId },
     new { taskId = " ", reference.action, previewId },
@@ -483,39 +487,48 @@ try
     if (!sta.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("Text control did not respond.");
     if (textFailure is not null) throw textFailure;
 
-    var fields = DesktopControlPolicy.Decode(WorktreeBody(reference));
     string Issued(int secondsAgo) => DateTimeOffset.UtcNow.AddSeconds(-secondsAgo).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
     var identity = new {
         action = "worktree", confirmationId = Guid.NewGuid().ToString("D"), subject = "adopt:" + reference.taskId,
         reference.taskId, revision = previewId, digest = new string('e', 64), issuedAt = Issued(0), consumedAt = (string?)null,
     };
     var trace = new List<string>();
-    async Task Decision(bool consent, bool connected = true, bool replaced = false, string? revision = null, string? issuedAt = null, bool lateClick = false)
+    async Task Decision(bool consent, bool connected = true, bool replaced = false, string? revision = null, string? issuedAt = null,
+        bool lateClick = false, string decision = "adopt", bool pendingReceipt = false, bool wrongChoice = false)
     {
         trace.Clear();
+        var fields = DesktopControlPolicy.Decode(WorktreeBody(new { reference.taskId, action = decision, previewId }));
+        var choice = decision switch { "chooseA" => "A", "chooseB" => "B", "discardBoth" => "discard", _ => null };
         Task<JsonElement> Send(string method, JsonElement body)
         {
             trace.Add(method);
             if (method == "worktree_review")
-                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = identity with { revision = revision ?? identity.revision, issuedAt = issuedAt ?? identity.issuedAt }, text = summary }));
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { confirmation = identity with {
+                    subject = decision + ":" + reference.taskId, revision = revision ?? identity.revision, issuedAt = issuedAt ?? identity.issuedAt }, text = summary }));
             Check(method == "worktree_commit" && body.EnumerateObject().Count() == 4
-                && body.GetProperty("taskId").GetString() == reference.taskId && body.GetProperty("action").GetString() == reference.action
+                && body.GetProperty("taskId").GetString() == reference.taskId && body.GetProperty("action").GetString() == decision
                 && body.GetProperty("previewId").GetString() == previewId && body.GetProperty("confirmationId").GetString() == identity.confirmationId,
                 "commit echoes the selected decision, preview and service ticket only");
+            if (choice is not null)
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { reference.taskId, stage = pendingReceipt ? "pending" : "decided",
+                    choice = wrongChoice ? "B" : choice, privateRecord = "fixture-only" }));
             return Task.FromResult(JsonSerializer.SerializeToElement(new { accepted = true }));
         }
         var result = await DesktopWorktreeConfirmation.RunAsync(fields, Send, () => connected,
             (verified, text, expiresAt) => controller.Ask(null!, verified, _ =>
             {
                 trace.Add("asked");
-                Check(text == summary && verified.WindowKind == "worktree_adopt", "the native window receives the entire service review");
+                Check(text == summary && verified.WindowKind == "worktree_" + decision, "the native window receives the entire service review");
                 Check(expiresAt == DateTimeOffset.Parse(issuedAt ?? identity.issuedAt, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(300),
                     "the window expires exactly five minutes from service issuance");
                 if (lateClick) Thread.Sleep(expiresAt - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(100));
                 if (replaced) connected = false;
                 return new DialogAnswer(consent, false, consent, false, consent, consent ? "Confirmed" : "UserClosing");
             }));
-        Check(result.EnumerateObject().Count() == 1 && result.GetProperty("accepted").GetBoolean(), "only the receipt returns to the page");
+        if (choice is null) Check(result.EnumerateObject().Count() == 1 && result.GetProperty("accepted").GetBoolean(), "only the receipt returns to the page");
+        else Check(result.EnumerateObject().Count() == 3 && result.GetProperty("taskId").GetString() == reference.taskId &&
+            result.GetProperty("stage").GetString() == "decided" && result.GetProperty("choice").GetString() == choice,
+            "only the matching final choice returns to the page");
     }
     async Task StopBeforeCommit(Task operation, string code, params string[] expected)
     {
@@ -531,6 +544,14 @@ try
     await StopBeforeCommit(Decision(true, replaced: true), "WORKTREE_UNAVAILABLE", "worktree_review", "asked");
     await Decision(true);
     Check(trace.SequenceEqual(["worktree_review", "asked", "worktree_commit"]), "one commit follows an explicit confirmation");
+    foreach (var decision in new[] { "chooseA", "chooseB", "discardBoth" })
+    {
+        await StopBeforeCommit(Decision(false, decision: decision), "CONFIRMATION_CANCELLED", "worktree_review", "asked");
+        await Decision(true, decision: decision);
+        Check(trace.SequenceEqual(["worktree_review", "asked", "worktree_commit"]), "group choices require native consent");
+    }
+    await StopBeforeCommit(Decision(true, decision: "chooseA", pendingReceipt: true), "COMPARISON_PENDING", "worktree_review", "asked", "worktree_commit");
+    await StopBeforeCommit(Decision(true, decision: "chooseA", wrongChoice: true), "COMPARISON_PENDING", "worktree_review", "asked", "worktree_commit");
     var worktreeAudit = File.ReadAllText(controller.AuditPath);
     Check(worktreeAudit.Contains("worktree_adopt") && !worktreeAudit.Contains("fixture-only") && !worktreeAudit.Contains(new string('x', 80)),
         "worktree audit contains the choice and identity without review text");

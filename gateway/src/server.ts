@@ -161,6 +161,16 @@ server.tool("workbuddy_get_comparison", "Read a saved comparison and the draft f
 server.tool("workbuddy_compare_candidates", "Read only. Compare the two original candidates' independent checks, file lists and measured results. Supply the original groupDigest. No ranking, dispatch or adoption.", {
   groupId, expectedDigest:stageHash,
 }, ({groupId,expectedDigest})=>guard(async()=>({ok:true,comparison:store.worktrees.evidence(groupId,expectedDigest)})));
+server.tool("workbuddy_preview_comparison_choice", "Read both current patches and eligibility after both tasks have stopped and closed. Show the exact preview to the user before any decision. No write or reservation.", {
+  groupId, expectedDigest:stageHash,
+}, ({groupId,expectedDigest})=>guard(async()=>({ok:true,preview:store.worktrees.previewChoice(groupId,expectedDigest)})));
+server.tool("workbuddy_get_comparison_choice", "Read the original group decision after reconnect. Pending means the write is unconfirmed. Preserve both trees and do not retry, discard or choose another candidate.", {
+  groupId,
+}, ({groupId})=>guard(async()=>({ok:true,decision:store.worktrees.choiceStatus(groupId) ?? null})));
+server.tool("workbuddy_decide_comparison", "Only on explicit user confirmation of the exact current preview. Choose one patch or discard both trees. A choice retains the unselected directory. Use a fresh lowercase UUIDv4 requestId. On any interruption read workbuddy_get_comparison_choice before proceeding.", {
+  groupId,groupDigest:stageHash,choiceId:stageHash,decisionVersion:z.literal(0),requestId:z.string().uuid(),
+  choice:z.enum(["A","B","discard"]),
+}, input=>guard(async()=>({ok:true,decision:store.worktrees.decideChoice(input)})));
 server.tool("workbuddy_prepare_comparison_b", "Prepare B at the original commit after A has verified native stop and closure. Requires the original groupDigest. Use a separate session and manually authorized plan. Does not send or adopt.", {
   groupId, expectedDigest:stageHash,
 }, ({groupId,expectedDigest})=>guard(async()=>({ok:true,comparison:store.worktrees.prepareComparisonB(groupId, expectedDigest)})));

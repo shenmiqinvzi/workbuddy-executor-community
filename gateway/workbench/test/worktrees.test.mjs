@@ -4,7 +4,7 @@ import { desktopTimeout } from '../dispatch.mjs';
 import { treeLabel, filePatches, worktreeDetailPath, mountWorktrees } from '../worktrees.mjs';
 import { installMiniDom } from './support/mini-dom.mjs';
 
-async function openTree(overrides = {}, writable = true, writeError = Error('lost reply')) {
+async function openTree(overrides = {}, writable = true, response = Error('lost reply')) {
     const {body, document} = installMiniDom();
     const h = (tag, attrs, ...children) => {
         const node = document.createElement(tag);
@@ -24,7 +24,9 @@ async function openTree(overrides = {}, writable = true, writeError = Error('los
         conflicts:['src/value.txt'], adoptionBlocker:'WORKTREE_CONFLICT', ...overrides };
     const api = {kind:'live', read:async path => ({ok:true,value:path.endsWith(taskId) ? row : {items:[row]}})};
     const trees = mountWorktrees({h,source:()=>api,attentionIds:()=>[],canWrite:()=>writable,request:async (action,params)=>{
-        writes.push({action,params}); throw writeError;
+        writes.push({action,params});
+        if (typeof response === 'function') return response(row, params);
+        throw response;
     }});
     const tick = () => new Promise(resolve=>setImmediate(resolve));
     const id = name => document.getElementById('tree-' + name);
@@ -35,7 +37,7 @@ async function openTree(overrides = {}, writable = true, writeError = Error('los
     trees.attachTask(pane,taskId);
     pane.querySelector('.tree-task').click();
     await tick();
-    return {dialog,id,row,writes,tick,refresh,taskId,previewId};
+    return {dialog,id,row,writes,tick,refresh,taskId,previewId,api};
 }
 
 test('U5 conflicting, interrupted and occupied worktrees expose only the original decision or its cleanup', async () => {
@@ -162,7 +164,7 @@ test('U11 the list and detail identify the group and candidate without offering 
         assert.equal(dialog.querySelector('.tree-label').textContent,'已验收，不能单独采纳');
         assert.ok(dialog.textContent.includes(comparison.groupId));
         assert.ok(dialog.textContent.includes(comparison.groupDigest));
-        assert.match(dialog.textContent,/候选 B.*不能单独采纳.*尚未开放组内选择.*src\/value.txt/);
+        assert.match(dialog.textContent,/候选 B.*不能单独采纳.*最新组预览.*src\/value.txt/);
         assert.equal(id('adopt'),null);
         assert.equal(Boolean(id('discard')),writable);
         Object.assign(row,{canAdopt:true,adoptionBlocker:null});
@@ -198,6 +200,139 @@ test('U11 a peer refusal explains cleanup order and keeps the candidate identity
     assert.ok(dialog.textContent.includes(comparison.groupDigest));
     assert.doesNotMatch(dialog.textContent,/尚未开放|请先处理/);
     assert.equal(writes.length,1);
+});
+
+const choiceId = 'c'.repeat(64);
+const group = {groupId:comparison.groupId, groupDigest:comparison.groupDigest};
+const decision = (choice, state = 'decided') => ({state, decisionVersion:1, request:{...group, choiceId, choice}});
+function pair() {
+    return {comparison, conflicts:[], adoptionBlocker:'WORKTREE_COMPARISON_REQUIRED',
+        groupPreview:{...group,choiceId,decisionVersion:0,canDiscardAll:true,candidates:[
+            {slot:'A',taskId:'left',canAdopt:true,blocker:null},
+            {slot:'B',taskId:'worktree-1',canAdopt:true,blocker:null},
+        ]}};
+}
+
+test('U11.2 only matching writable group previews offer eligible choices and a separate discard-all confirmation', async () => {
+    const {dialog,id,row,refresh,writes,api} = await openTree(pair());
+    for (const action of ['chooseA','chooseB','discardBoth']) assert.ok(id(action));
+    assert.equal(id('adopt'), null);
+    assert.equal(id('discard'), null);
+    const old = id('chooseA');
+    Object.assign(row.groupPreview.candidates[0], {canAdopt:false,blocker:'WORKTREE_REVIEW_REQUIRED'});
+    row.groupPreview.canDiscardAll = false;
+    await refresh();
+    old.click();
+    assert.equal(id('chooseA'), null);
+    assert.equal(id('discardBoth'), null);
+    assert.ok(id('chooseB'));
+    assert.match(dialog.textContent,/候选 A.*独立验收/);
+    for (const change of [
+        {groupId:'different'}, {groupDigest:'e'.repeat(64)}, {choiceId:'invalid'}, {decisionVersion:1},
+        {candidates:[{slot:'A',taskId:'left',canAdopt:true},{slot:'B',taskId:'wrong',canAdopt:true}]},
+        {candidates:[row.groupPreview.candidates[1],row.groupPreview.candidates[1]]},
+    ]) {
+        row.groupPreview = {...pair().groupPreview,...change};
+        await refresh();
+        assert.match(dialog.textContent,/组预览与当前候选不匹配/);
+        for (const action of ['chooseA','chooseB','discardBoth','discard','adopt']) assert.equal(id(action),null);
+    }
+    row.groupPreview = pair().groupPreview;
+    api.kind = 'sample';
+    await refresh();
+    assert.match(dialog.textContent,/当前窗口只读/);
+    for (const action of ['chooseA','chooseB','discardBoth','discard','adopt']) assert.equal(id(action),null);
+    assert.deepEqual(writes,[]);
+    const readOnly = await openTree(pair(), false);
+    assert.match(readOnly.dialog.textContent,/候选 A.*候选 B.*当前窗口只读/);
+    for (const action of ['chooseA','chooseB','discardBoth','discard','adopt']) assert.equal(readOnly.id(action),null);
+});
+
+test('U11.2 group writes use the open task and group choice id, with fresh independent discard for the retained tree', async () => {
+    for (const [action,choice] of [['chooseA','A'],['chooseB','B'],['discardBoth','discard']]) {
+        const retainedId = 'd'.repeat(64);
+        const {id,writes,dialog,taskId,tick} = await openTree(pair(),true,(row,params) => {
+            row.groupDecision = decision(choice);
+            delete row.groupPreview;
+            if (choice === 'A' && params.action === 'chooseA') {
+                row.previewId = retainedId;
+            } else {
+                row.stage = 'closed';
+                row.receipt = {taskId:row.taskId,comparison,previewId:row.previewId,decision:choice === 'B'?'adopt':'discard',
+                    cleanupPending:false,files:['src/value.txt'],resolvedAt:'2026-12-23T08:00:00.000Z'};
+            }
+            return {taskId:row.taskId, stage:params.action === 'discard' ? 'closed' : 'decided', choice};
+        });
+        const control = id(action);
+        control.click();
+        control.click();
+        await tick();
+        assert.deepEqual(writes,[{action:'worktree',params:{taskId,action,previewId:choiceId}}]);
+        assert.match(dialog.textContent,new RegExp('组决定' + (choice === 'discard' ? '全部放弃' : '已采纳候选 ' + choice)));
+        for (const other of ['chooseA','chooseB','discardBoth','adopt']) assert.equal(id(other),null);
+        if (choice === 'A') {
+            assert.match(dialog.textContent,/未选中.*只移除此隔离目录/);
+            id('discard').click();
+            await tick();
+            assert.deepEqual(writes[1],{action:'worktree',params:{taskId,action:'discard',previewId:retainedId}});
+        }
+        assert.equal(id('discard'), null);
+    }
+});
+
+test('U11.2 an unavailable group preview cannot fall back to discarding B as a single tree', async () => {
+    const {dialog,id,row,refresh,writes,taskId,previewId} = await openTree({
+        comparison, comparisonUnavailable:true, conflicts:[], canDiscard:true,
+        adoptionBlocker:'WORKTREE_COMPARISON_REQUIRED',
+    });
+    assert.match(dialog.textContent,/组预览无法核对.*保留两个目录/);
+    for (const action of ['chooseA','chooseB','discardBoth','adopt','discard','cleanup']) assert.equal(id(action),null);
+    Object.assign(row,{draftIssue:'COMPARISON_TERMS',taskState:null});
+    await refresh();
+    assert.ok(id('discard'));
+    Object.assign(row,{draftIssue:undefined,taskState:'accepted',stage:'cleanup',groupDecision:decision('B'),
+        receipt:{taskId,previewId,comparison,decision:'adopt',cleanupPending:true,cleanupCode:'EBUSY',
+            resolvedAt:'2026-12-23T08:00:00.000Z',files:['src/value.txt']}});
+    await refresh();
+    assert.ok(id('cleanup'));
+    assert.equal(id('discard'),null);
+    assert.deepEqual(writes,[]);
+});
+
+test('U11.3 interrupted group decisions block both trees until a matching durable outcome, then only cleanup is offered', async () => {
+    const {dialog,id,row,writes,taskId,previewId,refresh,tick} = await openTree(pair());
+    id('chooseB').click();
+    await tick();
+    await refresh();
+    assert.match(dialog.textContent,/比较组决定待核对.*不要重复写回/);
+    assert.doesNotMatch(dialog.textContent,/尚未写回原项目/);
+    assert.equal(id('chooseB'),null);
+    row.groupDecision = decision('B','pending');
+    row.stage = 'resolving';
+    delete row.groupPreview;
+    await refresh();
+    for (const action of ['chooseA','chooseB','discardBoth','adopt','discard','cleanup']) assert.equal(id(action),null);
+    assert.equal(writes.length,1);
+    row.stage = 'cleanup';
+    row.receipt = {taskId,previewId,comparison,decision:'adopt',cleanupPending:true,cleanupCode:'EBUSY',
+        resolvedAt:'2026-12-23T08:00:00.000Z',files:['src/value.txt']};
+    await refresh();
+    assert.equal(id('cleanup'),null);
+    row.groupDecision = decision('B');
+    row.groupDecision.request.groupDigest = 'd'.repeat(64);
+    await refresh();
+    assert.equal(id('cleanup'),null);
+    row.groupDecision = decision('B');
+    await refresh();
+    assert.match(dialog.textContent,/已采纳候选 B.*隔离目录仍被占用/);
+    assert.equal(id('discard'),null);
+    id('cleanup').click();
+    await tick();
+    assert.deepEqual(writes.map(w=>w.params),[{taskId,action:'chooseB',previewId:choiceId},{taskId,action:'cleanup',previewId}]);
+    const peer = await openTree({...pair(),comparison:{...comparison,slot:'A'},stage:'resolving',
+        groupDecision:decision('B','pending')});
+    assert.match(peer.dialog.textContent,/比较组决定待核对/);
+    for (const action of ['chooseA','chooseB','discardBoth','adopt','discard','cleanup']) assert.equal(peer.id(action),null);
 });
 
 test('MCP dot identifiers survive browser URL normalization and remain distinct from literal escapes', () => {

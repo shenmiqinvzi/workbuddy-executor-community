@@ -24,7 +24,7 @@ const wb = { executorId: "workbuddy" as const, connectionId: "local-workbuddy", 
 
 // Only the adapters are synthetic. Each accepted candidate must pass the same
 // local command on its own checkout, with the ordinary scope and stop checks.
-function fixture(t: TestContext) {
+function fixture(t: TestContext, trackedOutput = false) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "compare-admit-")));
   const source = path.join(root, "user", "project"), runs = path.join(root, "runs");
   const store = new TaskStore(path.join(root, "state", "tasks.sqlite"));
@@ -34,6 +34,7 @@ function fixture(t: TestContext) {
     "-c", "commit.gpgsign=false", ...args], { cwd: source, windowsHide: true, stdio: "pipe" });
   git("init", "-q");
   git("config", "core.autocrlf", "false");
+  if (trackedOutput) fs.writeFileSync(path.join(source, "due.mjs"), "export const due = hours => hours > 48;\n");
   fs.writeFileSync(path.join(source, "checks", "verify.mjs"), [
     "import assert from 'node:assert/strict';",
     "import { due } from '../due.mjs';",
@@ -359,4 +360,234 @@ test("U11.2 a failed required check retains A's evidence and blocks B until expl
   assert.deepEqual(await service.runReviewCommand(run), result);
   assert.equal(fs.readFileSync(original, "utf8"), broken);
   assert(!fs.existsSync(path.join(spec.source, "due.mjs")));
+
+  const choice = trees.previewChoice(group.groupId, group.groupDigest);
+  assert.deepEqual(choice.candidates.map(c => [c.slot, c.canAdopt]), [["A", false], ["B", true]]);
+  assert.throws(() => trees.decideChoice(choiceRequest(choice, "A")), { code: "COMPARISON_INELIGIBLE" });
+  assert.equal(trees.choiceStatus(group.groupId), undefined);
+  assert.equal(trees.decideChoice(choiceRequest(choice, "B")).state, "decided");
+  assert.equal(trees.status(taskB).receipt?.decision, "adopt");
+  assert.equal(trees.status(taskA).stage, "open");
+  assert.equal(trees.preview(taskA).canAdopt, false);
+  assert.equal(fs.readFileSync(original, "utf8"), broken);
+  assert.equal(fs.readFileSync(path.join(spec.source, "due.mjs"), "utf8"), "export const due = hours => hours >= 48;\n");
+  assert.deepEqual(store.reviews.get(taskA, reviewId), record);
+});
+
+type ChoicePreview = ReturnType<TaskStore["worktrees"]["previewChoice"]>;
+function choiceRequest(preview: ChoicePreview, choice: "A" | "B" | "discard") {
+  const { groupId, groupDigest, choiceId } = preview;
+  assert.equal(preview.decisionVersion, 0);
+  return { groupId, groupDigest, choiceId, decisionVersion: 0 as const, requestId: randomUUID(), choice };
+}
+
+async function acceptedPair(t: TestContext, trackedOutput = false) {
+  const f = fixture(t, trackedOutput);
+  const { store, service, request, finish, group, spec, first } = f;
+  const trees = store.worktrees;
+  const codeA = "export const due = hours => hours >= 48;\n";
+  const codeB = "export const due = hours => 48 - hours <= 0;\n";
+  async function accept(draft: Draft, code: string) {
+    await service.send(request(draft));
+    fs.writeFileSync(path.join(draft.workspace, "due.mjs"), code, { flag: trackedOutput ? "w" : "wx" });
+    await finish(draft.taskId);
+  }
+  await accept(first, codeA);
+  const second = trees.prepareComparisonB(group.groupId, group.groupDigest).candidates[1]!.draft!;
+  service.registerWorkspace(second.terms.workspaceId, second.workspace, "Second");
+  await accept(second, codeB);
+  const output = path.join(spec.source, "due.mjs");
+  assert.equal(fs.existsSync(output), trackedOutput);
+  assert.equal(trees.choiceStatus(group.groupId), undefined);
+  const preview = trees.previewChoice(group.groupId, group.groupDigest);
+  assert.equal(preview.source, spec.source);
+  assert.equal(preview.base, group.base);
+  assert.equal(preview.canDiscardAll, true);
+  assert.deepEqual(preview.candidates.map(c => [c.slot, c.canAdopt, c.blocker, c.diffIssue]),
+    [["A", true, null, null], ["B", true, null, null]]);
+  assert(preview.candidates[0]!.diff.includes(codeA.trim()));
+  assert(preview.candidates[1]!.diff.includes(codeB.trim()));
+  return { ...f, trees, second, codeA, codeB, output, preview };
+}
+
+function writes(store: TaskStore) {
+  return store.database.prepare("SELECT total_changes() AS count").get()!.count;
+}
+
+test("U11.2 group choice accepts one of two independent selections and invalidates the old single-tree confirmation", async t => {
+  const { store, trees, group, spec, first, second, preview, output, codeA, codeB } = await acceptedPair(t);
+  const peer = new TaskStore(store.file);
+  try {
+    const competing = peer.worktrees.previewChoice(group.groupId, group.groupDigest);
+    assert.equal(competing.choiceId, preview.choiceId);
+    const left = choiceRequest(preview, "A"), right = choiceRequest(competing, "B");
+    const oldB = peer.worktrees.preview(spec.taskB);
+    assert.equal(oldB.canAdopt, false);
+    assert.throws(() => peer.worktrees.finish(spec.taskB, "adopt", oldB.previewId));
+    assert.throws(() => store.atomic(() => trees.decideChoice(left)), { code: "COMPARISON_CONFLICT" });
+    assert.equal(trees.choiceStatus(group.groupId), undefined);
+    assert(!fs.existsSync(output));
+    const decision = trees.decideChoice(left);
+    assert.equal(decision.state, "decided");
+    assert.equal(decision.decisionVersion, 1);
+    assert.deepEqual(decision.request, left);
+    assert.deepEqual(peer.worktrees.choiceStatus(group.groupId), decision);
+    assert.equal(trees.status(spec.taskA).receipt?.decision, "adopt");
+    assert.equal(trees.status(spec.taskA).stage, "closed");
+    assert(!fs.existsSync(first.workspace));
+    assert.equal(fs.readFileSync(output, "utf8"), codeA);
+    assert.equal(trees.status(spec.taskB).stage, "open");
+    assert.equal(trees.status(spec.taskB).receipt, null);
+    assert.equal(fs.readFileSync(path.join(second.workspace, "due.mjs"), "utf8"), codeB);
+    assert.throws(() => peer.worktrees.decideChoice(right), { code: "COMPARISON_DECIDED" });
+    assert.throws(() => peer.worktrees.decideChoice({ ...right, requestId: left.requestId }), { code: "COMPARISON_DECIDED" });
+    assert.throws(() => peer.worktrees.finish(spec.taskB, "discard", oldB.previewId), { code: "WORKTREE_STALE" });
+    assert.equal(fs.readFileSync(output, "utf8"), codeA);
+
+    // A duplicate is a read of the original decision, even after a user edit.
+    fs.writeFileSync(output, "user edit after adoption\n");
+    const originalWrites = writes(peer);
+    assert.deepEqual(peer.worktrees.decideChoice(left), decision);
+    assert.equal(writes(peer), originalWrites);
+    const fresh = peer.worktrees.preview(spec.taskB);
+    assert.notEqual(fresh.previewId, oldB.previewId);
+    assert(fresh.canDiscard && !fresh.canAdopt);
+    assert.throws(() => peer.worktrees.finish(spec.taskB, "adopt", fresh.previewId));
+    assert.equal(peer.worktrees.finish(spec.taskB, "discard", fresh.previewId).cleanupPending, false);
+    assert(!fs.existsSync(second.workspace));
+    assert.equal(fs.readFileSync(output, "utf8"), "user edit after adoption\n");
+    assert.deepEqual(trees.choiceStatus(group.groupId), decision);
+  } finally { peer.close(); }
+});
+
+test("U11.3 group choice rejects a late untracked collision and explicit discard preserves source bytes and index", async t => {
+  const { trees, group, spec, first, second, preview, output, git } = await acceptedPair(t);
+  const old = choiceRequest(preview, "B");
+  fs.writeFileSync(output, "untracked user result\n", { flag: "wx" });
+  assert.throws(() => trees.decideChoice(old), { code: "WORKTREE_STALE" });
+  assert.equal(trees.choiceStatus(group.groupId), undefined);
+  assert.equal(fs.readFileSync(output, "utf8"), "untracked user result\n");
+  for (const id of [spec.taskA, spec.taskB]) assert.equal(trees.status(id).stage, "open");
+
+  const input = path.join(spec.source, "checks", "verify.mjs");
+  fs.appendFileSync(input, "\n// staged change\n");
+  git("add", "--", "checks/verify.mjs");
+  fs.appendFileSync(input, "// unstaged change\n");
+  const snapshot = () => [input, output, path.join(spec.source, ".git", "index")].map(file => fs.readFileSync(file));
+  const before = snapshot();
+  const current = trees.previewChoice(group.groupId, group.groupDigest);
+  assert.notEqual(current.choiceId, preview.choiceId);
+  assert(current.canDiscardAll && current.candidates.every(c => !c.canAdopt));
+  assert.throws(() => trees.decideChoice(choiceRequest(preview, "discard")), { code: "WORKTREE_STALE" });
+  const request = choiceRequest(current, "discard");
+  const record = trees.decideChoice(request);
+  assert.equal(record.state, "decided");
+  assert.deepEqual(record.request, request);
+  for (const id of [spec.taskA, spec.taskB]) {
+    const status = trees.status(id);
+    assert.equal(status.receipt?.decision, "discard");
+    assert.equal(status.stage, "closed");
+  }
+  assert(!fs.existsSync(first.workspace) && !fs.existsSync(second.workspace));
+  assert.deepEqual(trees.decideChoice(request), record);
+  assert.deepEqual(snapshot(), before);
+});
+
+test("U11.3 tracked destination edited after preview invalidates the old choice without overwriting it", async t => {
+  const { trees, group, spec, preview, output, git } = await acceptedPair(t, true);
+  const request = choiceRequest(preview, "A");
+  const indexed = git("show", ":due.mjs");
+  assert.deepEqual(fs.readFileSync(output), indexed);
+  const edited = "export const due = hours => hours >= 72; // local change\n";
+  fs.writeFileSync(output, edited);
+  assert.throws(() => trees.decideChoice(request), { code: "WORKTREE_STALE" });
+  assert.equal(trees.choiceStatus(group.groupId), undefined);
+  const refreshed = trees.previewChoice(group.groupId, group.groupDigest);
+  assert.notEqual(refreshed.choiceId, preview.choiceId);
+  assert(refreshed.candidates.every(item => !item.canAdopt));
+  assert.equal(fs.readFileSync(output, "utf8"), edited);
+  assert.deepEqual(git("show", ":due.mjs"), indexed);
+  for (const id of [spec.taskA, spec.taskB]) {
+    assert.equal(trees.status(id).stage, "open");
+    assert.equal(trees.status(id).receipt, null);
+  }
+});
+
+test("U11.3 locked winner cleanup retries only removal and preserves the user's later edit and unchosen tree", async t => {
+  const { store, trees, group, spec, first, second, output, preview, codeA, codeB, git } = await acceptedPair(t);
+  const request = choiceRequest(preview, "A");
+  git("worktree", "lock", first.workspace);
+  try {
+    assert.equal(trees.decideChoice(request).state, "decided");
+    assert.equal(fs.readFileSync(output, "utf8"), codeA);
+    assert.equal(trees.status(spec.taskA).stage, "cleanup");
+  } finally { git("worktree", "unlock", first.workspace); }
+  const decision = trees.choiceStatus(group.groupId)!;
+  const receipt = trees.status(spec.taskA).receipt!;
+  assert.deepEqual(decision.request, request);
+  assert.equal(receipt.decision, "adopt");
+  assert.equal(receipt.previewId, preview.candidates[0]!.previewId);
+  assert(receipt.cleanupPending && receipt.cleanupCode);
+  const retained = trees.status(spec.taskB);
+  assert.equal(retained.stage, "open");
+  assert.equal(retained.receipt, null);
+  const edited = "user edit after the successful writeback\n";
+  fs.writeFileSync(output, edited);
+  const peer = new TaskStore(store.file);
+  try {
+    const current = peer.worktrees;
+    const before = writes(peer);
+    assert.deepEqual(current.decideChoice(request), decision);
+    assert.equal(writes(peer), before);
+    assert(fs.existsSync(first.workspace));
+    assert.deepEqual(current.status(spec.taskA).receipt, receipt);
+    assert.throws(() => current.decideChoice(choiceRequest(preview, "B")), { code: "COMPARISON_DECIDED" });
+    const retry = () => current.retryCleanup(spec.taskA, "adopt", receipt.previewId);
+    const done = retry();
+    const { cleanupCode, ...original } = receipt;
+    assert.deepEqual(done, { ...original, cleanupPending: false });
+    assert.equal(current.status(spec.taskA).stage, "closed");
+    assert(!fs.existsSync(first.workspace));
+    assert.throws(retry, { code: "WORKTREE_STALE" });
+    assert.deepEqual(current.choiceStatus(group.groupId), decision);
+    assert.deepEqual(current.status(spec.taskB), retained);
+    assert.equal(fs.readFileSync(path.join(second.workspace, "due.mjs"), "utf8"), codeB);
+    assert.equal(fs.readFileSync(output, "utf8"), edited);
+  } finally { peer.close(); }
+});
+
+test("U11.3 group choice stays pending after writeback without a receipt and freezes both trees on restart", async t => {
+  const { store, trees, group, first, second, preview, output, codeB } = await acceptedPair(t);
+  const selectB = choiceRequest(preview, "B"), selectA = choiceRequest(preview, "A");
+  store.database.exec("CREATE TRIGGER interrupt_choice BEFORE UPDATE OF receipt ON task_worktrees " +
+    "WHEN OLD.stage='resolving' AND NEW.receipt IS NOT NULL " +
+    "BEGIN SELECT RAISE(ABORT, 'synthetic lost group receipt'); END");
+  try { assert.throws(() => trees.decideChoice(selectB), { code: "COMPARISON_PENDING" }); }
+  finally { store.database.exec("DROP TRIGGER interrupt_choice"); }
+  assert.equal(fs.readFileSync(output, "utf8"), codeB);
+  const restarted = new TaskStore(store.file);
+  try {
+    const current = restarted.worktrees;
+    const pending = current.choiceStatus(group.groupId);
+    assert(pending);
+    assert.equal(pending.state, "pending");
+    assert.equal(pending.decisionVersion, 1);
+    assert.deepEqual(pending.request, selectB);
+    fs.writeFileSync(output, "manual edit during recovery\n");
+    const before = writes(restarted);
+    assert.deepEqual(current.decideChoice(selectB), pending);
+    assert.equal(writes(restarted), before);
+    assert.throws(() => current.decideChoice(selectA), { code: "COMPARISON_DECIDED" });
+    assert.throws(() => current.decideChoice(choiceRequest(preview, "discard")), { code: "COMPARISON_DECIDED" });
+    for (const item of preview.candidates) {
+      assert.equal(current.status(item.taskId).stage, "resolving");
+      assert.equal(current.status(item.taskId).receipt, null);
+      for (const action of ["adopt", "discard"] as const)
+        assert.throws(() => current.finish(item.taskId, action, item.previewId));
+    }
+    assert.deepEqual(current.choiceStatus(group.groupId), pending);
+    assert(fs.existsSync(first.workspace) && fs.existsSync(second.workspace));
+    assert.equal(fs.readFileSync(output, "utf8"), "manual edit during recovery\n");
+    assert.equal(restarted.listTasks().length, 2);
+  } finally { restarted.close(); }
 });

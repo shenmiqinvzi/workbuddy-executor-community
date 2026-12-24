@@ -13,9 +13,46 @@ const crossReviewLabels = {
     WORKTREE_CROSS_REVIEW_BLOCKED: '交叉审查有待解决的问题',
 };
 const comparisonMessages = {
-    WORKTREE_COMPARISON_REQUIRED: '比较组中的候选不能单独采纳。当前版本尚未开放组内选择，关闭窗口可保留隔离修改。',
+    WORKTREE_COMPARISON_REQUIRED: '比较组中的候选不能单独采纳。请核对两份候选的最新组预览，关闭窗口可保留隔离修改。',
     COMPARISON_PEER: '如需放弃候选 A，请先处理同组的候选 B，待 B 清理完成后刷新预览。',
+    COMPARISON_CONFLICT: '组预览或决定已变化，请刷新并核对两份候选。',
+    COMPARISON_DECIDED: '该组已有决定或正在处理，请核对原回执。',
+    COMPARISON_PENDING: '尚未核实组决定，请查看原回执。',
+    COMPARISON_WAIT: '请先核对两份候选的停止、关闭和隔离目录状态。',
+    COMPARISON_CORRUPT: '比较组记录无法核实，请保留现场并核对原决定。',
 };
+const groupActions = { chooseA:'A', chooseB:'B', discardBoth:'discard' };
+const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const groupOf = row => row.comparison ?? row.receipt?.comparison;
+function matchesGroup(row, item) {
+    const group = groupOf(row);
+    return ['A','B'].includes(group?.slot) && typeof group.groupId === 'string' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(group.groupId) &&
+        hash(group.groupDigest) && item?.groupId === group.groupId && item.groupDigest === group.groupDigest;
+}
+function groupOptions(row) {
+    const preview = row.groupPreview, report = row.comparisonEvidence;
+    if (row.stage !== 'open' || row.receipt || row.groupDecision || !matchesGroup(row, preview) ||
+        preview.decisionVersion !== 0 || !hash(preview.choiceId) || typeof preview.canDiscardAll !== 'boolean' ||
+        !Array.isArray(preview.candidates) || preview.candidates.length !== 2) return;
+    const candidates = ['A','B'].map(slot => preview.candidates.find(c => c?.slot === slot));
+    if (candidates.some(c => !c || typeof c.taskId !== 'string' || !c.taskId.trim() || typeof c.canAdopt !== 'boolean') ||
+        candidates[0].taskId === candidates[1].taskId ||
+        !candidates.some(c => c.slot === row.comparison.slot && c.taskId === row.taskId)) return;
+    if (report && (!matchesGroup(row, report) || !Array.isArray(report.candidates) || report.candidates.length !== 2 ||
+        !candidates.every(c => report.candidates.some(r => r?.slot === c.slot && r.taskId === c.taskId)))) return;
+    return candidates;
+}
+function confirmedChoice(row) {
+    const decision = row.groupDecision, request = decision?.request;
+    if (decision?.state !== 'decided' || decision.decisionVersion !== 1 ||
+        !matchesGroup(row, request) || !hash(request.choiceId) || !['A','B','discard'].includes(request.choice)) return;
+    const chosen = request.choice === groupOf(row).slot;
+    if (row.stage === 'open') {
+        if (chosen || request.choice === 'discard' || row.receipt || !hash(row.previewId) || row.previewId === request.choiceId) return;
+    } else if (!decided(row) || row.receipt.decision !== (chosen ? 'adopt' : 'discard')) return;
+    return request.choice;
+}
 const blockers = {
     SOURCE_HEAD_CHANGED: '原项目分支或提交已改变，请核对基线。',
     ISOLATED_INDEX_CHANGED: '隔离目录暂存区已改变，请核对原暂存状态。',
@@ -49,6 +86,14 @@ function decided(row) {
 }
 export function worktreeRecovery(row, uncertain = false) {
     const { receipt, stage } = row;
+    if ((row.groupDecision && !confirmedChoice(row)) || (uncertain && groupOf(row)) ||
+        (stage === 'resolving' && groupOf(row))) return {
+        code:'worktree_unknown', title:'比较组决定待核对',
+        known:'尚未核实比较组的完整回执。',
+        missing:'组决定、原项目写回结果和两份候选的目录状态。',
+        next:'刷新预览，核对组回执、原项目和两个隔离目录的文件变化。',
+        blocked:'保留两个候选。不要重复写回、放弃或清理任何目录。'
+    };
     if (decided(row)) {
         if (stage !== 'cleanup') return null;
         const locked = receipt.cleanupCode === 'EBUSY';
@@ -82,6 +127,7 @@ export function treeLabel(row) {
         return label + (row.stage === 'cleanup' ? '，待清理' : '，已清理');
     }
     if (row.stage !== 'open') return (row.stage === 'creating' ? '创建' : '处理') + '结果待核对';
+    if (confirmedChoice(row)) return '未选中，隔离修改已保留';
     if (row.taskState === null) return '尚未派工';
     if (row.taskState === 'accepted') {
         const code = adoptionBlocker(row);
@@ -124,7 +170,8 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     document.body.append(dialog);
     let rows = [], listError = '', listRequest, detailRequest, selected, history = false, loaded = false, taskLink;
     const pending = () => rows.filter(row => row.stage !== 'closed');
-    const uncertain = new Set();
+    const uncertain = new Set(), uncertainGroups = new Set();
+    const unresolved = row => uncertain.has(row.taskId) || uncertainGroups.has(groupOf(row)?.groupId);
     let writing = null;
     function update() {
         const items = pending();
@@ -197,10 +244,11 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             conflicts.map(file => h('p', { class: 'notice error' }, '冲突文件 · ', file)),
             row.conflicts.filter(item => Object.hasOwn(blockers, item) && !conflicts.includes(item))
                 .map(item => h('p', { class: 'notice error' }, blockers[item])),
-            (row.comparison || Object.hasOwn(comparisonMessages, code)) &&
+            !row.groupPreview && !row.groupDecision && (row.comparison || Object.hasOwn(comparisonMessages, code)) &&
                 h('p', { class: 'notice' }, comparisonMessages.WORKTREE_COMPARISON_REQUIRED),
             row.draftIssue && h('p', { class: 'notice error' }, '建立候选时基线或检查输入不一致。已保留目录，不能派工，请核对后决定是否放弃。'),
-            code === 'COMPARISON_PEER' && h('p', { class: 'notice' }, comparisonMessages.COMPARISON_PEER),
+            code === 'COMPARISON_PEER' && !row.groupPreview && !row.groupDecision &&
+                h('p', { class: 'notice' }, comparisonMessages.COMPARISON_PEER),
             Object.hasOwn(crossReviewLabels, code)
                 ? h('p', { class: 'notice' }, blockers[code], ' 当前不能采纳。关闭窗口可保留隔离修改，待审查后再处理。')
                 : code && !row.draftIssue && !Object.hasOwn(comparisonMessages, code) && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(code)
@@ -212,12 +260,40 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             }), row.diff && !patches.size ? h('pre', { tabindex: '0' }, row.diff) : null),
         ];
     }
+    function groupControls(row, decide) {
+        const candidates = groupOptions(row);
+        if (!candidates) return h('p', { class:'notice error', role:'alert' }, '组预览与当前候选不匹配。请刷新并核对比较组与两份任务编号。');
+        return h('section', {class:'tree-choices','aria-label':'比较组决定'},
+            h('h3', {}, '比较组决定'),
+            h('p', {}, '最多采纳一份补丁。未选中的隔离目录会保留，放弃时需另行确认。关闭窗口可稍后处理。'),
+            h('div', {class:'tree-options'}, candidates.map(c => {
+                const eligible = c.canAdopt && c.blocker == null;
+                return h('div', {}, h('strong', {}, '候选 ' + c.slot), h('code', {}, c.taskId),
+                    eligible && decide ? decide('choose' + c.slot, '核对并采纳 ' + c.slot)
+                        : h('p', {}, eligible ? '可供选择' : blockers[c.blocker] ?? '暂不能采纳，请核对差异和验收记录。'));
+            })),
+            decide && row.groupPreview.canDiscardAll && h('div', {class:'tree-actions'},
+                decide('discardBoth','全部放弃'), h('span', {}, '移除两份隔离目录，保留原项目。')),
+            !decide && h('p', {}, '当前窗口只读。'));
+    }
     function actions(row) {
-        if (source().kind !== 'live' || !canWrite() || !['open', 'cleanup'].includes(row.stage)) return null;
-        if (writing) return h('p', { role: 'status' }, '请在桌面窗口核对并确认，随后将查询处理回执。');
-        if (uncertain.has(row.taskId) || (row.receipt && !decided(row))) return null;
-        const decide = (action, label) => button(label, () => submit(row, action), { id: 'tree-' + action });
+        if (unresolved(row) || (row.receipt && !decided(row)) || !['open', 'cleanup'].includes(row.stage)) return null;
+        // A failed group read is not permission to fall back to the old
+        // single-tree action. Keep explicit failed checkouts discardable.
+        if (row.comparisonUnavailable && groupOf(row) && !row.groupDecision && !row.draftIssue)
+            return h('p', { class:'notice error', role:'alert' }, '组预览无法核对，已暂停处理。请保留两个目录并刷新预览。');
+        const writable = source().kind === 'live' && canWrite();
+        if (writable && writing) return h('p', { role: 'status' }, '请在桌面窗口核对并确认，随后将查询处理回执。');
+        const current = detailRequest;
+        const decide = (action, label) => button(label, () => {
+            if (dialog.open && current === detailRequest && !current.signal.aborted) void submit(row, action);
+        }, { id: 'tree-' + action });
+        if (row.groupPreview && !row.groupDecision) return groupControls(row, writable ? decide : null);
+        if (!writable) return null;
         if (row.stage === 'cleanup') return decided(row) ? decide('cleanup', '重试清理') : null;
+        if (row.groupDecision) return confirmedChoice(row) && row.canDiscard === true
+            ? h('div', {class:'tree-actions'}, decide('discard','放弃未选中的候选 ' + row.comparison.slot),
+                h('span', {}, '只移除此隔离目录，已采纳的补丁保持不变。')) : null;
         if (row.adoptionBlocker === 'COMPARISON_PEER' || (!row.canDiscard && !row.canAdopt)) return null;
         return h('div', { class: 'tree-actions' },
             row.canAdopt && !adoptionBlocker(row) && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
@@ -226,15 +302,23 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     }
     async function submit(row, action) {
         const api = source(), { taskId } = row;
-        if (writing || uncertain.has(taskId) || api.kind !== 'live' || !canWrite() || selected !== taskId) return;
-        const previewId = action === 'cleanup' ? row.receipt.previewId : row.previewId;
+        if (writing || unresolved(row) || api.kind !== 'live' || !canWrite() || selected !== taskId) return;
+        const choice = groupActions[action];
+        const groupId = groupOf(row)?.groupId;
+        const previewId = choice ? row.groupPreview.choiceId : action === 'cleanup' ? row.receipt.previewId : row.previewId;
         writing = taskId;
         renderDetail(row);
         let message = '';
         try {
             const result = await request('worktree', { taskId, action, previewId });
-            if (result?.taskId !== taskId || !['closed', 'cleanup'].includes(result.stage)) throw Error();
+            if (result?.taskId !== taskId || (choice ? result.stage !== 'decided' || result.choice !== choice
+                : !['closed', 'cleanup'].includes(result.stage))) throw Error();
+            // Even a successful reply must not re-enable a stale preview from
+            // the other candidate before the durable group decision is read.
+            if (choice) uncertainGroups.add(groupId);
         } catch (error) {
+            if (choice && ['COMPARISON_PENDING','COMPARISON_DECIDED','COMPARISON_CORRUPT'].includes(error.code))
+                uncertainGroups.add(groupId);
             if (error.code === 'CONFIRMATION_CANCELLED') message = '已取消本次确认，未提交操作。';
             else if (Object.hasOwn(comparisonMessages, error.code)) message = comparisonMessages[error.code];
             else if (Object.hasOwn(crossReviewLabels, error.code)) message = crossReviewLabels[error.code] + '，本次未采纳。';
@@ -242,7 +326,8 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
                 message = error.code === 'WORKTREE_STALE' ? '文件或审查状态已变化，旧确认已失效。请重新核对。'
                     : '操作未完成，请核对最新回执。' + (error.message || error.code);
             } else {
-                uncertain.add(taskId);
+                if (choice) uncertainGroups.add(groupId);
+                else uncertain.add(taskId);
                 message = '未收到确认结果，已重新查询回执。';
             }
         } finally {
@@ -294,12 +379,14 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
     }
     function renderDetail(row, message = '') {
         const { receipt, stage, taskId } = row;
-        const diagnosis = worktreeRecovery(row, uncertain.has(taskId));
+        const diagnosis = worktreeRecovery(row, unresolved(row));
         const unknown = diagnosis?.code === 'worktree_unknown';
         if (!receipt && !unknown && message === comparisonMessages[adoptionBlocker(row)]) message = '';
         const fields = [['原项目', row.source], ['隔离目录', row.workspace], ['任务编号', taskId]];
-        const comparison = row.comparison ?? receipt?.comparison;
+        const comparison = groupOf(row);
         if (comparison) fields.push(['比较组', comparison.groupId], ['方案', '候选 ' + comparison.slot], ['组摘要', comparison.groupDigest]);
+        const choice = confirmedChoice(row);
+        if (choice) fields.push(['组决定', choice === 'discard' ? '全部放弃' : '已采纳候选 ' + choice]);
         if (row.base) fields.push(['基线', row.base]);
         if (decided(row)) fields.push(['决定时间', formatTime(receipt.resolvedAt)]);
         frame(h('h3', { class: 'tree-label' }, unknown ? '处理结果待核对' : treeLabel(row)),
@@ -314,9 +401,9 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
                 h('h3', {}, '处理回执 · ' + receipt.files.length + ' 个文件'),
                 h('ul', {}, receipt.files.map(file => h('li', {}, file))),
             ] : [
-                h('p', {}, '隔离修改尚未写回原项目。'), changes(row),
+                h('p', {}, choice ? '这份候选未写回原项目。保留目录可继续核对文件。' : '隔离修改尚未写回原项目。'), changes(row),
             ],
-            actions(row));
+            !unknown && actions(row));
     }
     async function detail(id, { message = '' } = {}) {
         selected = id;
@@ -330,6 +417,9 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             // A manual refresh can still read an open tree while the first
             // request is in flight. Only a matching saved decision clears it.
             if (decided(body.value)) uncertain.delete(id);
+            if (confirmedChoice(body.value)) uncertainGroups.delete(groupOf(body.value).groupId);
+            else if (body.value.groupDecision?.state === 'pending' && groupOf(body.value))
+                uncertainGroups.add(groupOf(body.value).groupId);
             renderDetail(body.value, message);
         } catch (error) {
             if (request.signal.aborted || api !== source() || !dialog.open) return;

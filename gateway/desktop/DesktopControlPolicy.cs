@@ -82,7 +82,7 @@ internal static class DesktopControlPolicy
             if (parameters.EnumerateObject().Count() != 3
                 || !parameters.TryGetProperty("taskId", out var task) || !IsIdentity(task) || string.IsNullOrWhiteSpace(task.GetString())
                 || !parameters.TryGetProperty("action", out var choice) || choice.ValueKind != JsonValueKind.String
-                || choice.GetString() is not ("adopt" or "discard" or "cleanup")
+                || choice.GetString() is not ("adopt" or "discard" or "cleanup" or "chooseA" or "chooseB" or "discardBoth")
                 || !parameters.TryGetProperty("previewId", out var preview) || preview.ValueKind != JsonValueKind.String
                 || !IsFingerprint(preview.GetString()))
                 throw new ArgumentException("A task, decision and original preview are required.");

@@ -101,11 +101,15 @@ export function openWorkbenchReadStore(file, options = {}) {
     const recoveries = reader(RecoveryStore);
     const trees = reader(TaskWorktrees, { store: {
         database: db, get: store.get, recoveries,
+        listAttempts: store.listAttempts, getContract: id => store.getContract(id),
+        dshBindings: reader(DshBindingStore), worktrees: { status: id => trees.status(id) },
         operations: reader(OperationAdmission, { store: { recoveries } }),
         reviews: reader(TaskReviews), workspaceProtection: reader(WorkspaceProtection),
     } });
     store.worktrees = Object.freeze({
         summaries: () => trees.summaries(), panel: taskId => trees.panel(taskId),
+        choiceStatus: groupId => trees.choiceStatus(groupId),
+        previewChoice: (groupId, expectedDigest) => trees.previewChoice(groupId, expectedDigest),
         evidence(groupId, expectedDigest, current) {
             const stage = workbenchStageReadStore(store);
             // Only compose readers from this one read-only connection. The
