@@ -5,6 +5,7 @@ import type { CrossReviewDecisions } from "./cross-review-decisions.js";
 import type { CrossReviewExport } from "./cross-review-export.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
 import { assertReviewIdle, projectDigest } from "./cross-review-source.js";
+import { heldForReview } from "./cross-review-readiness.js";
 import { desktopWorkspace } from "./desktop-dispatch.js";
 import { desktopProjectId } from "./desktop-projects.js";
 import { operationDigest } from "./operation-admission.js";
@@ -154,7 +155,8 @@ export class CrossReviewRestart {
         plan.authorizationSource?.trim() && plan.proposal.taskId===taskId && collaborationTermsHash(contract)===plan.termsHash);
       const delivery=this.store.worktrees.preview(taskId);
       check(delivery.workspace===tree.workspace && !delivery.canAdopt &&
-        delivery.adoptionBlocker==="WORKTREE_CROSS_REVIEW_REQUIRED" && same(delivery.diffFiles.slice().sort(),files.slice().sort()));
+        heldForReview(delivery) &&
+        same(delivery.diffFiles.slice().sort(),files.slice().sort()));
       recheck();
       check(same(this.inputs.get(inputId),input));
       return {...link,replacement,replacementInputId:inputId,snapshotDigest:input.snapshotDigest};

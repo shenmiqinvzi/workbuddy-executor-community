@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { AdmissionError } from "./collaboration.js";
-import type { CrossReviewDispatch } from "./cross-review-dispatch.js";
+import type { CrossReviewReceipts } from "./cross-review-dispatch.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
 import { bindFindings, parseFindings, type Findings } from "./cross-review-findings.js";
 import { operationDigest } from "./operation-admission.js";
+import { registerReviewDecision } from "./cross-review-roster.js";
 import type { TaskStore } from "./task-store.js";
 
 const identifier = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -43,7 +44,7 @@ function summary(findings:ReturnType<typeof bindFindings>) {
 
 export class CrossReviewDecisions {
   constructor(private readonly store:TaskStore, private readonly inputs:CrossReviewInputs,
-      private readonly dispatch:CrossReviewDispatch) {}
+      private readonly dispatch:CrossReviewReceipts) {}
 
   private derive(request:Request) {
     const {inputId,requestId,expectedEvidenceDigest}=request;
@@ -126,9 +127,11 @@ export class CrossReviewDecisions {
       db.exec(`CREATE TABLE IF NOT EXISTS cross_review_decisions(
         input_id TEXT PRIMARY KEY NOT NULL,request_id TEXT NOT NULL UNIQUE,
         body TEXT NOT NULL,checksum TEXT NOT NULL)`);
+      const checksum=operationDigest([inputId,requestId,body]);
       const write=db.prepare("INSERT INTO cross_review_decisions(input_id,request_id,body,checksum) VALUES(?,?,?,?)")
-        .run(inputId,requestId,body,operationDigest([inputId,requestId,body]));
+        .run(inputId,requestId,body,checksum);
       if (write.changes!==1) return stale();
+      registerReviewDecision(this.store,decision.evidence.implementation.taskId,inputId,checksum);
       const stored=this.saved(inputId,requestId);
       if (!stored || operationDigest(stored)!==operationDigest({request,decision,...meta})) return stale();
       return {...decision,...meta};

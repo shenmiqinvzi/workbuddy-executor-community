@@ -14,6 +14,8 @@ import { openWorkbenchReadStore } from "../scripts/workbench-read-store.mjs";
 import { DesktopWorktreeSession } from "../src/desktop-worktrees.js";
 import { operationDigest } from "../src/operation-admission.js";
 import { reviewFixture } from "./support/review-fixture.js";
+import { acceptedReviewFixture } from "./support/cross-review-accepted.js";
+import { CrossReviewDecisions } from "../src/cross-review-decisions.js";
 
 function sessionFor(config: Config) {
   return new DesktopWorktreeSession(config, taskId => {
@@ -61,6 +63,60 @@ async function accepted(t: TestContext, executor: "workbuddy" | "dsh") {
   return { ...f, session, trees, source, output, name, snapshot, review, preview,
     adopt: { taskId: "task", action: "adopt", previewId: preview.previewId } };
 }
+
+test("quality adoption requires a fresh native confirmation and rechecks the reviewer before writing", async t => {
+  enable(t);
+  const { f, inputs, dispatch, ref, evidence } = await acceptedReviewFixture(t);
+  const { store, config, original, runs } = f;
+  const taskId = "task", source = path.join(original, "src", "change.js");
+  const file = fs.readFileSync(source), index = fs.readFileSync(path.join(original, ".git", "index"));
+  const candidate = fs.readFileSync(path.join(f.workspace, "src", "change.js"));
+  const panel = () => {
+    const r = openWorkbenchReadStore(config.dbFile, {runsDir:runs});
+    try { return r.worktrees.panel(taskId); } finally { r.close(); }
+  };
+  const desktop = new DesktopWorktreeSession(config, panel);
+  const adopt = { taskId, action: "adopt", previewId: panel().previewId };
+  assert.throws(() => desktop.review(adopt), {code:"WORKTREE_CROSS_REVIEW_REQUIRED"});
+  const decisions = new CrossReviewDecisions(store, inputs, dispatch);
+  const finding = { kind:"finding", first:2, last:2, severity:"general", decision:"confirmed",
+    reason:"The discrepancy reproduces.", steps:"Evaluate at 48", expected:"true", actual:"false",
+    impact:"Reminder delayed", requirement:{first:3,last:3}, target:{file:"files/src/change.js",first:1,last:1} };
+  const request = { inputId:ref.inputId, requestId:randomUUID(), expectedEvidenceDigest:evidence.evidenceDigest,
+    findings:{ coverage:"reviewed_findings", limits:"Synthetic dispositions for a temporary checkout", segments:[
+      {kind:"context",first:1,last:1,reason:"Header"}, finding,
+      {...finding,first:3,last:3,decision:"dismissed",steps:"Evaluate at 47",expected:"false",actual:"false",
+        impact:"No early reminder",reason:"The case does not reproduce."},
+      {kind:"context",first:4,last:4,reason:"Scope"},
+    ] } };
+  decisions.recordFromLocalCoordinator({...request, expectedDecisionDigest:decisions.preview(request).decisionDigest});
+  const ready = panel();
+  assert.equal(ready.reviewStatus?.state,"ready");
+  assert.equal(ready.canAdopt,true);
+  assert.throws(() => desktop.review(adopt), {code:"WORKTREE_STALE"});
+  adopt.previewId = ready.previewId;
+  const ticket = () => {
+    const {confirmation,text} = desktop.review(adopt);
+    assert.ok(text.includes(ready.reviewStatus.proofDigest) && text.includes(ready.diff));
+    return {...adopt,confirmationId:confirmation.confirmationId};
+  };
+  const first = ticket();
+  const saved = store.database.prepare("SELECT * FROM cross_review_decisions").get()!;
+  store.database.prepare("DELETE FROM cross_review_decisions WHERE input_id=?").run(ref.inputId);
+  assert.equal(panel().reviewStatus.state, "stale");
+  assert.throws(() => desktop.commit(first), {code:"WORKTREE_STALE"});
+  assert.throws(() => desktop.commit(first), {code:"CONFIRMATION_ALREADY_USED"});
+  assert.deepEqual(fs.readFileSync(source), file);
+  store.database.prepare("INSERT INTO cross_review_decisions VALUES(?,?,?,?)")
+    .run(saved.input_id!,saved.request_id!,saved.body!,saved.checksum!);
+  const second = ticket();
+  assert.deepEqual(desktop.commit(second), {taskId,stage:"closed",decision:"adopt",cleanupPending:false});
+  assert.throws(() => desktop.commit(second), {code:"CONFIRMATION_ALREADY_USED"});
+  assert.equal(panel().receipt.reviewProofDigest,ready.reviewStatus.proofDigest);
+  assert.deepEqual(fs.readFileSync(source),candidate);
+  assert.deepEqual(fs.readFileSync(path.join(original,".git","index")),index);
+  assert.equal(decisions.get(ref.inputId).status,"history_only");
+});
 
 test("desktop WorkBuddy adoption is confirmed once, preserves the index and retries only cleanup", async t => {
   const f = await accepted(t, "workbuddy");

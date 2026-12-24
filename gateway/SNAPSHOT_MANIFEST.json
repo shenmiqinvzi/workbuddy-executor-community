@@ -645,8 +645,8 @@
     },
     {
       "path": "scripts/workbench-read-store.mjs",
-      "sha256": "043c4340382a891b634df1d7d2dab151e4d2c9699caf7a046d62ee4875677212",
-      "bytes": 24853
+      "sha256": "8c769af5afc5bafe244c59e371f6643495118d73323ec7e79e35563b690b6e42",
+      "bytes": 25281
     },
     {
       "path": "scripts/workbench-smoke.mjs",
@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "c0ea32a71fd553b6443c09d8465fbe377bcdc3920100a092e6a959f02851ec73",
-      "bytes": 66237
+      "sha256": "7fadec31705189ff16ae9f852ec7bf2f9d969d58948fae184198e3c6c61c8c27",
+      "bytes": 67172
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -860,13 +860,13 @@
     },
     {
       "path": "src/cross-review-decision-cli.ts",
-      "sha256": "fcde537cfcfc6c4477a33bccbd469c81313b6ecb5c53ea6a28697f1eec5ef72f",
-      "bytes": 5969
+      "sha256": "539c35bc8bf8ce84a5ded03646c2a2535fa86f3e654d9d96386d91c4f529e4b6",
+      "bytes": 5991
     },
     {
       "path": "src/cross-review-decisions.ts",
-      "sha256": "56436e064feafed2f522a1a3281c2c7c13fca8be4a3bc8b06db40db0a29af8f6",
-      "bytes": 8001
+      "sha256": "619179b0f56891cf8559ff038acd1c3b995d453f347b06750d8636a92c860b6f",
+      "bytes": 8198
     },
     {
       "path": "src/cross-review-directory.ts",
@@ -875,8 +875,8 @@
     },
     {
       "path": "src/cross-review-dispatch.ts",
-      "sha256": "2f57173b7b202e448c6049862173d73c0ab62ef826d74b054637a468d1494cdc",
-      "bytes": 8581
+      "sha256": "4febf3e459e13869d174c2ade263317c42f20c42b1942645b1e0c1e120cfffab",
+      "bytes": 8927
     },
     {
       "path": "src/cross-review-drafts.ts",
@@ -885,8 +885,8 @@
     },
     {
       "path": "src/cross-review-export.ts",
-      "sha256": "76c1bd59515d4f0fb1574aceea1b3978fdc6555ba14267d7a1553c54487309ff",
-      "bytes": 9423
+      "sha256": "39bd5995f7ebc069c5f313148f1819dff4ef2d02d8ed6dfe5095ab9a276ce1fb",
+      "bytes": 9449
     },
     {
       "path": "src/cross-review-files.ts",
@@ -900,13 +900,18 @@
     },
     {
       "path": "src/cross-review-inputs.ts",
-      "sha256": "c3bb837b4ff16a8148f975d9ef4acb7ba7acc33a83a12296349e8f1f7013584a",
-      "bytes": 8570
+      "sha256": "0f01c0e25b9b50d18dad0cba5e228d98f8fadbbc7ef773803666c8830606da4c",
+      "bytes": 8753
+    },
+    {
+      "path": "src/cross-review-readiness.ts",
+      "sha256": "0cbdd76c14d660cf3985fc5dd07e9f0091970f179d086722f36f325ca2504feb",
+      "bytes": 3925
     },
     {
       "path": "src/cross-review-repair-scope.ts",
-      "sha256": "432e821098dd62e7d95e39cc7072f610179bb0a6b1ccd6af7d82453f0ef1be4c",
-      "bytes": 5721
+      "sha256": "ff290d186df526fe7bccca21ab0f6ea58474ad27754177cb81a62ac92ed7f19b",
+      "bytes": 5744
     },
     {
       "path": "src/cross-review-repair.ts",
@@ -920,8 +925,13 @@
     },
     {
       "path": "src/cross-review-restart.ts",
-      "sha256": "d1e9ba04fcc9c82ef1cbd92d35a0844c72159142a5cfc61d718ecabd854bf9c8",
-      "bytes": 11031
+      "sha256": "b0b4bdc4679dedbf5ae3c0dc8745241c60d5933647a9908eaaa2ec33aaaf558f",
+      "bytes": 11064
+    },
+    {
+      "path": "src/cross-review-roster.ts",
+      "sha256": "d8036b0e4a65411e7421ebf3e26def4abfc5e7dcc4dead3920134166c773ad88",
+      "bytes": 8445
     },
     {
       "path": "src/cross-review-source.ts",
@@ -1080,8 +1090,8 @@
     },
     {
       "path": "src/desktop-worktrees.ts",
-      "sha256": "4af90bd89128944834d54c6fd6991f42c31ee596f0d2e98c6aab27d77d1007d3",
-      "bytes": 12836
+      "sha256": "ee76bd5f1fbfe1d1ef75c83c787e7e6b34e79cc5c4ca9981c0d68e2647108365",
+      "bytes": 13434
     },
     {
       "path": "src/dispatch-preflight-types.ts",
@@ -1505,8 +1515,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "a5078b89e8238c74c823dbfaddbeb7b854ab083431c56905c43a563ea4ee12ad",
-      "bytes": 45791
+      "sha256": "7d21ee67cf7d8d64b0535ca9f76874f15eeb85c863f933371f019e3b83efcb5e",
+      "bytes": 45890
     },
     {
       "path": "src/service-cli.ts",
@@ -1635,8 +1645,8 @@
     },
     {
       "path": "src/task-store.ts",
-      "sha256": "0357c582c6e5bdab391d4d75b665909905d459e0006dd7ff19bd63e627304308",
-      "bytes": 62180
+      "sha256": "0ee2ea053e912df8cd21d42c88071976c4f875475c0eac7385ce811d8886d844",
+      "bytes": 62213
     },
     {
       "path": "src/task-view-actions.ts",
@@ -1670,8 +1680,8 @@
     },
     {
       "path": "src/task-worktrees.ts",
-      "sha256": "2aac154c087663eb0c7f672fa8f724dab59fce0573fc1c6a136a85b698dfa827",
-      "bytes": 38920
+      "sha256": "727a03a5e96d3d290a7453f71760633814b197cb5ab949ba6b4f12cc69adcbad",
+      "bytes": 40894
     },
     {
       "path": "src/template-feedback-evidence.ts",
@@ -1705,8 +1715,8 @@
     },
     {
       "path": "src/workbench-entry.ts",
-      "sha256": "b1beeaa75d1acfaf4818d6bfe60a9e436411e4a5ea39dc25cddeb7dd31a44c31",
-      "bytes": 12927
+      "sha256": "4b72b217aac4df1ec1ed5a4dce58a1ea21738c9c3e6465dca9f459f1fec3dae9",
+      "bytes": 12950
     },
     {
       "path": "src/workbench-http.ts",
@@ -2014,6 +2024,11 @@
       "bytes": 7271
     },
     {
+      "path": "test/cross-review-readiness.test.ts",
+      "sha256": "001056ad22324735223c36947b00ca73b9335f8ded308a9a6790b8707be0e2fa",
+      "bytes": 10623
+    },
+    {
       "path": "test/cross-review-repair-scope.test.ts",
       "sha256": "a1d01137a5e1c9ddc6157bfca3af07ae20520edf93c79165af6f270b7173b07e",
       "bytes": 5889
@@ -2027,6 +2042,11 @@
       "path": "test/cross-review-report.test.ts",
       "sha256": "b168b0201b6708e76276b8105efc5bf40dd7e317a79569a9b4d8c5efe29abc8e",
       "bytes": 11885
+    },
+    {
+      "path": "test/cross-review-roster.test.ts",
+      "sha256": "14f354b620701f2e660916a69127568d846f06db7379bff0de53c0939876bcd3",
+      "bytes": 5194
     },
     {
       "path": "test/cross-review-source.test.ts",
@@ -2215,8 +2235,8 @@
     },
     {
       "path": "test/desktop-worktrees.test.ts",
-      "sha256": "2e464a43ce0df71c76e73a13d634a6ab3ee510dafd638eb39ad8bbfec22a118d",
-      "bytes": 19599
+      "sha256": "fdf20b91ee6b639e88a3510d0b8c190c1adfb7667ba84ccedb8b410e7238f2b5",
+      "bytes": 23282
     },
     {
       "path": "test/dispatch-preflight.test.ts",
@@ -3540,8 +3560,8 @@
     },
     {
       "path": "workbench/test/worktrees.test.mjs",
-      "sha256": "490c2d005df2a408526e71f052178dd611fcea4141ec20d8b0d95502a2ddf367",
-      "bytes": 21246
+      "sha256": "7971a693b8ae1715658d4dcba3d84c16d47f14b43381b4db886379b1d9cfc16a",
+      "bytes": 25449
     },
     {
       "path": "workbench/worktrees.css",
@@ -3550,8 +3570,8 @@
     },
     {
       "path": "workbench/worktrees.mjs",
-      "sha256": "ad632d7efaaed67f7cdbbaed328ac7eaa70d6d30d58f7a77afc328f76a645f4c",
-      "bytes": 31531
+      "sha256": "f669f4339f387929302ef8ec06cb8088cd14f17d3c22b2309736af016526270a",
+      "bytes": 34625
     }
   ]
 }

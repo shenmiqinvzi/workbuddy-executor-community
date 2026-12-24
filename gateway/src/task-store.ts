@@ -199,7 +199,7 @@ export class TaskStore {
    */
   get database(): DatabaseSync { return this.db; }
 
-  constructor(readonly file: string) {
+  constructor(readonly file: string, reviewRuns?: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(file);
     // Preserve existing parent-folder permissions; the database itself holds
@@ -320,7 +320,7 @@ export class TaskStore {
     this.recoveries = new RecoveryStore(this.db, this);
     this.stopDeclarations = new NativeStopDeclarations(this.db, this);
     this.operations = new OperationAdmission(this.db, this);
-    this.worktrees = new TaskWorktrees(this);
+    this.worktrees = new TaskWorktrees(this, reviewRuns);
     this.workspaceProtection = new WorkspaceProtection(this.db, file, action => this.atomic(action),
       (id, root) => this.worktrees.assertWorkspace(id, root));
     this.reviews = new TaskReviews(this.db, this);

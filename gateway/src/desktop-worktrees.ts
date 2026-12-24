@@ -7,6 +7,7 @@ import { ConfirmationLedger } from "./desktop-confirmation.js";
 import { desktopExact } from "./desktop-dispatch.js";
 import { assertDesktopDispatchDatabase } from "./desktop-dispatch-runtime.js";
 import { operationDigest } from "./operation-admission.js";
+import { runsDirectory } from "./run-journal.js";
 import { TaskStore } from "./task-store.js";
 import type { TaskWorktrees } from "./task-worktrees.js";
 import { digest, refuse } from "./worktree-git.js";
@@ -67,11 +68,19 @@ function textFor({ action, previewId }: Request, view: Detail): string {
     refuse(view.adoptionBlocker, "这份隔离修改仍在等待交叉审查。请保留原工作树，完成独立审查后再核对采纳。");
   if (adopt && (!view.canAdopt || !view.diff || view.diffIssue))
     refuse(view.adoptionBlocker ?? "WORKTREE_CONFLICT", "无法采纳，请核对冲突文件、完整差异和最新独立验收记录。");
+  const status = view.reviewStatus;
+  if (adopt && view.crossReview && (status?.state !== "ready" || !status.proofDigest || status.adoptionAuthorized !== false))
+    refuse("WORKTREE_CROSS_REVIEW_REQUIRED", "请刷新并核对交叉审查证据。");
   if (!view.canDiscard) refuse("WORKTREE_ACTIVE", "请先在原任务核对停止证据并完成验收或关闭。");
   return [adopt ? "采纳整份隔离修改" : "放弃隔离修改",
     adopt ? "将以下完整补丁从隔离目录写回原项目，不暂存、不提交。随后清理隔离目录。"
           : "将移除隔离目录及其中的所有修改，包括隔离暂存内容、临时文件和忽略文件。此操作不可撤销。原项目保持不变。",
-    ...paths, "", `文件变化（${view.changes.length}）`,
+    ...paths,
+    ...(adopt && view.crossReview && status ? [
+      `交叉审查 ${status.reviews} 次，采信一般问题 ${status.confirmed} 项，驳回 ${status.dismissed} 项。无未决项和阻断项。`,
+      `审查证据摘要　${status.proofDigest}`,
+    ] : []),
+    "", `文件变化（${view.changes.length}）`,
     ...view.changes.map(change => `${kinds[change.kind]}　${change.file}`),
     ...(adopt ? ["", "完整差异", view.diff] : [])].join("\n");
 }
@@ -169,7 +178,7 @@ export class DesktopWorktreeSession {
     const age = Date.now() - Date.parse(ticket.issuedAt);
     if (age < 0 || age >= ttl) refuse("DRAFT_EXPIRED", "确认已过期，请刷新隔离修改后重新核对。");
     this.ready();
-    const store = new TaskStore(this.config.dbFile);
+    const store = new TaskStore(this.config.dbFile, runsDirectory(this.config));
     try {
       const status = store.worktrees.status(taskId);
       if (groupAction(action)) {

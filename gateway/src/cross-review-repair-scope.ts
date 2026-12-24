@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { AdmissionError } from "./collaboration.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
+import { heldForReview } from "./cross-review-readiness.js";
 import { safeMemoryRelative } from "./memory-export.js";
 import { operationDigest } from "./operation-admission.js";
 import { validateTaskScope, type TaskContractScope } from "./task-contract.js";
@@ -63,7 +64,7 @@ function inspect(store: TaskStore, input: Input) {
 
   const tree = store.worktrees.preview(taskId);
   check(tree.stage === "open" && tree.crossReview && !tree.comparison && !tree.receipt && tree.workspace === task.workspace &&
-    tree.base === input.binding.base && !tree.canAdopt && tree.adoptionBlocker === "WORKTREE_CROSS_REVIEW_REQUIRED" &&
+    tree.base === input.binding.base && !tree.canAdopt && heldForReview(tree) &&
     !tree.diffIssue && !tree.conflicts.length && !tree.conflictFiles.length && tree.changes.length > 0);
   check(input.diff.sha256 === patchDigest && Buffer.byteLength(tree.diff) === input.diff.bytes &&
     createHash("sha256").update(tree.diff).digest("hex") === patchDigest);

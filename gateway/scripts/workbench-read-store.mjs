@@ -109,13 +109,18 @@ export function openWorkbenchReadStore(file, options = {}) {
     // query methods without constructing stores or exposing any mutators.
     const reader = (type, dependencies = {}) => Object.assign(Object.create(type.prototype), { db }, dependencies);
     const recoveries = reader(RecoveryStore);
-    const trees = reader(TaskWorktrees, { store: {
-        database: db, get: store.get, recoveries,
+    const treeReader = {
+        file, database: db, get: store.get, recoveries, listTaskEvents: store.listTaskEvents,
         listAttempts: store.listAttempts, getContract: id => store.getContract(id),
-        dshBindings: reader(DshBindingStore), worktrees: { status: id => trees.status(id) },
+        collaboration: reader(CollaborationRegistry), dshBindings: reader(DshBindingStore),
+        worktrees: { status: id => trees.status(id), waitingCrossReview: id => trees.waitingCrossReview(id) },
         operations: reader(OperationAdmission, { store: { recoveries } }),
-        reviews: reader(TaskReviews), workspaceProtection: reader(WorkspaceProtection),
-    } });
+        workspaceProtection: reader(WorkspaceProtection, { dbFile: file }),
+    };
+    // Only this private reader can rejoin run, scope and review proofs. The
+    // panel exposes the aggregate, never a service or a writer connection.
+    treeReader.reviews = reader(TaskReviews, { store: treeReader });
+    const trees = reader(TaskWorktrees, { store: treeReader, reviewRuns: options.runsDir });
     store.worktrees = Object.freeze({
         summaries: () => trees.summaries(), panel: taskId => trees.panel(taskId),
         choiceStatus: groupId => trees.choiceStatus(groupId),

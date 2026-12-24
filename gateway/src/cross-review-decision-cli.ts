@@ -85,7 +85,7 @@ async function record() {
   if (process.argv.length !== 2 && !saveRepairInput) return invalid();
   const request = await readRequest();
   const config = existingConfig();
-  const store = new TaskStore(config.dbFile);
+  const store = new TaskStore(config.dbFile,runsDirectory(config));
   try {
     const runs = runsDirectory(config);
     const service = new TaskApplicationService(

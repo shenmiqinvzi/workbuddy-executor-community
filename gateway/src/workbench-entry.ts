@@ -87,7 +87,7 @@ async function serveDegraded(reason: string): Promise<void> {
 }
 
 async function serveFull(config: Config): Promise<void> {
-  const store = new TaskStore(config.dbFile);
+  const store = new TaskStore(config.dbFile, runsDirectory(config));
   const client = new WorkBuddyClient(config);
   const coordinator = new TaskCoordinator(config, store, client);
   // The runs directory resolves exactly like the rest of the execution chain:

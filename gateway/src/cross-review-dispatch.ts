@@ -1,4 +1,5 @@
 import { AdmissionError } from "./collaboration.js";
+import { registerReviewSend } from "./cross-review-roster.js";
 import type { CrossReviewDrafts, ReviewProposal } from "./cross-review-drafts.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
 import { verifyCrossReviewReport } from "./cross-review-report.js";
@@ -26,11 +27,11 @@ const digest=(intent:Intent)=>operationDigest(["cross-review-send/1",intent]);
 
 // Each review input has at most one original dispatch. A failed send remains
 // discoverable via its operation. It cannot turn into a second native request.
-export class CrossReviewDispatch {
-  constructor(private readonly store:TaskStore,private readonly service:TaskApplicationService,
-    private readonly inputs:CrossReviewInputs,private readonly drafts:CrossReviewDrafts,private readonly runs:string) {}
+export class CrossReviewReceipts {
+  constructor(protected readonly store:TaskStore, protected readonly inputs:CrossReviewInputs,
+    private readonly runs:string) {}
 
-  private lookup(inputId:string):Intent|null {
+  protected lookup(inputId:string):Intent|null {
     const db=this.store.database;
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cross_review_sends'").get()) return null;
     const row=db.prepare("SELECT * FROM cross_review_sends WHERE input_id=?").get(inputId) as Row|undefined;
@@ -42,14 +43,14 @@ export class CrossReviewDispatch {
     return intent;
   }
 
-  private original(intent:Intent) {
+  protected original(intent:Intent) {
     const op=this.store.operations.get(intent.operationId);
     if (!op || op.kind!=="send" || op.taskId!==intent.taskId || op.parameterDigest!==intent.operationDigest ||
         op.executor!==intent.executorId || op.expectedRevision!==null || op.expectedAttemptId!==null) return stale();
     return op;
   }
 
-  private verifyMaterial(intent:Intent,active:boolean) {
+  protected verifyMaterial(intent:Intent,active:boolean) {
     const {inputId,taskId,operationId,contractHash}=intent;
     const original=this.inputs.get(inputId,active?{taskId,operationId,contractHash}:undefined);
     if (original.snapshotDigest!==intent.snapshotDigest || original.directoryDigest!==intent.directoryDigest ||
@@ -57,29 +58,7 @@ export class CrossReviewDispatch {
         operationDigest(original.binding)!==operationDigest(intent.implementation)) return stale();
   }
 
-  private reserve(intent:Intent,operation:OperationRecord) {
-    if (operation.taskId!==intent.taskId || operation.operationId!==intent.operationId || operation.kind!=="send" ||
-        operation.executor!==intent.executorId || operation.state!=="reserved" || Date.now()>=intent.expiresAt) return stale();
-    const db=this.store.database;
-    db.exec(`CREATE TABLE IF NOT EXISTS cross_review_sends(
-      input_id TEXT PRIMARY KEY,task_id TEXT NOT NULL UNIQUE,operation_id TEXT NOT NULL UNIQUE,
-      body TEXT NOT NULL,digest TEXT NOT NULL)`);
-    if (db.prepare("SELECT 1 FROM cross_review_sends WHERE input_id=? OR task_id=? OR operation_id=?")
-      .get(intent.inputId,intent.taskId,intent.operationId)) return conflict();
-    db.prepare("INSERT INTO cross_review_sends VALUES(?,?,?,?,?)").run(intent.inputId,intent.taskId,
-      intent.operationId,JSON.stringify(intent),digest(intent));
-    this.recheck(intent);
-  }
-
-  private recheck(intent:Intent) {
-    const active=this.lookup(intent.inputId);
-    if (!active || digest(active)!==digest(intent) || Date.now()>=intent.expiresAt) return stale();
-    this.original(intent);
-    this.verifyMaterial(intent,true);
-    if (Date.now()>=intent.expiresAt) return stale();
-  }
-
-  private receipt(intent:Intent) {
+  protected receipt(intent:Intent) {
     const operation=this.original(intent);
     const {inputId,taskId,operationId,executorId,draftDigest,reviewDigest}=intent;
     const task=this.store.get(taskId);
@@ -100,6 +79,36 @@ export class CrossReviewDispatch {
     return {...receipt,report:{...report,implementation:intent.implementation,snapshotDigest:intent.snapshotDigest,
       directoryDigest:intent.directoryDigest,requirementsPath:intent.requirementsPath,
       evidenceDigest:operationDigest(["cross-review-evidence/1",digest(intent),report])}};
+  }
+}
+
+export class CrossReviewDispatch extends CrossReviewReceipts {
+  constructor(store:TaskStore,private readonly service:TaskApplicationService,
+    inputs:CrossReviewInputs,private readonly drafts:CrossReviewDrafts,runs:string) {
+    super(store,inputs,runs);
+  }
+
+  private reserve(intent:Intent,operation:OperationRecord) {
+    if (operation.taskId!==intent.taskId || operation.operationId!==intent.operationId || operation.kind!=="send" ||
+        operation.executor!==intent.executorId || operation.state!=="reserved" || Date.now()>=intent.expiresAt) return stale();
+    const db=this.store.database;
+    db.exec(`CREATE TABLE IF NOT EXISTS cross_review_sends(
+      input_id TEXT PRIMARY KEY,task_id TEXT NOT NULL UNIQUE,operation_id TEXT NOT NULL UNIQUE,
+      body TEXT NOT NULL,digest TEXT NOT NULL)`);
+    if (db.prepare("SELECT 1 FROM cross_review_sends WHERE input_id=? OR task_id=? OR operation_id=?")
+      .get(intent.inputId,intent.taskId,intent.operationId)) return conflict();
+    db.prepare("INSERT INTO cross_review_sends VALUES(?,?,?,?,?)").run(intent.inputId,intent.taskId,
+      intent.operationId,JSON.stringify(intent),digest(intent));
+    registerReviewSend(this.store,intent.implementation.taskId,intent.inputId,digest(intent));
+    this.recheck(intent);
+  }
+
+  private recheck(intent:Intent) {
+    const active=this.lookup(intent.inputId);
+    if (!active || digest(active)!==digest(intent) || Date.now()>=intent.expiresAt) return stale();
+    this.original(intent);
+    this.verifyMaterial(intent,true);
+    if (Date.now()>=intent.expiresAt) return stale();
   }
 
   async start(request:ReviewStart) {

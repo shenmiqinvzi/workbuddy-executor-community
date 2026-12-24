@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { reviewReadiness } from "./cross-review-readiness.js";
 import type { TaskStore, StoredTask } from "./task-store.js";
 import { comparisonMember, findComparison, saveComparison, type ComparisonMember, type ComparisonSpec } from "./comparison-groups.js";
 import { comparisonDraft, validateComparisonTerms, assertCommittedInputs } from "./comparison-terms.js";
@@ -20,7 +21,7 @@ const memberTag = ({group, slot}: ComparisonMember): Candidate =>
   ({ groupId: group.spec.groupId, groupDigest: group.digest, slot });
 const sameCandidate = (a?: Candidate, b?: Candidate) =>
   (!a && !b) || (!!a && !!b && a.groupId === b.groupId && a.groupDigest === b.groupDigest && a.slot === b.slot);
-type Receipt = QualityMode & { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; sourceDigest?: string; projectDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
+type Receipt = QualityMode & { taskId: string; decision: Decision; previewId: string; files: string[]; filesDigest: string; indexDigest?: string; sourceDigest?: string; projectDigest?: string; reviewProofDigest?: string; resolvedAt: string; cleanupPending: boolean; cleanupCode?: string };
 type Row = { task_id: string; source: string; workspace: string; stage: string; binding: string | null; checksum: string | null; receipt: string | null };
 type Binding = TreeBinding & QualityMode & { draftIssue?: "WORKTREE_STALE" | "COMPARISON_TERMS"; retainedBy?: string };
 const quality = { crossReview: true } as const;
@@ -55,7 +56,7 @@ const within = (root: string, target: string) => {
 // A review accepts an execution. Transferring the reviewed delta is a separate,
 // explicitly confirmed local action. Never replay a write after a process exit.
 export class TaskWorktrees {
-  constructor(private readonly store: TaskStore) {
+  constructor(private readonly store: TaskStore, private readonly reviewRuns?: string) {
     store.database.exec(`CREATE TABLE IF NOT EXISTS task_worktrees (
       task_id TEXT PRIMARY KEY, source TEXT NOT NULL, workspace TEXT NOT NULL UNIQUE,
       stage TEXT NOT NULL, binding TEXT, checksum TEXT, receipt TEXT
@@ -100,7 +101,9 @@ export class TaskWorktrees {
     const mode: QualityMode = binding?.comparison ? { comparison: binding.comparison } :
       binding ? (binding.crossReview ? quality : {}) : this.mode(row);
     const receipt = row.receipt ? JSON.parse(row.receipt) as Receipt : null;
-    if ((receipt && (receipt.crossReview !== mode.crossReview || !sameCandidate(receipt.comparison, mode.comparison))) ||
+    if ((receipt && (receipt.crossReview !== mode.crossReview || !sameCandidate(receipt.comparison, mode.comparison) ||
+          (mode.crossReview && receipt.decision === "adopt"
+            ? !/^[0-9a-f]{64}$/.test(receipt.reviewProofDigest ?? "") : receipt.reviewProofDigest !== undefined))) ||
         ((mode.crossReview || mode.comparison) && ((!binding && row.stage !== "creating" && row.stage !== "closed") ||
           Boolean(receipt) !== (row.stage === "cleanup" || row.stage === "closed"))))
       refuse("WORKTREE_IDENTITY", "交叉审查选择与隔离记录不一致。");
@@ -150,7 +153,7 @@ export class TaskWorktrees {
       FROM task_worktrees w LEFT JOIN tasks t ON t.task_id=w.task_id WHERE w.task_id=?`);
     const before = snapshot.get(taskId);
     if (!before) refuse("WORKTREE_UNKNOWN", "No isolated worktree for this task.");
-    const result = before.stage === "open" ? this.preview(taskId) : this.status(taskId);
+    const result = before.stage === "open" ? this.preview(taskId, true) : this.status(taskId);
     // A decision need not change the task revision. Do not display a preview
     // alongside a receipt written by another client during Git inspection.
     if (JSON.stringify(before) !== JSON.stringify(snapshot.get(taskId)))
@@ -163,7 +166,8 @@ export class TaskWorktrees {
           !/^[a-f0-9]{64}$/.test(receipt.previewId)) refuse("WORKTREE_IDENTITY", "The saved receipt is invalid.");
       const { decision, previewId, files, resolvedAt, cleanupPending, cleanupCode } = receipt;
       return { ...result, taskState: before.state, receipt: { taskId, decision, previewId, files, resolvedAt, cleanupPending, cleanupCode,
-        ...(receipt.crossReview ? quality : {}), ...(receipt.comparison ? {comparison:receipt.comparison} : {}) } };
+        ...(receipt.crossReview ? quality : {}), ...(receipt.reviewProofDigest ? {reviewProofDigest:receipt.reviewProofDigest} : {}),
+        ...(receipt.comparison ? {comparison:receipt.comparison} : {}) } };
     }
     if (receipt || !["creating", "resolving", "open"].includes(result.stage))
       refuse("WORKTREE_IDENTITY", "The saved worktree stage is invalid.");
@@ -501,21 +505,27 @@ export class TaskWorktrees {
       blocker = binding.draftIssue ?? (!tree.changes.length ? "WORKTREE_EMPTY" : tree.conflicts.length ? "WORKTREE_CONFLICT"
         : this.review(task, tree.changes.map(change => change.file), binding));
     } catch (error) { blocker = (error as {code?: string}).code ?? "WORKTREE_REVIEW_STALE"; }
+    const reviewStatus = blocker === "WORKTREE_CROSS_REVIEW_REQUIRED" && this.reviewRuns
+      ? reviewReadiness(this.store, this.reviewRuns, taskId, createHash("sha256").update(tree.diff).digest("hex"))
+      : undefined;
     const previewId = digest([taskId, binding.workspaceId, task?.revision, tree.fingerprint, task?.state, task?.evidence, blocker, canDiscard,
+      ...(reviewStatus?.proofDigest ? [reviewStatus.proofDigest] : []),
       ...(binding.crossReview ? [qualityDomain] : []), ...(binding.comparison ? [binding.comparison] : []),
       ...(binding.retainedBy ? [binding.retainedBy] : [])]);
-    return { tree, previewId, blocker, canDiscard, revision: task?.revision };
+    return { tree, previewId, blocker, canDiscard, revision: task?.revision, reviewStatus };
   }
 
-  preview(taskId: string) {
+  preview(taskId: string, desktopPanel = false) {
     const binding = this.open(taskId);
-    const { tree, previewId, blocker, canDiscard } = this.inspect(taskId, binding);
+    const { tree, previewId, blocker, canDiscard, reviewStatus } = this.inspect(taskId, binding);
+    const ready = reviewStatus?.state === "ready" && !!reviewStatus.proofDigest;
+    const adoptionBlocker = ready ? (desktopPanel ? null : "WORKTREE_DESKTOP_CONFIRMATION_REQUIRED") : blocker;
     const status = this.status(taskId);
     if (status.stage !== "open" || status.crossReview !== binding.crossReview || !sameCandidate(status.comparison, binding.comparison))
       refuse("READ_CONFLICT", "The worktree changed during inspection.");
     return { ...status, previewId, changes: tree.changes, diff: tree.diff, diffFiles: tree.diffFiles, diffIssue: tree.diffIssue,
       conflicts: tree.conflicts, conflictFiles: tree.conflictFiles,
-      canAdopt: !blocker, adoptionBlocker: blocker, canDiscard };
+      ...(reviewStatus ? { reviewStatus } : {}), canAdopt: !adoptionBlocker, adoptionBlocker, canDiscard };
   }
 
   finish(taskId: string, decision: Decision, previewId: string, mode: "resume" | "decide" = "resume"): Receipt {
@@ -524,21 +534,33 @@ export class TaskWorktrees {
     if (mode === "resume" && prior && prior.decision === decision && prior.previewId === previewId)
       return prior.cleanupPending ? this.cleanup(prior) : prior;
     const binding = this.open(taskId);
-    const { tree, previewId: expected, blocker, canDiscard, revision } = this.inspect(taskId, binding);
+    const { tree, previewId: expected, blocker, canDiscard, revision, reviewStatus } = this.inspect(taskId, binding);
     if (expected !== previewId) refuse("WORKTREE_STALE", "Files or task state changed. Review a fresh preview.");
     if (decision === "discard" && !canDiscard) refuse("WORKTREE_ACTIVE", "Wait for closure before discarding the worktree.");
-    if (decision === "adopt" && blocker) refuse(blocker, "This preview cannot be applied. Resolve the reported conflict or discard the isolated changes.");
+    const qualityAdoption = decision === "adopt" && binding.crossReview === true;
+    if (qualityAdoption && reviewStatus?.state === "ready" && mode !== "decide")
+      refuse("WORKTREE_DESKTOP_CONFIRMATION_REQUIRED", "审查已完成，请在桌面核对完整差异并单独确认采纳。");
+    if (decision === "adopt" && blocker && !(qualityAdoption && reviewStatus?.state === "ready" && reviewStatus.proofDigest))
+      refuse(blocker, "This preview cannot be applied. Resolve the reported conflict or discard the isolated changes.");
     this.store.atomic(() => {
       const current = this.open(taskId);
       if (digest(current) !== digest(binding)) refuse("WORKTREE_STALE", "隔离目录绑定已改变，请重新核对预览。");
       const task = this.closed(taskId, current);
-      if (task?.revision !== revision || (decision === "adopt" && this.review(task, tree.changes.map(change => change.file), current)))
+      if (qualityAdoption) {
+        // Recheck the entire evidence set under the same write lock as the
+        // claim, before leaving the open state required by reviewSource.
+        const checked = this.inspect(taskId, current);
+        if (checked.reviewStatus?.state !== "ready" || checked.previewId !== previewId ||
+            checked.reviewStatus.proofDigest !== reviewStatus?.proofDigest)
+          refuse("WORKTREE_STALE", "交叉审查或补丁已变化，请重新核对。");
+      } else if (task?.revision !== revision || (decision === "adopt" && this.review(task, tree.changes.map(change => change.file), current)))
         refuse("WORKTREE_STALE", "Task or review changed during confirmation.");
       const claim = this.store.database.prepare("UPDATE task_worktrees SET stage='resolving' WHERE task_id=? AND stage='open'").run(taskId);
       if (!claim.changes) refuse("WORKTREE_NOT_OPEN", "The worktree is already being resolved.");
     });
     if (decision === "adopt") applyTree(binding, tree);
     const receipt = this.receipt(taskId, decision, previewId, binding, tree);
+    if (qualityAdoption) receipt.reviewProofDigest = reviewStatus!.proofDigest;
     this.store.database.prepare("UPDATE task_worktrees SET stage='cleanup', receipt=? WHERE task_id=?").run(JSON.stringify(receipt), taskId);
     return this.cleanup(receipt);
   }

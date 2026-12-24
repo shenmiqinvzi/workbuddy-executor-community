@@ -12,6 +12,26 @@ const crossReviewLabels = {
     WORKTREE_CROSS_REVIEW_STALE: '交叉审查已失效',
     WORKTREE_CROSS_REVIEW_BLOCKED: '交叉审查有待解决的问题',
 };
+const reviewSteps = {
+    missing: ['尚未交叉审查', '请为当前补丁单独确认另一执行器的只读审查。'],
+    pending: ['等待报告验收或裁决', '请核对审查任务的进度，独立验收报告后逐项复现并记录裁决。'],
+    stale: ['交叉审查证据无法核验', '请核对原报告、审查材料和当前差异。补丁已变化时需要重新审查。'],
+    unresolved: ['审查意见待核实', '请对照需求和当前补丁复现待核实的问题，补齐证据。'],
+    blocked: ['已证实阻断问题', '请保留当前补丁，核对修复草稿。修复后需在新工作树中独立验收并重新审查。'],
+    ready: ['交叉审查已完成裁决', '请核对完整差异，再单独决定是否采纳。裁决本身不授权写回。'],
+    invalid: ['交叉审查状态无法核验', '请刷新预览，并核对原任务的审查记录。'],
+};
+function reviewState(row) {
+    const status = row.reviewStatus;
+    if (row.crossReview !== true || status === undefined || row.receipt || row.stage !== 'open' ||
+        row.taskState !== 'accepted' || row.comparison) return;
+    if (!status || typeof status.state !== 'string' || !Object.hasOwn(reviewSteps, status.state) ||
+        status.adoptionAuthorized !== false || (status.proofDigest !== undefined && !hash(status.proofDigest)) ||
+        !['reviews','confirmed','dismissed','unresolved','confirmedBlocking'].every(key =>
+            Number.isSafeInteger(status[key]) && status[key] >= 0) || status.confirmedBlocking > status.confirmed ||
+        (status.state === 'ready' && (!hash(status.proofDigest) || !status.reviews || status.unresolved || status.confirmedBlocking))) return 'invalid';
+    return status.state;
+}
 const comparisonMessages = {
     WORKTREE_COMPARISON_REQUIRED: '比较组中的候选不能单独采纳。请核对两份候选的最新组预览，关闭窗口可保留隔离修改。',
     COMPARISON_PEER: '如需放弃候选 A，请先处理同组的候选 B，待 B 清理完成后刷新预览。',
@@ -132,6 +152,9 @@ export function treeLabel(row) {
     if (row.taskState === 'accepted') {
         const code = adoptionBlocker(row);
         if (Object.hasOwn(comparisonMessages, code)) return '已验收，不能单独采纳';
+        const review = reviewState(row);
+        if (review && (!code || Object.hasOwn(crossReviewLabels, code)) && !row.conflicts?.length)
+            return '已验收，' + reviewSteps[review][0];
         if (Object.hasOwn(crossReviewLabels, code)) return '已验收，' + crossReviewLabels[code];
         return row.canAdopt === false ? '采纳受阻' : '已验收，待采纳';
     }
@@ -234,9 +257,22 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             ], () => detail(row.taskId), { class: 'tree-row', 'data-tree-id': row.taskId })),
             !listError && !items.length && h('p', { role: 'status' }, !loaded ? '正在读取…' : history ? '尚无处理回执。' : '没有待处理的隔离修改。'));
     }
+    function reviewDetail(row, state) {
+        const status = row.reviewStatus;
+        return h('section', {class:'tree-review-status', 'aria-label':'交叉审查进度'},
+            h('h3', {}, '交叉审查'),
+            state !== 'invalid' && state !== 'stale' && h('p', {}, '审查 ', String(status.reviews), ' 次 · 采信 ', String(status.confirmed),
+                ' 项（其中阻断 ', String(status.confirmedBlocking), ' 项） · 驳回 ', String(status.dismissed),
+                ' 项 · 待核实 ', String(status.unresolved), ' 项'),
+            h('p', {class:'notice'}, reviewSteps[state][1],
+                (state !== 'ready' || row.canAdopt !== true || adoptionBlocker(row)) && ' 当前不能采纳。关闭窗口可保留隔离修改。'),
+            state !== 'invalid' && status.proofDigest &&
+                h('details', {}, h('summary', {}, '查看核验摘要'), h('code', {}, status.proofDigest)));
+    }
     function changes(row) {
         const patches = filePatches(row);
         const code = adoptionBlocker(row);
+        const review = reviewState(row);
         const conflicts = row.conflictFiles ?? row.conflicts.filter(item => !Object.hasOwn(blockers, item) && item !== 'INCOMPLETE_TEXT_DIFF');
         const incomplete = row.diffIssue || (!row.conflictFiles && row.conflicts.includes('INCOMPLETE_TEXT_DIFF')) || (row.changes.length > 0 && !row.diff);
         return [
@@ -249,8 +285,9 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             row.draftIssue && h('p', { class: 'notice error' }, '建立候选时基线或检查输入不一致。已保留目录，不能派工，请核对后决定是否放弃。'),
             code === 'COMPARISON_PEER' && !row.groupPreview && !row.groupDecision &&
                 h('p', { class: 'notice' }, comparisonMessages.COMPARISON_PEER),
+            review && reviewDetail(row, review),
             Object.hasOwn(crossReviewLabels, code)
-                ? h('p', { class: 'notice' }, blockers[code], ' 当前不能采纳。关闭窗口可保留隔离修改，待审查后再处理。')
+                ? !review && h('p', { class: 'notice' }, blockers[code], ' 当前不能采纳。关闭窗口可保留隔离修改，待审查后再处理。')
                 : code && !row.draftIssue && !Object.hasOwn(comparisonMessages, code) && !['WORKTREE_EMPTY', 'WORKTREE_CONFLICT'].includes(code)
                     && h('p', { class: 'notice' }, blockers[code] ?? '审查或范围检查已失效，请核对原任务。', ' ', code),
             h('h3', {}, row.changes.length ? '文件变化 · ' + row.changes.length : incomplete ? '清单不完整' : '没有文件变化'),
@@ -295,8 +332,10 @@ export function mountWorktrees({ h, source, onTask, attentionIds, canWrite, requ
             ? h('div', {class:'tree-actions'}, decide('discard','放弃未选中的候选 ' + row.comparison.slot),
                 h('span', {}, '只移除此隔离目录，已采纳的补丁保持不变。')) : null;
         if (row.adoptionBlocker === 'COMPARISON_PEER' || (!row.canDiscard && !row.canAdopt)) return null;
+        const review = reviewState(row);
         return h('div', { class: 'tree-actions' },
-            row.canAdopt && !adoptionBlocker(row) && row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
+            row.canAdopt === true && (!row.crossReview || review === 'ready') && !adoptionBlocker(row) &&
+                row.diff && !row.diffIssue && !row.conflicts.length ? decide('adopt', '核对并采纳') : null,
             row.canDiscard && decide('discard', '放弃隔离修改'),
             h('span', {}, '关闭可保留现场。放弃会移除隔离目录及其中的临时和忽略文件。'));
     }

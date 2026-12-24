@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { heldForReview } from "./cross-review-readiness.js";
 import { AdmissionError } from "./collaboration.js";
 import { createRepairDirectory, verifyRepairDirectory } from "./cross-review-directory.js";
 import type { CrossReviewInputs } from "./cross-review-inputs.js";
@@ -41,7 +42,7 @@ function capture(store:TaskStore,inputs:CrossReviewInputs,repair:CrossReviewRepa
   const tree=store.worktrees.preview(binding.taskId);
   const repo=repository(tree.source);
   if (tree.stage!=="open" || !tree.crossReview || !tree.canDiscard || tree.canAdopt || tree.receipt ||
-      tree.adoptionBlocker!=="WORKTREE_CROSS_REVIEW_REQUIRED" || repo.base!==binding.base ||
+      !heldForReview(tree) || repo.base!==binding.base ||
       operationDigest(binding)!==operationDigest(draft.evidence.implementation) ||
       snapshotDigest!==draft.evidence.snapshotDigest || input.directoryDigest!==draft.evidence.directoryDigest ||
       tree.diff!==contents.get("patch.diff")) return stale();

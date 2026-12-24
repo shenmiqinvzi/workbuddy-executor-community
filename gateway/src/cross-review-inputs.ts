@@ -4,6 +4,7 @@ import { operationDigest } from "./operation-admission.js";
 import type { TaskStore } from "./task-store.js";
 import { reviewSource, type ActiveReview } from "./cross-review-source.js";
 import { reviewFiles } from "./cross-review-files.js";
+import { registerReviewInput } from "./cross-review-roster.js";
 import { checkReviewLocation, createReviewDirectory, verifyReviewDirectory } from "./cross-review-directory.js";
 
 type Selection = {taskId:string;context:string[]};
@@ -130,8 +131,10 @@ export class CrossReviewInputs {
       db.exec(`CREATE TABLE IF NOT EXISTS cross_review_inputs(
         input_id TEXT PRIMARY KEY NOT NULL, request_digest TEXT NOT NULL, state TEXT NOT NULL,
         body TEXT, digest TEXT)`);
-      return db.prepare(`INSERT INTO cross_review_inputs(input_id,request_digest,state) VALUES(?,?,'preparing')
+      const inserted = db.prepare(`INSERT INTO cross_review_inputs(input_id,request_digest,state) VALUES(?,?,'preparing')
         ON CONFLICT(input_id) DO NOTHING`).run(inputId,request).changes === 1;
+      if (inserted) registerReviewInput(this.store,selection.taskId,inputId,request);
+      return inserted;
     });
     if (!owner) {
       if (this.lookup(inputId)?.request_digest !== request) return stale();

@@ -120,6 +120,75 @@ test('U10 the optional cross-review flag leaves ordinary worktrees and other cur
     assert.deepEqual(writes,[]);
 });
 
+const reviewStatus = {state:'ready',reviews:2,confirmed:1,dismissed:3,unresolved:0,confirmedBlocking:0,
+    proofDigest:'d'.repeat(64),adoptionAuthorized:false};
+
+test('U10 detailed cross-review states give counts and next steps without triggering a decision', async () => {
+    const {dialog,row,id,writes,refresh} = await openTree({crossReview:true,conflicts:[],
+        adoptionBlocker:'WORKTREE_CROSS_REVIEW_REQUIRED'});
+    for (const [state,fields,label,step] of [
+        ['missing',{reviews:0,confirmed:0,dismissed:0},/尚未交叉审查/,/另一执行器的只读审查/],
+        ['pending',{},/等待报告验收或裁决/,/独立验收报告后逐项复现/],
+        ['stale',{},/证据无法核验/,/原报告、审查材料和当前差异/],
+        ['unresolved',{unresolved:4},/审查意见待核实/,/复现待核实的问题/],
+        ['blocked',{confirmedBlocking:1},/已证实阻断问题/,/修复草稿.*新工作树.*重新审查/],
+        ['ready',{proofDigest:reviewStatus.proofDigest},/交叉审查已完成裁决/,/单独决定是否采纳.*不授权写回/],
+    ]) {
+        row.reviewStatus = {...reviewStatus,proofDigest:undefined,state,...fields};
+        await refresh();
+        const detail = dialog.querySelector('.tree-review-status');
+        if (state === 'stale') assert.doesNotMatch(detail.textContent,/采信 0 项|审查 \d+ 次/);
+        assert.match(dialog.querySelector('.tree-label').textContent,label);
+        assert.match(detail.textContent,step);
+        assert.match(detail.textContent,/当前不能采纳/);
+        assert.doesNotMatch(dialog.textContent,/还需由另一执行器|已采纳|undefined/);
+        if (state === 'blocked') assert.match(detail.textContent,/审查 2 次.*采信 1 项.*其中阻断 1 项.*驳回 3 项.*待核实 0 项/);
+        if (state === 'unresolved') assert.match(detail.textContent,/待核实 4 项/);
+        assert.equal(id('adopt'),null);
+        assert.ok(id('discard'));
+    }
+    assert.deepEqual(writes,[]);
+});
+
+test('U10 ready remains read-only until the gateway allows adoption and never replaces a blocker or receipt', async () => {
+    const options = {crossReview:true,conflicts:[],adoptionBlocker:null,reviewStatus};
+    const {dialog,row,id,writes,refresh,taskId,previewId} = await openTree(options);
+    assert.ok(dialog.querySelector('.tree-review-status').textContent.includes(reviewStatus.proofDigest));
+    assert.doesNotMatch(dialog.textContent,/等待交叉审查|已采纳/);
+    assert.equal(id('adopt'),null);
+    row.canAdopt = true;
+    await refresh();
+    assert.ok(id('adopt'));
+    assert.doesNotMatch(dialog.textContent,/当前不能采纳|已采纳/);
+    row.adoptionBlocker = 'WORKTREE_REVIEW_STALE';
+    await refresh();
+    assert.match(dialog.textContent,/文件或审查证据已变化/);
+    assert.equal(id('adopt'),null);
+    Object.assign(row,{stage:'closed',receipt:{taskId,previewId,decision:'discard',cleanupPending:false,
+        resolvedAt:'2026-12-23T08:00:00.000Z',files:['src/value.txt']}});
+    await refresh();
+    assert.match(dialog.textContent,/已放弃，已清理/);
+    assert.equal(dialog.querySelector('.tree-review-status'),null);
+    assert.deepEqual(writes,[]);
+    const reader = await openTree({...options,canAdopt:true},false);
+    assert.match(reader.dialog.textContent,/交叉审查已完成裁决/);
+    assert.equal(reader.id('adopt'),null);
+    assert.equal(reader.id('discard'),null);
+});
+
+test('U10 malformed or outstanding review cannot accidentally enable adoption', async () => {
+    const {dialog,row,id,writes,refresh} = await openTree({crossReview:true,conflicts:[],adoptionBlocker:null,canAdopt:true});
+    assert.equal(id('adopt'),null);
+    for (const change of [{state:'pending'},{state:'blocked',confirmedBlocking:1},{state:'unknown'},
+        {adoptionAuthorized:true},{proofDigest:undefined},{proofDigest:'<unverified>'},{dismissed:-1},{unresolved:1},{reviews:0}]) {
+        row.reviewStatus = {...reviewStatus,...change};
+        await refresh();
+        assert.equal(id('adopt'),null);
+        assert.doesNotMatch(dialog.textContent,/已完成裁决|<unverified>|已采纳/);
+    }
+    assert.deepEqual(writes,[]);
+});
+
 const comparison = {groupId:'2384ca17-2da3-44ae-b93e-84e2f6a94dfd',slot:'B',groupDigest:'b'.repeat(64)};
 
 test('U11.2 side by side evidence distinguishes failure, missing measurements and incompatible tests', async () => {
