@@ -5,7 +5,7 @@
 ## 分支与候选
 
 - 集成分支 `feat/v1-integration-test` 从交接提交 `730cf329fd55` 纳入 U14 顶端 `d034f9a800f2`。合并提交 [43dde9f](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/43dde9f2f5c4fe162a722aa25984529636b1cc83) 包含全部 31 个远端 U4–U15 分支顶端。与交接提交相比只增加 U14 的短路径复测记录。两个提交的 `gateway` 目录对象均为 `6dea3d7cd806`。
-- [cd10319](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cd103198a547df9277faa584f18f76575d5d9cb0) 记录[旧库副本升级与回退核对](V1_MIGRATION.md)，普通推送后与远端一致。[Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395415) 已通过。[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395495) 单独追踪。
+- [cd10319](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cd103198a547df9277faa584f18f76575d5d9cb0) 记录[旧库副本升级与回退核对](V1_MIGRATION.md)，普通推送后与远端一致。[Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395415) 已通过。[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395495) 已通过。
 - 真实请求均经源码构建的统一网关连接独立 DSH 桌面宿主。按用户明确选择逐项核对来源、模型、推理强度，费率未知，可能计费。候选独立 DSH MCP 查询到 47 条模型记录，派工前核对工作目录、专用会话和预检。逐阶段检查队列和任务授权，桌面私有协议由验收程序驱动，未验证人工点击。
 
 ## 驿站超时提醒
@@ -38,8 +38,25 @@
 
 该任务独立于上述六阶段队列。没有将外部截图补入既有任务，也没有以这个任务替代原计划的前端交付或采纳。
 
+## 三份补丁与交接记录
+
+按任务、轮次、命令输入、检查结果、独立审查及回执分别复核，三棵树均保留，无采纳或放弃回执。
+
+| 任务 | 补丁摘要 | 可核实的进度 |
+| --- | --- | --- |
+| [早期 DSH 漏判样本](U10_CROSS_REVIEW.md#原始漏判补丁的接续) | `e740b797d60d` | 原始证据以新增登记前的归档核对。原库已完成新材料登记，未派审 |
+| 六阶段第三阶段 | `2d59a86f65ea` | 前两阶段各有一次 1/1 的正式只读检查和一份交接，4/7 是业务基线。首轮审查 `ebb9cf14633b` 命令与语义均失败。返工只改服务，验收引用 `bf541f2520dc`。六个预留任务编号只有前三个已派，后三个没有任务记录 |
+| 构造实现和真实 DSH 审查 | `dd964d84dabe` | 逐行回读报告，复核裁决 `a513e17020da` 对应的唯一阻断与另存预览。未实际另存，不能用于前两份补丁 |
+
+## 工作台实窗和键盘操作
+
+- 在隔离的 Win32 私有桌面，通过本机 .NET 10 运行归档中的 WinForms DLL。使用手动任务的验收库副本和独立 WebView2 配置。核对窗口句柄、进程、DLL、网关、任务链接和原生停止状态。用 Windows UI Automation 仅在该实窗的任务详情中选择“检查与审查”。逐个展开逾期件、空态、失败提示，切换叠加、差异高亮和并排，收起后返回概况。首次观察遇到控件重绘，重新定位后完整通过。三组高亮分别显示 0、0 和 18,391 个变化像素，最后一组从 (40,111) 起，宽 720、高 40。窗口正常退出，验收库副本与前后核对的 24 份运行文件未变。未测试人工选择或采纳。
+- 另用离线 Chromium 加载相同任务的六张原图和候选工作台组件，在 390 × 560、640 × 720 且 CSS 放大 200%、320 × 360 且设备像素比 2 下，仅用键盘展开、切换、返回、收起。三个场景合计 9/9，焦点可见，图像和画布均能滚入视口，无水平溢出。浏览器菜单缩放和读屏器未测。
+- **启动与状态查询仍有环境限制。** 私有桌面直接启动 EXE 返回 `0xc0000142`。对已经由 .NET 启动的同一实窗，托管入口的状态命令可核实句柄和网关。归档 EXE 的 `--status` 退出码为 3，配套启动脚本返回 `DESKTOP_UNAVAILABLE`。仅增加异常类别输出的离线诊断副本显示命名管道连接被拒绝，错误码 `0x80070005`。没有修改权限、安装或用户桌面。普通桌面下的两项行为尚未验证。
+
 ## 构建、回归和归档
 
-- 初始集成树构建、TaskView 类型检查和矩阵校验通过。矩阵只核对 53 个场景的结构。工作台 296 项和桌面策略 796 项通过。沙箱中 `tsx` 调用 Windows 用户信息接口失败，已改用隔离配置在本机串行重跑。运行期间切换过候选，本机该轮不作为单一提交的完整回归证明。应按具体 SHA 查看远端 Forward gate。
+- [104bf79 的 Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51611055897) 和 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51611055880) 均通过。日志中的检出提交匹配。后端 2,211 项通过，14 项跳过，0 失败。6 项 POSIX 和 6 项 macOS 用例依赖相应平台，另两项缺失历史快照，已在[旧库副本回归](V1_MIGRATION.md)中补测。工作台 296 项、桌面策略 796 项、HTTP 25 步均通过。
+- 初始集成树构建、TaskView 类型检查和矩阵校验通过。矩阵只核对 53 个场景的结构。沙箱中 `tsx` 调用 Windows 用户信息接口失败，改用隔离配置在本机串行重跑后，2,211 项通过，14 项跳过，0 失败。运行期间切换过候选，此轮为补充证据。
 - 修复候选构建与严格类型检查通过。旧构建新增断言复现失败，新构建预检、派工与索引 9/9。最终快照 `2c8840b48659` 校验 709/709。网关、桌面和两份技能共四个 ZIP 通过本地校验，网关与桌面共用 1,290 个文件全部相同，配对与只读候选检查通过，工作台 HTTP 检查 25/25。
 - 仓库内的两份技能与归档相符。`skill:check` 对已安装副本返回 1，WorkBuddy 的技能首页和派工参考、DeepSeek 的技能首页有差异。安装未改动，未发布或合并主线。
