@@ -3,4 +3,5 @@
   <ItemGroup><Compile Include="../DesktopPolicy.cs" Link="DesktopPolicy.cs" /><Compile Include="../DesktopControlPolicy.cs" Link="DesktopControlPolicy.cs" /><Compile Include="../DesktopCommands.cs" Link="DesktopCommands.cs" /><Compile Include="../ConfirmationController.cs" Link="ConfirmationController.cs" /><Compile Include="../StartupProgress.cs" Link="StartupProgress.cs" /><Compile Include="../GatewayDependencies.cs" Link="GatewayDependencies.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../DesktopProductivityConfirmation.cs" Link="DesktopProductivityConfirmation.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../DesktopMemoryConfirmation.cs" Link="DesktopMemoryConfirmation.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../DesktopStageConfirmation.cs" Link="DesktopStageConfirmation.cs" /></ItemGroup>
 </Project>

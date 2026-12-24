@@ -43,3 +43,7 @@
 修正后的派工和记忆相关回归 113 项、工作台 228 项、技能同步 9 项通过，桌面策略 521 项通过。另用无界面 Edge 在 390 和 1,050 像素宽度加载真实预览组件，两条引用和来源均可见，无横向溢出，无 HTTP 写入。详见[网关测试](../gateway/test/desktop-memory.test.ts)、[工作台测试](../gateway/workbench/test/dispatch-project.test.mjs)和[原生确认测试](../gateway/desktop/test/MemoryTests.cs)。
 
 这次实测通过候选桌面草稿和网关任务服务连接 DSH。记忆审批使用临时状态和桌面私有命令测试，未人工点击真实原生确认窗口，未运行 WorkBuddy 原生派工。仓库内技能副本已同步，本机安装保留原版本。真实任务库、会话编号、原始消息、绝对路径和截图均不随源码提交。
+
+## 远端验证
+
+[U7 提交 00ef0e4](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/00ef0e4bc43a7a1bd2d6ec46299c0abeda43d1f4) 已核对本地和远端一致。[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51476845643) 和 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51476845419) 均成功。后端 1,939 项、工作台 228 项、桌面策略 521 项通过，合计 2,688 项通过、0 失败。另有 14 项跳过，分别受 POSIX、macOS 或缺少历史快照限制。583 份源码快照校验通过。

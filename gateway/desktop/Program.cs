@@ -377,6 +377,23 @@ internal sealed class WorkbenchWindow : Form
                     }
                     finally { confirming = false; }
                 }
+                else if (request.Action is "stages_preview" or "stages_save")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能预览或保存阶段计划。");
+                    var channel = commands;
+                    bool Current() => !closing && ready && commands == channel && origin is not null
+                        && Environment.GetEnvironmentVariable("WORKBUDDY_DESKTOP_DISPATCH_ENABLED") == "1"
+                        && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source);
+                    if (request.Action == "stages_save") confirming = true;
+                    try
+                    {
+                        result = await DesktopStageConfirmation.RunAsync(request, channel.CallAsync, Current, this, confirmations,
+                            (text, expiresAt) => DesktopStageConfirmation.Show(this, text, expiresAt));
+                    }
+                    finally { if (request.Action == "stages_save") confirming = false; }
+                }
                 else if (request.Action is "memory_list" or "memory_preview" or "memory")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");

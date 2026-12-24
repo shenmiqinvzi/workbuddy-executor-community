@@ -1,0 +1,208 @@
+{
+  "title": "快递驿站超时提醒",
+  "objective": "给当班人员展示应提醒的待取件，在固定时间下核对超时、去重、错误和空态，保留现有待取统计。",
+  "stages": [
+    {
+      "id": "requirements",
+      "role": "需求澄清",
+      "objective": "确认收件时刻、在站状态、已提醒条件和展示对象。",
+      "dependencies": [],
+      "inputRefs": [],
+      "scope": {
+        "allowedChanges": [],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "边界条件与触发对象"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-requirements",
+          "kind": "semantic",
+          "definition": "明确 48 小时含等号、差 1 秒未满、取走和已提醒均排除、不外发。"
+        }
+      ],
+      "deliveryConditions": [
+        "明确 48 小时含等号、差 1 秒未满、取走和已提醒均排除、不外发。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    },
+    {
+      "id": "survey",
+      "role": "只读调查",
+      "objective": "按文件与函数列出当前数据字段、接口、现有测试和缺失项。保留原文件，不改动现有工作区。",
+      "dependencies": [
+        {
+          "stageId": "requirements",
+          "requirement": "report"
+        }
+      ],
+      "inputRefs": [
+        "requirements"
+      ],
+      "scope": {
+        "allowedChanges": [],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "有依据的现状报告"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-survey",
+          "kind": "semantic",
+          "definition": "逐条提供实际相对路径、字段和函数，区分现有能力与缺口。业务项目所有文件与派工前完全相同。"
+        }
+      ],
+      "deliveryConditions": [
+        "逐条提供实际相对路径、字段和函数，区分现有能力与缺口。业务项目所有文件与派工前完全相同。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    },
+    {
+      "id": "backend",
+      "role": "后端实现",
+      "objective": "增加超时计算和不重复提醒的待办清单。",
+      "dependencies": [
+        {
+          "stageId": "survey",
+          "requirement": "accepted"
+        }
+      ],
+      "inputRefs": [
+        "survey"
+      ],
+      "scope": {
+        "allowedChanges": [
+          "server/reminders.mjs",
+          "checks/reminders.test.mjs"
+        ],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "提醒计算接口及单元测试"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-backend",
+          "kind": "semantic",
+          "definition": "固定时刻仅返回 box-1。已取走、已提醒、未满和空列表有测试覆盖。"
+        }
+      ],
+      "deliveryConditions": [
+        "固定时刻仅返回 box-1。已取走、已提醒、未满和空列表有测试覆盖。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    },
+    {
+      "id": "frontend",
+      "role": "前端实现",
+      "objective": "保留待取统计，展示提醒列表、无待提醒时的空态和加载失败提示。",
+      "dependencies": [
+        {
+          "stageId": "backend",
+          "requirement": "adopted"
+        }
+      ],
+      "inputRefs": [
+        "backend"
+      ],
+      "scope": {
+        "allowedChanges": [
+          "client/overview.mjs",
+          "checks/overview.test.mjs"
+        ],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "前端提醒列表与测试"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-frontend",
+          "kind": "semantic",
+          "definition": "待取 3 条，需提醒 1 条。空态和失败提示可区分，已有统计检查通过。"
+        }
+      ],
+      "deliveryConditions": [
+        "待取 3 条，需提醒 1 条。空态和失败提示可区分，已有统计检查通过。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    },
+    {
+      "id": "integration",
+      "role": "联调验证",
+      "objective": "在能读到两端成果的同一目录中只读联调。",
+      "dependencies": [
+        {
+          "stageId": "backend",
+          "requirement": "adopted"
+        },
+        {
+          "stageId": "frontend",
+          "requirement": "adopted"
+        }
+      ],
+      "inputRefs": [
+        "backend",
+        "frontend"
+      ],
+      "scope": {
+        "allowedChanges": [],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "验证报告、未解决问题及文件依据"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-integration",
+          "kind": "semantic",
+          "definition": "核对两端输入文件摘要，重跑基线与新增测试，核准固定时刻和空态、失败提示。"
+        }
+      ],
+      "deliveryConditions": [
+        "核对两端输入文件摘要，重跑基线与新增测试，核准固定时刻和空态、失败提示。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    },
+    {
+      "id": "review",
+      "role": "最终验收",
+      "objective": "对照需求、两端采纳回执和联调记录逐项独立核对。",
+      "dependencies": [
+        {
+          "stageId": "integration",
+          "requirement": "accepted"
+        }
+      ],
+      "inputRefs": [
+        "integration"
+      ],
+      "scope": {
+        "allowedChanges": [],
+        "permittedMetadata": []
+      },
+      "deliverables": [
+        "验收明细和遗留事项"
+      ],
+      "requiredChecks": [
+        {
+          "id": "verify-review",
+          "kind": "semantic",
+          "definition": "各项均对应需求、证据和采纳回执，未完成项不得混入已完成项。"
+        }
+      ],
+      "deliveryConditions": [
+        "各项均对应需求、证据和采纳回执，未完成项不得混入已完成项。"
+      ],
+      "timeoutSeconds": 600,
+      "maxAttempts": 1
+    }
+  ]
+}

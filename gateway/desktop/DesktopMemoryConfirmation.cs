@@ -45,7 +45,7 @@ internal static class DesktopMemoryConfirmation
             || !JsonElement.DeepEquals(request.Parameters.GetProperty("requestId"), review.GetProperty("requestId"))
             || !JsonElement.DeepEquals(request.Parameters.GetProperty("digest"), review.GetProperty("digest"))
             || !DesktopControlPolicy.IsUuid(review.GetProperty("confirmationId"))
-            || !DesktopControlPolicy.IsMemoryWorkspace(review.GetProperty("workspace"))
+            || !DesktopControlPolicy.IsWorkspacePath(review.GetProperty("workspace"))
             || !DesktopControlPolicy.IsMemoryAction(review.GetProperty("action"))
             || review.GetProperty("description").ValueKind != JsonValueKind.String
             || review.GetProperty("description").GetString() is not { Length: > 0 and <= 30000 } description

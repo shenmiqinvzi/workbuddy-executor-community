@@ -735,7 +735,8 @@ const trees = mountWorktrees({
     h, source: () => state.source, canWrite: () => worktreesAvailable, request: desktopRequest, onTask: id => selectTask(id),
     attentionIds: () => filterRecords(filterRecords(state.records, { ...state.filters, state: '', group: 'all' }), { group: 'attention' }).map(row => row.taskId),
 });
-const masterView = mountMasterView({ onTask: async taskId => {
+const masterView = mountMasterView({ canEditPlans: () => desktopControlsAvailable && state.source.kind === 'live',
+    request: desktopRequest, onTask: async taskId => {
     setView('tasks');
     if (state.source.kind === 'demo') await switchSource('live');
     const hash = 'taskId=' + encodeURIComponent(taskId);

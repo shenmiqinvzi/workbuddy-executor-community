@@ -1,5 +1,6 @@
 import { HttpSource } from './http-source.mjs';
 import { stateInfo, executorName } from './model.mjs';
+import { createStagePlans } from './stage-plans.mjs';
 
 function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -8,7 +9,8 @@ function node(tag, className, text) {
     return element;
 }
 
-export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(globalThis), source = new HttpSource(), interval = setInterval } = {}) {
+export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(globalThis), source = new HttpSource(), interval = setInterval,
+    canEditPlans = () => false, request } = {}) {
     const panel = node('dialog', 'master-overlay');
     panel.setAttribute('aria-label', '协作总览');
     const top = node('header', 'master-top');
@@ -28,9 +30,35 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
     const notice = node('p', 'master-notice');
     notice.setAttribute('role', 'status');
     const content = node('div');
-    top.append(heading, selectorRow, closeButton);
+    const modes = node('div', 'master-modes');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', '选择协作记录');
+    const mastersButton = node('button', 'master-button', '关联任务');
+    const plansButton = node('button', 'master-button', '阶段计划');
+    mastersButton.type = plansButton.type = 'button';
+    mastersButton.setAttribute('aria-pressed', 'true');
+    plansButton.setAttribute('aria-pressed', 'false');
+    modes.append(mastersButton, plansButton);
+    let showingPlans = false;
+    const plans = createStagePlans({ fetcher, request, canEditPlans, visible: () => panel.open && showingPlans });
+    plans.host.hidden = true;
+    function switchMode(next) {
+        if (showingPlans === next || !panel.open) return;
+        generation++;
+        showingPlans = next;
+        container.hidden = next;
+        plans.host.hidden = !next;
+        selectorRow.hidden = next || entries.length <= 1;
+        mastersButton.setAttribute('aria-pressed', String(!next));
+        plansButton.setAttribute('aria-pressed', String(next));
+        if (next) plans.open();
+        else { plans.suspend(); void refresh(); }
+    }
+    mastersButton.addEventListener('click', () => switchMode(false));
+    plansButton.addEventListener('click', () => switchMode(true));
+    top.append(heading, modes, selectorRow, closeButton);
     container.append(notice, content);
-    panel.append(top, container);
+    panel.append(top, container, plans.host);
     document.body.append(panel);
 
     let selected = null;
@@ -48,6 +76,7 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
     panel.addEventListener('keydown', event => event.stopPropagation());
     panel.addEventListener('close', () => {
         generation++;
+        plans.suspend();
         pending = false;
         document.documentElement.style.overflow = previousOverflow;
         opener?.focus?.();
@@ -126,7 +155,7 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
     }
 
     async function refresh() {
-        if (!panel.open) return;
+        if (!panel.open || showingPlans) return;
         if (busy) { pending = true; return; }
         busy = true;
         const serial = generation;
@@ -165,7 +194,8 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
         document.documentElement.style.overflow = 'hidden';
         panel.showModal();
         closeButton.focus();
-        void refresh();
+        if (showingPlans) plans.open();
+        else void refresh();
     }
     interval(() => { if (panel.open && !document.hidden) void refresh(); }, 10000);
     return { open, refresh, panel };

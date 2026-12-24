@@ -24,6 +24,7 @@ const assets: Record<string, [string, string]> = {
   "/workbench/attention.mjs": ["attention.mjs", "text/javascript; charset=utf-8"],
   "/workbench/controls.mjs": ["controls.mjs", "text/javascript; charset=utf-8"],
   "/workbench/memory.mjs": ["memory.mjs", "text/javascript; charset=utf-8"],
+  "/workbench/stage-plans.mjs": ["stage-plans.mjs", "text/javascript; charset=utf-8"],
   "/workbench/controls.css": ["controls.css", "text/css; charset=utf-8"],
   "/workbench/http-source.mjs": ["http-source.mjs", "text/javascript; charset=utf-8"],
   "/workbench/demo-source.mjs": ["demo-source.mjs", "text/javascript; charset=utf-8"],

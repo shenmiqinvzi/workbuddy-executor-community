@@ -20,6 +20,16 @@ internal sealed class DesktopCommandChannel : IDisposable
     public Action<JsonElement>? Frame { get; set; }
     public static ProcessStartInfo StartInfo(string node, string directory) => new(node) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
     public DesktopCommandChannel(Process host) { this.host = host; _ = ReadAsync(); }
+    // This is a UTF-8 JSON line to the private child process, never HTML.
+    // Escaping every Chinese character doubles the size of a long stage plan.
+    private static readonly JsonSerializerOptions stageJson = new()
+        { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static string CommandLine(string id, string method, JsonElement parameters)
+    {
+        var line = JsonSerializer.Serialize(new { id, method, parameters }, method == "stages_preview" ? stageJson : null);
+        if (Encoding.UTF8.GetByteCount(line) > 70000) throw new ArgumentException("Command too large.");
+        return line;
+    }
     public async Task<JsonElement> CallAsync(string method, JsonElement parameters)
     {
         if (pending.Count >= 16) throw new DesktopCommandError("DESKTOP_BUSY", "当前请求过多，请等待原请求完成。");
@@ -28,8 +38,7 @@ internal sealed class DesktopCommandChannel : IDisposable
         pending[id] = reply;
         try
         {
-            var line = JsonSerializer.Serialize(new { id, method, parameters });
-            if (Encoding.UTF8.GetByteCount(line) > 70000) throw new ArgumentException("Command too large.");
+            var line = CommandLine(id, method, parameters);
             await write.WaitAsync(lifetime.Token);
             try { await host.StandardInput.WriteLineAsync(line); await host.StandardInput.FlushAsync(); }
             finally { write.Release(); }
@@ -84,7 +93,7 @@ internal static class DesktopDraftConfirmation
     public static ConfirmationOutcome Ask(IWin32Window owner, ConfirmationController controller, string action,
         JsonElement review, Func<ConfirmationTicket, DateTimeOffset, DialogAnswer> show, TimeProvider? clock = null)
     {
-        var dispatch = action switch { "dispatch" => true, "control" or "rework_permission" or "memory" => false, _ => throw new ArgumentException("Unknown confirmation.") };
+        var dispatch = action switch { "dispatch" => true, "control" or "rework_permission" or "memory" or "stages_save" => false, _ => throw new ArgumentException("Unknown confirmation.") };
         clock ??= TimeProvider.System;
         var received = clock.GetTimestamp();
         var now = clock.GetUtcNow();

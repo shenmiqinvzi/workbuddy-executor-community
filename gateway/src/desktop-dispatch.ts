@@ -10,6 +10,7 @@ import type { DispatchPreflight, PreflightCheck } from "./dispatch-preflight-typ
 import { admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 import { ConfirmationLedger, type DesktopConfirmation } from "./desktop-confirmation.js";
 import { contextualObjective, type DesktopMemory, type MemoryContext } from "./desktop-memory.js";
+import type { DesktopStagePlans } from "./desktop-stage-plans.js";
 import { checkDesktopDraft, checkDesktopTarget, checkTemplateScope, mapIsolatedChecks, mapTemplateChecks, type DesktopIsolation } from "./desktop-isolation-checks.js";
 import {
   DesktopProjectStore, desktopProjectId, matchDesktopProject, resolveDesktopProject, verifyDesktopProject,
@@ -103,6 +104,7 @@ export interface DesktopProjectRegistry {
 }
 export interface DesktopDispatchDependencies {
   memory?: DesktopMemory;
+  stagePlans?: DesktopStagePlans;
   catalog(preferredSessionIds?: readonly string[], mode?: "read" | "refresh"): Promise<DesktopCatalogSource>;
   isolationDatabase?: string;
   enqueue(draft: DesktopDraft): Promise<DesktopReceipt>;
@@ -257,6 +259,7 @@ export class DesktopDispatchSession {
   private readonly confirmations: ConfirmationLedger;
   constructor(private readonly dependencies: DesktopDispatchDependencies) { this.now = dependencies.now ?? Date.now; this.confirmations = new ConfirmationLedger(this.now); }
   get memory() { return this.dependencies.memory; }
+  get stagePlans() { return this.dependencies.stagePlans; }
   private get requireConfirmation(): boolean { return this.dependencies.requireConfirmation === true; }
   /** Called by the private host after an explicitly confirmed creation. No
    * web request can introduce its own task id, target path or DSH session. */

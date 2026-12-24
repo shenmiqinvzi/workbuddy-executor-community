@@ -17,6 +17,7 @@ import { progressDelta } from "./progress-summary.js";
 import { registerTaskProjectionTool } from "./task-view-reader.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
+import { StagePlans } from "./stage-plans.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
 // text), but every entry must parse as the five-field spec before dispatch.
@@ -49,6 +50,35 @@ const tasks = new TaskApplicationService(coordinator, config.maxTaskAttempts ?? 
   armed: false,
 });
 const server = new McpServer({ name: "codex-workbuddy-gateway", version: runtimeVersion.packageVersion });
+const stagePlans = new StagePlans(config.dbFile, config.maxTaskAttempts ?? 3);
+const planKey = z.string().describe("Stable local plan ID, 1 to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.");
+const version = z.number().int().positive();
+const stageProposal = z.object({
+  id: planKey, title: z.string(), workspace: z.string().describe("Existing absolute project directory"), objective: z.string(),
+  expectedRevision: version.nullable().describe("null on creation, otherwise the last revision read by this client"),
+  stages: z.array(z.object({
+    id: planKey, role: z.string(), objective: z.string(),
+    dependencies: z.array(z.object({stageId:planKey,requirement:z.enum(["report","accepted","adopted"])}).passthrough()),
+    inputRefs: z.array(z.string()).describe("One reference per prerequisite stage ID"),
+    scope: z.object({allowedChanges:z.array(z.string()),permittedMetadata:z.array(z.string())}).passthrough(),
+    deliverables:z.array(z.string()), deliveryConditions:z.array(z.string()),
+    requiredChecks:z.array(z.object({id:planKey,kind:z.enum(["semantic","command"]),definition:z.string()}).passthrough()),
+    timeoutSeconds:z.number(), maxAttempts:z.number(),
+  }).passthrough()),
+}).passthrough();
+server.tool("workbuddy_preview_stage_plan","Validate an editable graph and inspect proposed draft identities. Does not save, prepare or dispatch.",
+  {plan:stageProposal}, ({plan}) => guard(async () => stagePlans.preview(plan)));
+server.tool("workbuddy_save_stage_plan","Save a local revision of the user's stage proposal. A plan grants no dispatch or approval. Re-read on a version conflict.",
+  {plan:stageProposal}, ({plan}) => guard(async () => stagePlans.save(plan)));
+server.tool("workbuddy_list_stage_plans","List current local plan summaries, separate from master tasks.", {},
+  () => guard(async () => ({ok:true,plans:stagePlans.list()})));
+server.tool("workbuddy_get_stage_plan","Read a complete local stage plan, including a historical revision when requested.",
+  {id:planKey,revision:version.optional()}, ({id,revision}) => guard(async () => {
+    const plan = stagePlans.get(id,revision);
+    return plan ? {ok:true,plan} : {ok:false,code:"STAGE_NOT_FOUND"};
+  }));
+server.tool("workbuddy_get_stage_draft","Read only the current validated draft for one stage. No model choice or launch permission is included. Wait for verified dependency evidence.",
+  {id:planKey,revision:version,stageId:planKey}, ({id,revision,stageId}) => guard(async () => stagePlans.draft(id,revision,stageId)));
 const timeout = z.number().int().positive().max(86_400).optional();
 const taskId = z.string().min(1).max(200);
 const operation = { operationId: z.string().min(1).max(512).optional(), expectedRevision: z.string().min(1).nullable().optional(), expectedAttemptId: z.string().min(1).nullable().optional() };

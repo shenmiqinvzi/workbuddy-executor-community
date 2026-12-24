@@ -22,6 +22,8 @@ import { DesktopDispatchSession, desktopCapabilityId, desktopWorkspace, normaliz
 import { verifyDraftObservation } from "./dispatch-preflight.js";
 import { DesktopProjectStore } from "./desktop-projects.js";
 import { DesktopMemory } from "./desktop-memory.js";
+import { StagePlans } from "./stage-plans.js";
+import { DesktopStagePlans } from "./desktop-stage-plans.js";
 import { DesktopDispatchJournal } from "./desktop-dispatch-journal.js";
 import { collaborationTermsHash } from "./task-contract.js";
 
@@ -157,6 +159,7 @@ export function desktopMemory(config: Config, env: NodeJS.ProcessEnv=process.env
 export function createDesktopDispatchSession(config: Config, env: NodeJS.ProcessEnv=process.env) {
   const journal=desktopJournal(config,env),projects=desktopProjects(config,env);
   return new DesktopDispatchSession({requireConfirmation:true,isolationDatabase:config.dbFile,memory:desktopMemory(config,env),
+    stagePlans:new DesktopStagePlans(new StagePlans(config.dbFile,config.maxTaskAttempts ?? 3),env.WORKBUDDY_DESKTOP_DISPATCH_ENABLED === "1"),
     catalog:(preferred,mode)=>desktopModelCatalog(config,env,readOnlyCatalogReaders(),preferred,mode),projects,receipt:id=>journal.receipt(id),latest:()=>journal.latest(),observe:async id=>{
     assertDesktopDispatchDatabase(config);
     const draft=journal.request(id);if(!draft||journal.receipt(id)?.state!=="submitted")throw new AdmissionError("OPERATION_PENDING","请先核对原派工回执。");

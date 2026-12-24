@@ -190,6 +190,7 @@ interface WorkbenchAdapterOptions {
    */
   automation?: AutomationService;
   masterTasks?: { list: () => unknown };
+  stagePlans?: { list: () => unknown; get: (id: string, revision?: number) => unknown };
   /**
    * Read-only runtime readiness. Each GET observes the live process, the runs
    * directory and the desktop shell again; it prepares no model, opens no
@@ -378,7 +379,7 @@ export class WorkbenchHttpServer {
         // Known read-shaped contract paths answer 405 with the methods that
         // would be legal; POST write entries (tasks submit, rework, cancel,
         // reviews, accept) are not opened in this stage at all.
-        const isKnownPath = pathname === "/workbench/v1/master-tasks" || pathname === HEALTH_PATH
+        const isKnownPath = pathname === "/workbench/v1/master-tasks" || pathname === "/workbench/v1/stage-plans" || pathname === HEALTH_PATH
           || pathname === EMBED_PATH
           || pathname.startsWith("/workbench/v1/panel/")
           || pathname === "/workbench" || pathname.startsWith("/workbench/") && !pathname.startsWith("/workbench/v1/")
@@ -405,6 +406,23 @@ export class WorkbenchHttpServer {
           return;
         }
         this.refuse(response, 404, "NOT_FOUND", "No such endpoint.");
+        return;
+      }
+      if (pathname === "/workbench/v1/stage-plans" && this.options.stagePlans) {
+        try {
+          const query = url.searchParams, id = query.get("id"), version = query.get("revision");
+          if ([...query.keys()].some(key => !["id","revision"].includes(key) || query.getAll(key).length !== 1) ||
+              (id !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) ||
+              (version !== null && (!id || !/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version))))) {
+            this.refuse(response,400,"STAGE_QUERY","Invalid plan identifier or revision.");
+          } else if (id === null) {
+            this.send(response,200,{plans:this.options.stagePlans.list()});
+          } else {
+            const plan = this.options.stagePlans.get(id,version === null ? undefined : Number(version));
+            if (plan) this.send(response,200,{plan});
+            else this.refuse(response,404,"STAGE_NOT_FOUND","No such plan or revision.");
+          }
+        } catch { this.refuse(response,503,"STAGE_STORE_UNAVAILABLE","Could not read the stage plan store."); }
         return;
       }
       if (pathname === "/workbench/v1/master-tasks" && this.options.masterTasks) {

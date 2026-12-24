@@ -30,7 +30,8 @@ internal static class DesktopControlPolicy
         if (action is not ("catalog" or "preview" or "dispatch" or "status" or "observe" or "choose_workspace" or "latest" or "control_preview" or "control" or "control_status" or "control_list" or "control_observe" or "control_requirements" or "recovery_show" or "attention_verify" or "declare_native_stop"
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
             or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"
-            or "rework_permission_preview" or "rework_permission" or "memory_list" or "memory_preview" or "memory"))
+            or "rework_permission_preview" or "rework_permission" or "memory_list" or "memory_preview" or "memory"
+            or "stages_preview" or "stages_save"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
@@ -38,6 +39,9 @@ internal static class DesktopControlPolicy
             ValidateReworkPermission(action, parameters);
         if (action is "memory_list" or "memory_preview" or "memory")
             ValidateMemory(action, parameters);
+        if (action == "stages_save" && !IsDraftReference(parameters))
+            throw new ArgumentException("A stage plan request and digest are required.");
+        if (action == "stages_preview") ValidateStagePlan(parameters);
         if (action == "preflight")
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -215,9 +219,39 @@ internal static class DesktopControlPolicy
         => HasExactFields(fields, "requestId", "digest") && IsUuid(fields.GetProperty("requestId"))
             && fields.GetProperty("digest").ValueKind == JsonValueKind.String && IsFingerprint(fields.GetProperty("digest").GetString());
 
-    internal static bool IsMemoryWorkspace(JsonElement value)
+    internal static bool IsWorkspacePath(JsonElement value)
         => value.ValueKind == JsonValueKind.String && value.GetString() is { } directory
             && Path.IsPathFullyQualified(directory) && !directory.Any(char.IsControl);
+
+    private static void ValidateStagePlan(JsonElement fields)
+    {
+        if (!HasExactFields(fields, "id", "workspace", "expectedRevision", "title", "objective", "stages")
+            || fields.GetProperty("id").ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(fields.GetProperty("id").GetString())
+            || !IsWorkspacePath(fields.GetProperty("workspace"))
+            || fields.GetProperty("title").ValueKind != JsonValueKind.String || fields.GetProperty("objective").ValueKind != JsonValueKind.String
+            || fields.GetProperty("stages").ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("An exact stage plan proposal and project are required.");
+        var revision = fields.GetProperty("expectedRevision");
+        if (revision.ValueKind != JsonValueKind.Null && (revision.ValueKind != JsonValueKind.Number
+            || !revision.TryGetInt64(out var value) || value is < 1 or > 9_007_199_254_740_991))
+            throw new ArgumentException("Expected a positive revision or null for a new plan.");
+
+        // Keep field-specific validation in the gateway. Duplicate JSON keys
+        // would be lost when the gateway decodes them, so reject those here.
+        static void CheckKeys(JsonElement item)
+        {
+            if (item.ValueKind == JsonValueKind.Array)
+                foreach (var child in item.EnumerateArray()) CheckKeys(child);
+            if (item.ValueKind != JsonValueKind.Object) return;
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in item.EnumerateObject())
+            {
+                if (!names.Add(property.Name)) throw new ArgumentException("Duplicate stage field.");
+                CheckKeys(property.Value);
+            }
+        }
+        CheckKeys(fields.GetProperty("stages"));
+    }
 
     internal static bool IsMemoryAction(JsonElement value)
         => value.ValueKind == JsonValueKind.String
@@ -232,12 +266,12 @@ internal static class DesktopControlPolicy
         }
         if (method == "memory_list")
         {
-            if (!HasExactFields(fields, "workspace") || !IsMemoryWorkspace(fields.GetProperty("workspace")))
+            if (!HasExactFields(fields, "workspace") || !IsWorkspacePath(fields.GetProperty("workspace")))
                 throw new ArgumentException("Select an absolute project path.");
             return;
         }
         if (!HasExactFields(fields, "workspace", "revision", "action", "entryId", "category", "summary", "appliesTo")
-            || !IsMemoryWorkspace(fields.GetProperty("workspace")) || !IsMemoryAction(fields.GetProperty("action"))
+            || !IsWorkspacePath(fields.GetProperty("workspace")) || !IsMemoryAction(fields.GetProperty("action"))
             || fields.GetProperty("revision").ValueKind != JsonValueKind.String || !IsFingerprint(fields.GetProperty("revision").GetString()))
             throw new ArgumentException("A project, exact revision and memory decision are required.");
         var action = fields.GetProperty("action").GetString();

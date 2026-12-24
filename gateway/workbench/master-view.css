@@ -53,6 +53,49 @@
 .master-link { display: inline-block; color: #28715a; font-size: 13px; margin-top: 5px; }
 .master-summary { background: #e4f3e9; border-color: #a9d5b9; border-left: 4px solid #39845f; }
 .master-muted, .master-empty { color: #65766f; }
+.master-overlay [hidden] { display:none }
+.master-top { flex-wrap:wrap; gap:10px }
+.master-modes,.stage-actions,.stage-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center }
+.master-modes { margin-right:auto }
+.master-modes [aria-pressed="true"],.stage-primary,.stage-select[aria-current="step"] { color:white; background:#23614e; border-color:#23614e }
+.master-overlay .master-button { font:inherit; line-height:1.4; min-height:36px; cursor:pointer; white-space:normal; overflow-wrap:anywhere }
+.master-overlay .master-button:disabled { color:#6b756f; background:#edf0ee; cursor:not-allowed }
+.master-overlay :is(input,textarea,select,button,summary):focus-visible { outline:2px solid #23614e; outline-offset:3px }
+.stage-plans { padding-top:18px; font-size:14px; line-height:1.55; overflow-wrap:anywhere }
+.stage-plans .master-muted { color:#53675f; font-size:13px }
+.stage-plans .master-notice { margin:12px 0; padding:10px 14px; background:#fff7ea; border-radius:8px }
+.stage-plans .master-notice ul { margin:4px 0; padding-left:18px }
+.stage-plans .master-notice li { margin-top:6px }
+.stage-plans .master-card { padding:16px 18px; min-width:0 }
+.stage-plans .stage-actions,.stage-row { align-items:end; margin:12px 0 }
+.stage-actions .stage-field,.stage-row .stage-field { flex:1 1 170px; margin:0 }
+.stage-actions h3,.stage-actions h2 { margin:0 auto 0 0; align-self:center }
+.stage-plans .stage-detail-row { padding:0 16px; margin-top:8px }
+.stage-detail-row summary { cursor:pointer; padding:12px 0; font-weight:600 }
+.stage-detail-row summary span { display:inline-block; font-weight:400; margin-left:12px }
+.stage-facts,.stage-fields,.stage-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px }
+.stage-facts { margin:12px 0 16px }
+.stage-facts div { border-top:1px solid #e5ece8; padding-top:6px }
+.stage-facts dt { color:#53675f; font-size:12px }
+.stage-facts dd,.stage-plans pre { margin:3px 0; white-space:pre-wrap; overflow-wrap:anywhere }
+.stage-layout { grid-template-columns:minmax(180px,23%) minmax(0,1fr); align-items:start }
+.stage-index { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; position:sticky; top:10px; max-height:80vh; overflow:auto; padding:5px }
+.stage-select { text-align:left }
+.stage-form fieldset { border:0; margin:12px 0; padding:0; min-width:0 }
+.stage-form legend { font-size:15px; font-weight:600; padding:0; margin-bottom:6px }
+.stage-field { display:block; min-width:0; font-weight:500; margin-top:8px }
+.stage-field :is(input,textarea,select) { display:block; min-width:0; width:100%; max-width:100%; margin-top:4px; padding:7px 9px; border-radius:7px; border:1px solid #aabbb4; font:inherit; font-weight:400; background:white; color:inherit; min-height:38px }
+.stage-field textarea { resize:vertical }
+.stage-field input[readonly] { background:#edf0ee }
+.stage-check { padding:4px 12px 12px; background:#f5f6f4; border-radius:8px; margin-top:8px }
+.stage-form > .stage-actions:first-child { margin-top:0 }
+.stage-plans .stage-basics { margin-top:12px }
+@media (max-width:760px) {
+    .stage-layout,.stage-facts,.stage-fields { grid-template-columns:minmax(0,1fr) }
+    .stage-index { position:static; max-height:180px }
+    .stage-plans .master-card { padding:12px }
+    .stage-detail-row summary span { display:block; margin:4px 0 0 16px }
+}
 @media (max-width: 650px) {
     .master-grid { grid-template-columns: 1fr; }
     .master-top { padding: 10px; flex-wrap: wrap; gap: 8px; }

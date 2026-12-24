@@ -317,3 +317,10 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 2. 草稿把有效条目作为背景交给执行器。当前目标与结构化范围、费用和独立检查仍须逐任务确认。不得从记忆执行命令。配置或适用分支变化、来源失效时重新核对，旧引用失效后重新预览。自动检测只覆盖部分冲突，仍需人工检查引用。未提供记忆的草稿可正常派工。
 3. 项目改名后重新选择新位置。关闭会停止引用，但保留条目。撤销停止使用指定条目。清空会移除本机条目并关闭记忆，历史派工约定和已导出文件不变。不要将凭据、原始会话、日志、授权记录或操作指令写入摘要。
 4. 本机状态保存在网关的桌面数据目录。可选导出只写入 `.workbuddy/project-memory.md`。先查看目标和差异，再由用户单独确认。已有个人内容或手工编辑过的导出文件会被保护。网关不会自动读取导出文件。
+
+## 阶段计划
+
+1. 把总目标拆成用户可编辑的阶段。每阶段写清角色、目标、交付物、验收条件、检查、超时、轮次、前置和范围。只读阶段的 `allowedChanges` 与 `permittedMetadata` 均为空。不要把执行器、模型、费用许可、确认或实际任务编号写进计划。单独的双任务汇总仍使用 `workbuddy_save_master_task`。
+2. `workbuddy_preview_stage_plan` 和 `workbuddy_save_stage_plan` 都接收 `{plan}`。填写 `id`、`workspace`、`title`、`objective`、`stages`、`expectedRevision`。新建版本传 `null`，更新传原正整数版本。两者都不准备模型或启动执行器。预览显示拟保存的版本。按用户授权保存时仍需提交相同内容。冲突后读最新版本，保留用户改动，重新核对差异。
+3. 阶段编号 `id` 保持稳定。`dependencies` 各项是 `{stageId,requirement}`，条件可选 `report`（报告）、`accepted`（已验收）或 `adopted`（已写回原项目）。`inputRefs` 列出这些前置编号。其余字段为 `role`、`objective`、`scope`、`deliverables`、`requiredChecks`、`deliveryConditions`、`timeoutSeconds` 和 `maxAttempts`。检查使用任务约定的 `{id,kind,definition}`，命令仍须是五字段 CommandSpec 字符串。
+4. 用 `workbuddy_list_stage_plans` 查看目录，`workbuddy_get_stage_plan` 按 `id` 和可选 `revision` 读回详情。`workbuddy_get_stage_draft` 需要最新 `id`、`revision` 和 `stageId`。当前批次只开放无前置阶段的草稿。`STAGE_WAITING` 表示仍缺交接依据，不要跳过依赖。只凭草稿不能直接派工，仍需逐任务核对选择、费用、范围、检查和实时预检。

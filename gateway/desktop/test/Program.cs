@@ -582,6 +582,7 @@ try
         && !isolatedAudit.Contains(selection.modelKey), "creation audit excludes confirmation text and catalog selection");
     await ReworkPermissionTests.RunAsync(controller, Check);
     await MemoryTests.RunAsync(controller, Check);
+    await StagePlanTests.RunAsync(controller, Check);
 }
 finally
 {

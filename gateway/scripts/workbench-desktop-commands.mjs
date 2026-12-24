@@ -34,6 +34,9 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (method === 'memory_preview' && session?.memory) return session.memory.preview(parameters);
         if (method === 'memory_review' && session?.memory) return session.memory.review(parameters);
         if (method === 'memory_commit' && session?.memory) return session.memory.commit(parameters);
+        if (method === 'stages_preview' && session?.stagePlans) return session.stagePlans.preview(parameters);
+        if (method === 'stages_review' && session?.stagePlans) return session.stagePlans.review(parameters);
+        if (method === 'stages_commit' && session?.stagePlans) return session.stagePlans.commit(parameters);
         if (method === 'preflight') return session.inspect(parameters);
         if (method === 'preview') return session.preview(parameters);
         if (method === 'review' || method === 'commit') {
