@@ -16,7 +16,7 @@ import { recordRequestObservation } from "./usage-attribution.js";
 import { harnessEventLikes, recordHarnessToolCalls, type HarnessEventLike } from "./statistics-harness-calls.js";
 import { readTaskProjection } from "./task-view-reader.js";
 
-import type { OperationOptions, OperationRecord, SendReservation } from "./operation-admission.js";
+import type { OperationOptions, OperationRecord, SendRecheck, SendReservation } from "./operation-admission.js";
 import type { WorkspaceDispatchGuard } from "./workspace-protection.js";
 
 type ModelRate = { credits: string | null; observedAt: string };
@@ -83,16 +83,16 @@ export class DshTaskCoordinator {
     if (requireFree && (typeof rate.credits !== "string" || !/^x0(?:\.0+)?(?: credits)?$/i.test(rate.credits.trim()))) return fail("MODEL_UNVERIFIED", "The optional free-only policy requires a recent verified zero rate.");
     return { credits: rate.credits, observedAt: new Date().toISOString(), sessionId, modelId: execution.modelId, selectedModel: execution.modelId, providerId: execution.providerId, connectionId: execution.connectionId, reasoningEffort: execution.reasoningEffort, level: "selected" };
   }
-  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions, recheck?: () => void, onReserved?: SendReservation) {
+  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions, recheck?: SendRecheck, onReserved?: SendReservation) {
     input = structuredClone(input);
     const taskId = input.taskId ?? (input.contract as { taskId?: string })?.taskId;
     if (!taskId) return fail("INVALID_CONTRACT", "A stable contract taskId is required.");
     if (!input.operationId && this.store.get(taskId) && !this.store.operations.originalBinding(taskId)) return this.sendAdmitted(input);
     const { operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
     return this.store.operations.run("send", taskId, "dsh", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, () => this.sendAdmitted(input, recheck), onReserved);
+      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, operation => this.sendAdmitted(input, recheck, operation), onReserved);
   }
-  private async sendAdmitted(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string }, recheck?: () => void) {
+  private async sendAdmitted(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string }, recheck?: SendRecheck, operation?: OperationRecord) {
     if (typeof input.sessionId !== "string" || !input.sessionId.trim() || input.sessionId.length > 512) return fail("SESSION_REQUIRED", "Select an explicit original DSH session.");
     const valid = validateSupportedTaskContract(input.contract);
     if (!valid.ok || !("execution" in valid.contract) || valid.contract.execution.executorId !== "dsh") return fail("INVALID_CONTRACT", "DSH requires an explicit vnext-2 execution selection and authorized plan.");
@@ -118,7 +118,14 @@ export class DshTaskCoordinator {
     if (contract.execution.connectionId !== hostId) return fail("MODEL_BINDING_CHANGED", "The selected connection is not this DSH host.");
     await this.checkedSession({ hostId, sessionId: input.sessionId }, admission.workspace.realPath);
     const catalog = await this.models(hostId), e = contract.execution;
-    if (!catalog.models.some(m => m.providerId === e.providerId && m.modelId === e.modelId && (e.reasoningEffort === null || m.reasoningEfforts.includes(e.reasoningEffort)))) return fail("MODEL_UNVERIFIED", "The exact model or reasoning effort is absent from the host catalog.");
+    const matches = catalog.models.filter(m => m.providerId === e.providerId && m.modelId === e.modelId);
+    if (!matches.some(m => e.reasoningEffort === null || m.reasoningEfforts.includes(e.reasoningEffort))) return fail("MODEL_UNVERIFIED", "The exact model or reasoning effort is absent from the host catalog.");
+    if (recheck?.verifyRate) {
+      if (matches.length !== 1) return fail("MODEL_UNVERIFIED", "The host catalog has conflicting entries for the selected model.");
+      const { credits } = matches[0]!;
+      const priced = catalog.pricingVerified === true && typeof credits === "string" && !!credits.trim();
+      recheck.verifyRate(priced, priced ? credits : null);
+    }
     await this.observation(e, input.sessionId);
     recheck?.();
     const binding: DshBinding = { taskId: contract.taskId, attemptId: RunJournal.newId(), requestId: "", hostId, sessionId: input.sessionId, execution: e, cursor: -1, runOpen: true, cancelRequested: false, dispatch: "preparing" };
@@ -131,18 +138,19 @@ export class DshTaskCoordinator {
       this.store.dshBindings.reserve(binding); return true;
     });
     if (!created) return { ok: true, created: false, task: this.task(contract.taskId) };
-    return this.dispatch(binding, undefined, true, scopeGuard, undefined, recheck);
+    return this.dispatch(binding, undefined, operation, scopeGuard, undefined, recheck);
   }
-  private async dispatch(binding: DshBinding, feedback?: string, prepare = false, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId), gate?: import("./auto-rework.js").ReworkGate, recheck?: () => void) {
+  private async dispatch(binding: DshBinding, feedback?: string, send?: OperationRecord, scopeGuard: WorkspaceDispatchGuard = this.store.workspaceProtection.guard(binding.taskId), gate?: import("./auto-rework.js").ReworkGate, recheck?: SendRecheck) {
     const task = this.task(binding.taskId), expected = selection(binding.execution);
     let promptCalled = false;
     try {
       enforceModelPolicy(this.policy(), binding.execution);
       const before = await this.checkedSession(binding, task.workspace!);
+      if (recheck?.verifyQuote) await recheck.verifyQuote();
       recheck?.();
       this.store.workspaceProtection.assertGuard(scopeGuard);
       if (!gate) this.store.operations.nativeBoundary(task.taskId, binding.attemptId, "prepare");
-      const ready = prepare && !same(before.selectedModel, expected) ? await this.client.selectModel({ hostId: binding.hostId, sessionId: binding.sessionId, ...expected }) : before;
+      const ready = send && !same(before.selectedModel, expected) ? await this.client.selectModel({ hostId: binding.hostId, sessionId: binding.sessionId, ...expected }) : before;
       if (ready.sessionId !== binding.sessionId || !same(ready.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "Native model readback differs; no prompt was sent.");
       await this.checkedSession(binding, task.workspace!);
       for (const op of this.store.operations.forTask(task.taskId)) if (["reserved", "effect_started"].includes(op.state) && op.kind === "send") this.store.operations.preparationReturned(op.operationId);
@@ -170,6 +178,7 @@ export class DshTaskCoordinator {
         journal.save({ taskId: task.taskId, attemptId: binding.attemptId, driver: "dsh", runtimeSource: "dsh", sessionId: binding.sessionId, status: "queued", deadline: attempt.deadlineAt, dsh: { hostId: binding.hostId, requestId: binding.requestId, sessionId: binding.sessionId }, updatedAt: new Date().toISOString() });
         this.fold(task.taskId, journal);
       });
+      if (recheck?.verifyQuote) await recheck.verifyQuote();
       const finalSession = verified ?? await this.checkedSession(binding, task.workspace!);
       if (!same(finalSession.selectedModel, expected)) return fail("MODEL_BINDING_CHANGED", "The selection changed before prompt admission.");
       recheck?.();
@@ -213,20 +222,64 @@ export class DshTaskCoordinator {
       return { ok: true, created: true, task: this.task(task.taskId) };
     } catch (error) {
       if (gate && !this.store.dshBindings.get(binding.attemptId)) throw error;
-      const rejected = promptCalled && error instanceof DeepSeekRpcError && error.admissionRejected;
-      this.store.atomic(() => {
+      const nativeRejection = promptCalled && error instanceof DeepSeekRpcError && error.admissionRejected;
+      const rejected = this.store.atomic(() => {
         const current = this.store.dshBindings.get(binding.attemptId)!;
-        this.store.dshBindings.update({ ...current, dispatch: rejected ? "rejected" : "uncertain", runOpen: !rejected });
         const active = this.task(task.taskId);
-        this.store.update(task.taskId, { state: "blocked", blockingReason: rejected ? "DSH rejected the request before native admission." : promptCalled ? "DSH dispatch outcome is unknown; observe the original request without resending." : "DSH model preparation did not complete; retain the original binding for inspection." });
-        if (active.attemptId === binding.attemptId && rejected) {
-          // Pre-admission rejection is not a fabricated native turn ending.
-          const journal = new RunJournal(this.runsDir, binding.attemptId), snapshot = journal.snapshot()!;
+        if (!current.runOpen || this.store.dshBindings.forTask(task.taskId)?.attemptId !== binding.attemptId) throw error;
+        const local = !promptCalled && send ? this.localRefusal(send, binding, current, active) : undefined;
+        const blockingReason = local ? "Local admission stopped before the DSH prompt. Inspect the original operation to close it."
+          : nativeRejection ? "DSH rejected the request before native admission."
+          : promptCalled ? "DSH dispatch outcome is unknown; observe the original request without resending."
+          : "DSH model preparation did not complete; retain the original binding for inspection.";
+        this.store.update(task.taskId, { state: "blocked", blockingReason });
+        // A preparation with no attempt keeps its original preparing binding.
+        // U5 can fence it under an explicit close. Nothing here releases the slot.
+        if (local === "preparing") return "preparing" as const;
+        const refused = nativeRejection || !!local;
+        this.store.dshBindings.update({ ...current, dispatch: refused ? "rejected" : "uncertain", runOpen: !refused });
+        if (active.attemptId === binding.attemptId && refused) {
+          // Both local and bridge rejection prove non-dispatch, never a native turn ending.
+          const journal = new RunJournal(this.runsDir, binding.attemptId), snapshot = local ?? journal.snapshot()!;
           journal.save({ ...snapshot, status: "blocked", stopReason: "not_dispatched", nativeStopSource: "not_dispatched", nativeStoppedAt: new Date().toISOString(), dsh: { ...snapshot.dsh!, admissionRejected: true } }); this.fold(task.taskId, journal);
         }
+        return refused;
       });
-      return { ok: false, created: true, task: this.task(task.taskId), code: error instanceof AdmissionError ? error.code : rejected ? "DISPATCH_REJECTED" : "DISPATCH_UNCONFIRMED" };
+      return { ok: false, created: true, task: this.task(task.taskId),
+        ...(rejected === "preparing" ? { refusedBeforeAttempt: binding.attemptId } : {}),
+        code: error instanceof AdmissionError ? error.code : rejected ? "DISPATCH_REJECTED" : "DISPATCH_UNCONFIRMED" };
     }
+  }
+  // Only the live first send can attest it has not called prompt. A historical
+  // uncertain binding or a missing phase marker by itself proves nothing.
+  private localRefusal(send: OperationRecord, initial: DshBinding, current: DshBinding, task: StoredTask): "preparing" | RunSnapshot | undefined {
+    const owner = this.store.operations.occupant(), op = this.store.operations.get(send.operationId);
+    if (owner?.operationId !== send.operationId || owner.taskId !== task.taskId || owner.executor !== "dsh" ||
+        !op || op.taskId !== task.taskId || op.kind !== "send" || op.executor !== "dsh" || op.phaseVersion !== 1 ||
+        op.expectedAttemptId !== null || op.expectedRevision !== null || op.dispatchEnteredAt !== undefined ||
+        op.parameterDigest !== send.parameterDigest || JSON.stringify(op.binding) !== JSON.stringify(send.binding) ||
+        task.state !== "queued" || task.sessionId !== initial.sessionId || task.cancelNote || task.report ||
+        current.cancelRequested || current.cursor !== -1 || current.turnId !== undefined || current.terminalSeq !== undefined ||
+        current.requestId !== initial.attemptId || current.sessionId !== initial.sessionId || current.hostId !== initial.hostId) return;
+    // Manual plan creation and authorization also have receipts on this task.
+    if (this.store.operations.forTask(task.taskId).some(other => other.operationId !== send.operationId &&
+        (other.effectStartedAt || other.dispatchEnteredAt || (["send", "rework", "queue"].includes(other.kind) && other.state !== "rejected")))) return;
+    const preparing = current.dispatch === "preparing" && !task.attemptId;
+    if (preparing && op.state === "reserved" && op.attemptId === null && !op.effectStartedAt && !op.preparationCompletedAt) return "preparing";
+    if (op.state !== "effect_started" || !op.preparationCompletedAt || !op.effectStartedAt ||
+        op.attemptId !== initial.attemptId || op.resolvedBinding?.sessionId !== task.sessionId) return;
+    // The guard may fail after selection returned but before beginAttempt.
+    // The send already names the DSH reservation, not a task attempt.
+    if (preparing && !this.store.collaboration.getAttempt(initial.attemptId)) return "preparing";
+    if (current.dispatch !== "reserved" || task.attempt !== 1 || task.attemptId !== initial.attemptId) return;
+    const attempt = this.store.collaboration.getAttempt(task.attemptId);
+    if (attempt?.taskId !== task.taskId) return;
+    const snapshot = new RunJournal(this.runsDir, task.attemptId).snapshot();
+    if (snapshot?.status === "queued" && snapshot.driver === "dsh" && snapshot.runtimeSource === "dsh" &&
+        snapshot.taskId === task.taskId && snapshot.attemptId === task.attemptId && snapshot.sessionId === task.sessionId && snapshot.deadline === attempt.deadlineAt &&
+        snapshot.dsh?.hostId === initial.hostId && snapshot.dsh.requestId === initial.requestId &&
+        snapshot.dsh.sessionId === initial.sessionId && !snapshot.dsh.terminal && !snapshot.dsh.effectiveModel &&
+        task.runEvidenceDigest === runEvidenceDigestOf(snapshot)) return snapshot;
   }
   private fold(taskId: string, journal: RunJournal) {
     const snapshot = journal.snapshot()!;
@@ -450,7 +503,7 @@ export class DshTaskCoordinator {
     const binding = { ...previous, attemptId: RunJournal.newId(), requestId: "", cursor: -1, runOpen: true, cancelRequested: false, dispatch: "preparing" as const, turnId: undefined, terminalSeq: undefined }; binding.requestId = binding.attemptId;
     // A permission can be withdrawn until the attempt and its debit commit together.
     if (!gate) this.store.atomic(() => { if (this.task(task.taskId).revision !== task.revision) return fail("READ_CONFLICT", "The task changed during rework preparation."); this.store.dshBindings.reserve(binding); });
-    return this.dispatch(binding, input.feedback, false, scopeGuard, gate);
+    return this.dispatch(binding, input.feedback, undefined, scopeGuard, gate);
   }
   async accept(taskId: string, note: string, evidence: string[], artifactPaths: string[] = []) {
     let task = await this.sync(taskId); const binding = this.binding(taskId), state = this.executionStatus(taskId);

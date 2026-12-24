@@ -9,7 +9,7 @@ import { validateSupportedTaskContract } from "./task-contract.js";
 import type { TaskStore } from "./task-store.js";
 
 type Selection = { inputId: string; requirementsPath: string };
-type Proposal = Selection & { expectedDigest: string; taskId: string; sessionId?: string; contract: unknown };
+export type ReviewProposal = Selection & { expectedDigest: string; taskId: string; sessionId?: string; contract: unknown };
 type Catalog = (preferred: string[]) => Promise<DesktopCatalogSource>;
 
 function refuse(code: string, message: string): never { throw new AdmissionError(code, message); }
@@ -23,6 +23,17 @@ function unconfirmed(): never {
 export class CrossReviewDrafts {
   constructor(private readonly inputs: CrossReviewInputs, private readonly store: TaskStore,
       private readonly service: TaskApplicationService, private readonly catalog: Catalog) {}
+
+  // A reserved task no longer passes the idle-workspace preflight. Recheck
+  // the selected entry itself without trying to create a new authorization.
+  async verifyQuote(quote: Awaited<ReturnType<CrossReviewDrafts["inspect"]>>) {
+    const source = normalizedDesktopCatalog(await this.catalog(quote.sessionId ? [quote.sessionId] : []));
+    const matches = source.models.filter(m => operationDigest(m.execution) === operationDigest(quote.execution));
+    if (matches.length !== 1 || source.policy.version !== quote.policyVersion || Date.now() >= quote.expiresAt)
+      return stale();
+    const {pricingVerified, credits} = matches[0]!;
+    if (pricingVerified !== quote.pricingVerified || (pricingVerified ? credits : null) !== quote.credits) return stale();
+  }
 
   draft({ inputId, requirementsPath }: Selection) {
     const input = this.inputs.get(inputId);
@@ -57,7 +68,7 @@ export class CrossReviewDrafts {
 
   // Inspect an existing manual proposal. Nothing here issues a dispatch ticket,
   // consumes authorization, attaches an ordinary task, or records a verdict.
-  async inspect(request: Proposal) {
+  async inspect(request: ReviewProposal) {
     const input = structuredClone(request);
     const draft = this.draft(input);
     const { expectedDigest, taskId, sessionId } = input;
@@ -95,9 +106,10 @@ export class CrossReviewDrafts {
     // material or authorization even if the first read succeeded.
     if (this.draft(input).draftDigest !== expectedDigest || verify() !== expiresAt) return stale();
     const { pricingVerified, credits } = matches[0]!;
-    return { draftDigest: expectedDigest, taskId, sessionId: sessionId ?? null, execution, contractHash,
+    const quote = { draftDigest: expectedDigest, taskId, sessionId: sessionId ?? null, execution, contractHash,
       expiresAt, pricingVerified, credits: pricingVerified ? credits : null,
       policyVersion: source.policy.version, preflightFingerprint: report.preflightFingerprint,
       dispatchAuthorized: false, reviewCompleted: false };
+    return {...quote,reviewDigest:operationDigest(["cross-review-quote/1",quote])};
   }
 }

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { AdmissionError } from "./collaboration.js";
+import { AdmissionError, verifySelectedModel } from "./collaboration.js";
 import { operationDigest } from "./operation-admission.js";
-import { contractExecution } from "./task-contract.js";
+import { collaborationTermsHash, contractExecution, validateSupportedTaskContract } from "./task-contract.js";
 import { acceptanceSource } from "./task-metrics.js";
-import type { TaskStore } from "./task-store.js";
+import type { StoredTask, TaskStore } from "./task-store.js";
 import { loadTreeBinding } from "./task-worktrees.js";
 import { inspectTree, readPreflightGit, repository, type TreeBinding } from "./worktree-git.js";
 import { workspaceRelative, type ScopeChange } from "./workspace-protection.js";
@@ -18,17 +18,102 @@ function verify(ok: unknown): asserts ok {
 }
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
+export type ActiveReview = { taskId: string; operationId: string; contractHash: string };
+type Reserved = ActiveReview & { directory: string };
+
+// Only the internal send callbacks may revisit the material after reserving
+// capacity. The review directory is taken from the saved receipt. A caller's
+// task ID alone never allows a second open task or a replay after dispatch.
+function reviewer(store: TaskStore, implementation: StoredTask, active: Reserved) {
+  const { taskId, operationId, contractHash, directory } = active;
+  const owner = store.operations.occupant();
+  ready(taskId !== implementation.taskId && owner?.taskId === taskId && owner.operationId === operationId &&
+    owner.executor === (implementation.runtimeSource === "desktop_queue" ? "dsh" : "workbuddy"));
+  const op = store.operations.get(operationId);
+  ready(op && op.kind === "send" && op.taskId === taskId && op.executor === owner.executor &&
+    op.expectedAttemptId === null && op.expectedRevision === null && !op.dispatchEnteredAt &&
+    (op.state === "reserved" || op.state === "effect_started"));
+  const pending = store.operations.listUnfinished();
+  ready(pending.length === 1 && pending[0]!.operationId === operationId);
+
+  const binding = op.binding as { contract?: unknown; sessionId?: string | null } | null;
+  const valid = validateSupportedTaskContract(binding?.contract);
+  ready(valid.ok && "execution" in valid.contract && valid.contractHash === contractHash);
+  const { contract } = valid;
+  const { collaboration, execution } = contract;
+  ready(contract.taskId === taskId && execution.executorId === op.executor &&
+    !contract.scope.allowedChanges.length && !contract.scope.permittedMetadata.length && contract.maxAttempts === 1 &&
+    contract.requiredChecks.length === 1 && contract.requiredChecks[0]!.id === "findings" &&
+    contract.requiredChecks[0]!.kind === "semantic");
+  const workspace = store.collaboration.getWorkspace(contract.workspaceId);
+  const plan = store.collaboration.getPlan(collaboration.planId);
+  const task = store.get(taskId), saved = store.getContract(taskId);
+  ready(workspace.realPath === directory && plan.mode === "manual" && !plan.automation &&
+    plan.authorizedAt && plan.authorizationSource?.trim() && plan.proposal.taskId === taskId &&
+    plan.revision === collaboration.expectedPlanRevision && plan.termsHash === collaborationTermsHash(contract) &&
+    plan.consumedBy === (task ? taskId : null));
+  const admission = store.collaboration.getTaskAdmission(taskId);
+  const native = store.dshBindings.forTask(taskId);
+  const open = store.database.prepare("SELECT attempt_id FROM dsh_attempt_bindings WHERE run_open=1").all();
+  ready(native ? open.length === 1 && open[0]!.attempt_id === native.attemptId : open.length === 0);
+  const session = binding?.sessionId;
+  ready(session?.trim() && (op.state === "reserved" ||
+    (op.effectStartedAt && op.resolvedBinding?.sessionId === session)));
+  if (!task) {
+    ready(op.state === "reserved" && op.attemptId === null && !native && !admission && saved.state === "absent");
+    return;
+  }
+  ready(task.state === "queued" && !task.cancelNote && !task.report && task.workspace === directory &&
+    task.sessionId === session &&
+    task.objective === contract.objective && task.submissionHash === contractHash &&
+    saved.state === "found" && saved.record.contractHash === contractHash &&
+    admission && admission.planId === plan.planId && admission.planRevision === plan.revision &&
+    admission.policy.version === plan.policyVersion &&
+    operationDigest(admission.workspace) === operationDigest(workspace) &&
+    operationDigest(admission.execution) === operationDigest(execution));
+
+  // WorkBuddy resolves its session before opening an attempt. DSH creates a
+  // private preparing binding together with the task, then reserves attempt 1
+  // before the final session read. Neither may already have sent the prompt.
+  if (op.executor === "workbuddy") {
+    ready(!native && !task.attemptId && op.attemptId === null);
+    if (op.state === "effect_started") {
+      const target = op.preparationBinding;
+      ready(target && target.taskId === taskId && target.workspace === directory && target.sessionId === session &&
+        target.model === execution.modelId && op.preparationCompletedAt);
+    }
+    return;
+  }
+  ready(native && native.runOpen && !native.cancelRequested && native.cursor === -1 &&
+    native.requestId === native.attemptId && native.hostId === execution.connectionId &&
+    native.sessionId === session &&
+    operationDigest(native.execution) === operationDigest(execution));
+  if (op.state === "reserved") {
+    ready(native.dispatch === "preparing" && !task.attemptId && op.attemptId === null);
+    return;
+  }
+  ready(native.dispatch === "reserved" && task.runtimeSource === "dsh" && task.attempt === 1 &&
+    task.attemptId === native.attemptId && op.attemptId === native.attemptId && op.preparationCompletedAt);
+  const attempt = store.collaboration.getAttempt(native.attemptId);
+  ready(attempt && attempt.taskId === taskId && attempt.attemptId === native.attemptId);
+  verifySelectedModel(execution, attempt.model, native.sessionId, admission.policy.requireFree);
+}
+
 // A completed workflow can still own the physical slot until the next claim.
 // Use the same closure rule as admission, without claiming or releasing it.
-function idle(store: TaskStore) {
-  const owner = store.operations.occupant();
-  if (owner) {
-    const task = store.get(owner.taskId);
-    ready(task && store.operations.isClosed(task));
+function idle(store: TaskStore, implementation: StoredTask, active?: Reserved) {
+  if (active) reviewer(store, implementation, active);
+  else {
+    const owner = store.operations.occupant();
+    if (owner) {
+      const task = store.get(owner.taskId);
+      ready(task && store.operations.isClosed(task));
+    }
+    ready(!store.operations.listUnfinished().some(op => ["send", "rework", "queue"].includes(op.kind)));
+    ready(!store.database.prepare("SELECT 1 FROM dsh_attempt_bindings WHERE run_open=1 LIMIT 1").get());
   }
-  ready(!store.operations.listUnfinished().some(op => ["send", "rework", "queue"].includes(op.kind)));
-  ready(!store.database.prepare("SELECT 1 FROM dsh_attempt_bindings WHERE run_open=1 LIMIT 1").get());
   for (const row of store.database.prepare("SELECT task_id FROM tasks").iterate()) {
+    if (active && row.task_id === active.taskId) continue;
     const task = store.get(String(row.task_id));
     ready(task && store.operations.isClosed(task));
   }
@@ -116,12 +201,12 @@ function matchChanges(scope: ScopeChange[], tree: ReturnType<typeof inspectTree>
     tree.diffFiles.every(file => files.delete(file)) && files.size === 0);
 }
 
-function inspect(store: TaskStore, runsDir: string, taskId: string) {
+function inspect(store: TaskStore, runsDir: string, taskId: string, active?: Reserved) {
   const task = store.get(taskId);
   ready(task && task.state === "accepted" && task.attemptId && task.sessionId && task.workspace &&
     !task.cancelNote && store.operations.isClosed(task) && !store.recoveries.closure(taskId) &&
     !store.operations.pendingForWorktree(taskId));
-  idle(store);
+  idle(store, task, active);
   const select = store.database.prepare("SELECT * FROM task_worktrees WHERE task_id=?");
   const row = select.get(taskId) as Parameters<typeof loadTreeBinding>[0] | undefined;
   ready(row?.stage === "open" && row.receipt === null && store.worktrees.waitingCrossReview(taskId));
@@ -163,7 +248,7 @@ function inspect(store: TaskStore, runsDir: string, taskId: string) {
   verify(tree.diff && !tree.diffIssue && !tree.conflicts.length && tree.indexDigest === origin.index);
   matchChanges(scope.changes, tree);
   verify(projectDigest(repo) === sourceDigest && indexBytes(workspace, repo.gitDir) === index);
-  idle(store);
+  idle(store, task, active);
   // A concurrent discard enters resolving before cleanup. Pending review
   // alone cannot distinguish that intermediate state from an open checkout.
   const current = select.get(taskId);
@@ -176,8 +261,8 @@ function inspect(store: TaskStore, runsDir: string, taskId: string) {
   } };
 }
 
-export function reviewSource(store: TaskStore, runsDir: string, taskId: string) {
-  try { return inspect(store, runsDir, taskId); }
+export function reviewSource(store: TaskStore, runsDir: string, taskId: string, active?: Reserved) {
+  try { return inspect(store, runsDir, taskId, active); }
   catch (error) {
     if (error instanceof AdmissionError && error.code === "CROSS_REVIEW_NOT_READY") throw error;
     throw new AdmissionError("CROSS_REVIEW_STALE", "实现任务、验收依据或项目文件已变化，请重新核对交叉审查输入。");

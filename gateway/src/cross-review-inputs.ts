@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest } from "./operation-admission.js";
 import type { TaskStore } from "./task-store.js";
-import { reviewSource } from "./cross-review-source.js";
+import { reviewSource, type ActiveReview } from "./cross-review-source.js";
 import { reviewFiles } from "./cross-review-files.js";
 import { checkReviewLocation, createReviewDirectory, verifyReviewDirectory } from "./cross-review-directory.js";
 
@@ -25,9 +25,9 @@ function select(input:Selection):Selection {
 
 // Neither the preview nor the durable ledger contains file bodies, a report,
 // a model selection, or any authority to run a second task.
-function capture(store:TaskStore,runs:string,input:Selection) {
+function capture(store:TaskStore,runs:string,input:Selection,active?:ActiveReview & { directory:string }) {
   const selection = select(input);
-  const original = reviewSource(store,runs,selection.taskId);
+  const original = reviewSource(store,runs,selection.taskId,active);
   checkReviewLocation(store.file,original.source,original.workspace);
   const material = reviewFiles(original.workspace,original.tree,selection.context);
   const manifest = {
@@ -72,11 +72,12 @@ export class CrossReviewInputs {
 
   // Re-read the original acceptance and the exact directory on every use.
   // A caller can never supply a replacement source, patch or review directory.
-  get(inputId:string) {
+  get(inputId:string,active?:ActiveReview) {
     const row = this.lookup(inputId);
     if (!row) throw new AdmissionError("CROSS_REVIEW_UNKNOWN","找不到这份审查输入。");
     const receipt = this.receipt(inputId,row);
-    const {original,material,preview} = capture(this.store,this.runs,receipt);
+    const {original,material,preview} = capture(this.store,this.runs,receipt,
+      active === undefined ? undefined : {...active,directory:receipt.directory});
     const {directory,directoryDigest,...record} = receipt;
     if (operationDigest(record) !== operationDigest({...preview,inputId})) return stale();
     const actual = verifyReviewDirectory(this.store.file,original.source,original.workspace,directory,material);

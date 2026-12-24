@@ -18,7 +18,8 @@ import type { CommandSpec } from "../../src/bounded-command.js";
 
 /** Synthetic native adapters only. Actual temp files, Git, SQLite and report authentication. */
 export async function reviewFixture(t: { after(fn: () => void): void }, executor: "workbuddy" | "dsh" = "workbuddy", options: {
-  semantic?: boolean; command?: boolean; commandExitCode?: number; isolated?: boolean; crossReview?: boolean;
+  semantic?: boolean | string; command?: boolean; commandExitCode?: number; isolated?: boolean; crossReview?: boolean;
+  requirements?: string;
   commandSpec?: (workspace: string) => CommandSpec;
   beforeSend?: (store: TaskStore, workspace: string, command: CommandSpec, runs: string) => Promise<void>;
 } = {}) {
@@ -26,7 +27,7 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
   let workspace = original;
   fs.mkdirSync(workspace); fs.mkdirSync(path.join(workspace, "src"));
   let source = path.join(workspace, "src", "input.js"); fs.writeFileSync(source, "export const value = 1;\n");
-  fs.writeFileSync(path.join(workspace, "README.md"), "Protected fixture\n");
+  fs.writeFileSync(path.join(workspace, "README.md"), options.requirements ?? "Protected fixture\n");
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Synthetic Review", "-c", "user.email=review@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: workspace, windowsHide: true, stdio: "pipe" });
   if (options.isolated) {
     fs.writeFileSync(path.join(workspace, "src", "change.js"), "original\n");
@@ -62,7 +63,8 @@ export async function reviewFixture(t: { after(fn: () => void): void }, executor
   const dsh = new DshTaskCoordinator(store, client, runs), service = new TaskApplicationService(wb, 3, runs, dsh);
   store.collaboration.registerWorkspace("project", workspace, "Synthetic review project");
   const command = options.commandSpec?.(workspace) ?? { executable: process.execPath, args: ["-e", `process.stdout.write('independent verification\\n');process.exit(${options.commandExitCode ?? 0})`], cwd: workspace, timeoutSeconds: 10, inputs: [source] };
-  const requiredChecks = [...(options.semantic ? [{ id: "behavior", kind: "semantic", definition: "Preserve the requested behavior" }] : []), ...(options.command || options.commandSpec ? [{ id: "test", kind: "command", definition: JSON.stringify(command) }] : [])];
+  const definition = typeof options.semantic === "string" ? options.semantic : "Preserve the requested behavior";
+  const requiredChecks = [...(options.semantic ? [{ id: "behavior", kind: "semantic", definition }] : []), ...(options.command || options.commandSpec ? [{ id: "test", kind: "command", definition: JSON.stringify(command) }] : [])];
   const proposal = { schemaVersion: "workbuddy-executor/vnext-2", taskId: "task", workspaceId: "project", title: "Independent review", objective: "Verify the real files using synthetic native delivery", execution, timeoutSeconds: 600, maxAttempts: 3, scope: { allowedChanges: ["src/**"], permittedMetadata: [] }, requiredChecks, collaboration: { planId: "pending", expectedPlanRevision: "pending" } };
   const plan = service.createCollaborationPlan(proposal, { mode: "manual", reason: "Synthetic fixture only" });
   service.authorizeCollaborationPlan(plan.planId, plan.revision, "synthetic-user");

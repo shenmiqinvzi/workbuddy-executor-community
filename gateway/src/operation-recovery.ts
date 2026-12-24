@@ -142,6 +142,23 @@ export class RecoveryStore {
     } catch { close = null; }
     return { reconcile, close, runEvidenceDigest, token: operationDigest({ files, dsh, operations: operations.map(op => ({ id: op.operationId, token: operationDigest(op) })) }) };
   }
+  // DSH binds a native request id to its send before it creates task attempt 1.
+  // Only a durable local refusal of that exact reservation can account for
+  // this mismatch. A historical gap or an interrupted model change cannot.
+  private refusedDshPreparation(operation: OperationRecord, task?: StoredTask): boolean {
+    const id = operation.attemptId, result = operation.result as { ok?: boolean; refusedBeforeAttempt?: string } | undefined;
+    if (!task || task.attemptId || !id || operation.executor !== "dsh" || operation.kind !== "send" ||
+        operation.phaseVersion !== 1 || operation.dispatchEnteredAt !== undefined || !operation.preparationCompletedAt ||
+        !operation.effectStartedAt || operation.expectedAttemptId !== null || operation.expectedRevision !== null ||
+        result?.ok !== false || result.refusedBeforeAttempt !== id || this.store.collaboration.getAttempt(id)) return false;
+    const binding = this.store.dshBindings.forTask(task.taskId);
+    if (binding?.attemptId !== id || binding.requestId !== id || binding.sessionId !== task.sessionId ||
+        binding.cursor !== -1 || binding.turnId !== undefined || binding.terminalSeq !== undefined || binding.cancelRequested) return false;
+    if (this.closure(task.taskId)?.targetOperationId === operation.operationId) return true;
+    const owner = this.store.operations.occupant();
+    return task.state === "blocked" && binding.dispatch === "preparing" && binding.runOpen &&
+      owner?.operationId === operation.operationId && owner.taskId === task.taskId && owner.executor === "dsh";
+  }
   inspect(targetOperationId: string, runsDir: string) {
     return this.store.atomic(() => {
       const operation = this.store.operations.get(targetOperationId);
@@ -149,7 +166,7 @@ export class RecoveryStore {
       const task = this.store.get(operation.taskId);
       // Proof files are indexed by the current attempt. Never lend a later
       // attempt's stop or receipt to an earlier send or rework operation.
-      const matches = operation.attemptId === (task?.attemptId ?? null) &&
+      const matches = (operation.attemptId === (task?.attemptId ?? null) || this.refusedDshPreparation(operation, task)) &&
         (!operation.resolvedBinding?.sessionId || operation.resolvedBinding.sessionId === task?.sessionId);
       const proof: Proof = matches ? this.proof(operation, runsDir)
         : { reconcile: null, close: null, token: operationDigest({ stale: operation.operationId, current: task?.attemptId }) };

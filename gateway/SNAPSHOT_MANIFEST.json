@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "1fe7f43b88b4349b38f53dfd79ec64c7b0049553f7387919053f98b319fb9824",
-      "bytes": 58230
+      "sha256": "a41c8a2b65a6e2d37e86e5aa39b55cc57856126088a862fe7c0ef49167638ceb",
+      "bytes": 59662
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -850,8 +850,8 @@
     },
     {
       "path": "src/coordinator.ts",
-      "sha256": "193936c414011ac4ae6eb33a63b79dc4a57f101ce2e2d4edcf63e05532dc7290",
-      "bytes": 71264
+      "sha256": "9a3bfa33c1aa34eb61c51070ea023e1d8cb4e8f0f63121187dbb506bed784d4c",
+      "bytes": 71507
     },
     {
       "path": "src/credit-balance.ts",
@@ -864,9 +864,14 @@
       "bytes": 8635
     },
     {
+      "path": "src/cross-review-dispatch.ts",
+      "sha256": "2f57173b7b202e448c6049862173d73c0ab62ef826d74b054637a468d1494cdc",
+      "bytes": 8581
+    },
+    {
       "path": "src/cross-review-drafts.ts",
-      "sha256": "85e6c96cf55634afb6b6ddf9501884419bfe51f75b4c0262724856cfa5ec3674",
-      "bytes": 7104
+      "sha256": "2fc0000ebf0933687a715e9368585e46f1cb960e7143677ed0127f753d09dc0a",
+      "bytes": 7982
     },
     {
       "path": "src/cross-review-files.ts",
@@ -875,13 +880,18 @@
     },
     {
       "path": "src/cross-review-inputs.ts",
-      "sha256": "f598b9cb7af6b198d03a053cefe7f07374ba6b6826d0636c1d929b44b50a6a85",
-      "bytes": 7171
+      "sha256": "1a34741f77f68f50b63c1380a57017cde85239e2bc7fb72fa912d36a57a36d7a",
+      "bytes": 7344
+    },
+    {
+      "path": "src/cross-review-report.ts",
+      "sha256": "fe49077f6030807824bfc2877f327223b0aac575189624eb224711f3b365fc56",
+      "bytes": 13498
     },
     {
       "path": "src/cross-review-source.ts",
-      "sha256": "36c9472581334a40f4aa62089871d257fa6bc4a5fce905f1b556ea0d3daacd6c",
-      "bytes": 10294
+      "sha256": "990e4fb4f8bc36973caea6e39bcbf321f7648eb477958e4d4f37ededc944cf60",
+      "bytes": 15837
     },
     {
       "path": "src/deepseek-client.ts",
@@ -1070,8 +1080,8 @@
     },
     {
       "path": "src/dsh-coordinator.ts",
-      "sha256": "002704f9e458cf7e8336583b886e97362466f178b10ba8574a5c766eda240ba1",
-      "bytes": 45778
+      "sha256": "1791a8e07b60c0ee807c6e60a99e6a636b26ae464186a6d1e2863538cc53aae1",
+      "bytes": 50359
     },
     {
       "path": "src/dsh-discovery.ts",
@@ -1200,13 +1210,13 @@
     },
     {
       "path": "src/operation-admission.ts",
-      "sha256": "0fbf3b9f9903507076aab7bbc6e844131e9c5c224ff9ecef9d4c20b45c56c8bf",
-      "bytes": 44957
+      "sha256": "8a5b348b759064e6c6864f8c670dbc17297b575e3e4c463f70dc588c72357aeb",
+      "bytes": 45259
     },
     {
       "path": "src/operation-recovery.ts",
-      "sha256": "3e0e5bdfe407e2f49eb95bc504b145bec9f240650f0dea3e27bf09e365810d86",
-      "bytes": 22131
+      "sha256": "ef8951994292ce1cda4c037cfdc3692db7b9307f69796114228942759975c9ca",
+      "bytes": 23762
     },
     {
       "path": "src/persistent-service.ts",
@@ -1450,8 +1460,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "c2163cb983d12fe8381750a2c616ba1528fac83bca1a9c0314e36b374f935296",
-      "bytes": 40838
+      "sha256": "7a9882d0d3ec8138ce6d7ac58bdb79c2b71606f285d8aab14741da7c182027c1",
+      "bytes": 41937
     },
     {
       "path": "src/service-cli.ts",
@@ -1550,8 +1560,8 @@
     },
     {
       "path": "src/task-application-service.ts",
-      "sha256": "02bc327f3de7295867083e9605dc41a6df8edeb765d752fdfe485f4c3b6aa2ff",
-      "bytes": 37437
+      "sha256": "b03c6d067f7a8095b1fc94cf3aea0587884fe24cec3e06cf91a8fc7b83da0b86",
+      "bytes": 37451
     },
     {
       "path": "src/task-contract.ts",
@@ -1899,9 +1909,19 @@
       "bytes": 13366
     },
     {
+      "path": "test/cross-review-active.test.ts",
+      "sha256": "c22eceb821b246a64b4481324f22682fb5c52ec65c81bd654f599f1bfcc7fd40",
+      "bytes": 8007
+    },
+    {
       "path": "test/cross-review-directory.test.ts",
       "sha256": "da00bd6ef8ef9833f75b23538a4ce73371feb741bdc66082546373297e8d36de",
       "bytes": 8685
+    },
+    {
+      "path": "test/cross-review-dispatch.test.ts",
+      "sha256": "f39639ea80c8b9453aa0c8d800ae85315cd546f164c6b48a962a0d3d2d5afb79",
+      "bytes": 8395
     },
     {
       "path": "test/cross-review-drafts.test.ts",
@@ -1927,6 +1947,11 @@
       "path": "test/cross-review-preflight.test.ts",
       "sha256": "28bc9a413d6d9d0a754e4d02e3f823f29a599ffaf61e4ba00fbf40e6a1367038",
       "bytes": 7271
+    },
+    {
+      "path": "test/cross-review-report.test.ts",
+      "sha256": "b168b0201b6708e76276b8105efc5bf40dd7e317a79569a9b4d8c5efe29abc8e",
+      "bytes": 11885
     },
     {
       "path": "test/cross-review-source.test.ts",
@@ -2132,6 +2157,11 @@
       "path": "test/dsh-adapter.test.ts",
       "sha256": "2b1ca6cda86aebca44c65572a5c4c62bb0cb9525c1ea4464e138a04be611139f",
       "bytes": 53919
+    },
+    {
+      "path": "test/dsh-before-send.test.ts",
+      "sha256": "6125d5cc79b63eaaf466de2efd63178adf32f501e46a2beeead7d44eeea62901",
+      "bytes": 13485
     },
     {
       "path": "test/dsh-discovery.test.ts",
@@ -2769,6 +2799,11 @@
       "bytes": 2116
     },
     {
+      "path": "test/support/cross-review-fixture.ts",
+      "sha256": "f1e9b9c64850b2af1a6cfbe9fbeff1148d236263affa3ced80191e4fcab356a9",
+      "bytes": 2239
+    },
+    {
       "path": "test/support/desktop-dispatch-fixture.mjs",
       "sha256": "8d4bae5f71ecb1e0e3db87a74451d287f0ac883cb431724e1ce128cea6600d97",
       "bytes": 14054
@@ -2805,8 +2840,8 @@
     },
     {
       "path": "test/support/review-fixture.ts",
-      "sha256": "8b948fa930ea3594cc8c1eb0dee9a1b8df6ded4193917c75e88fa668785556a4",
-      "bytes": 9443
+      "sha256": "63d6a317f7dc55ba98287591945c303620a51f45fa50135ac9fe89ebf84b9e64",
+      "bytes": 9580
     },
     {
       "path": "test/support/review-race-worker.ts",

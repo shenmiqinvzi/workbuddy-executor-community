@@ -37,6 +37,12 @@ export interface OperationRecord {
   createdAt: string; updatedAt: string; result?: unknown; error?: { code: string; message: string; detail?: string };
 }
 export type SendReservation = (operation: OperationRecord) => void;
+// Live quote reads run outside transactions. Revalidate material synchronously
+// after awaiting the reader, before crossing each native boundary.
+export type SendRecheck = (() => void) & {
+  verifyQuote?: () => Promise<void>;
+  verifyRate?: (pricingVerified:boolean, credits:string|null) => void;
+};
 
 // The callback may write to this store inside admission's synchronous
 // transaction. It must never resume after the transaction has ended.
