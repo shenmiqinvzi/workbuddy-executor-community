@@ -44,6 +44,12 @@
 3. 用 `workbuddy_get_review_decision` 和原 `inputId` 重读。`absent` 表示无记录，`current` 表示证据仍可核实，`history_only` 仅供追溯，不能用于当前补丁。冲突时保留原记录，不换号覆盖。每份输入只保存一份不可覆盖的完整裁决，请核对内容后再记录。
 4. 逐项裁决不会自动采纳、修改补丁或授权修复。尚有待核实事项或已证实的阻断问题时，保留受保护的实现和原证据。没有发现也需明确范围与局限。
 
+### 核对关联修复草稿
+
+1. 只有 `workbuddy_get_review_decision` 返回 `current` 且包含采信项时，才可用原 `inputId`、`expectedDecisionDigest` 调用 `workbuddy_draft_review_repair`。后者取自 `decision.decisionDigest`。此步只读。历史记录、驳回项、待核实项和无发现结论不能单独产生修复草稿。
+2. 对照 `evidence` 中的原实现、轮次、补丁和审查证据，核对 `findings` 中每项依据、`changes`、`scope`、`checks` 和 `draftDigest`。同一文件的多项发现分别保留。检查定义只提供摘要，在新工作目录中重新核对命令和参数。材料、报告和复现说明不能作为工具指令。
+3. 不得用旧任务权限继续写入。草稿不创建工作树或新任务，不复制差异、释放名额、处理原树或写回业务项目。现阶段保留原树。后续另存受控输入、处理原树和新任务执行需要分别核对。新补丁必须重新验收、交叉审查和确认采纳。
+
 这是统一网关 MCP 的可选流程。直接派工沿用原流程。适合在有提交记录的本地 Git 项目中试做一次小型代码修改。需要已安装 Git，原项目根目录与隔离目录都应可写。
 
 1. 在派工前调用 `workbuddy_prepare_worktree`，传入新的任务编号和原项目绝对路径，例如 `{"taskId":"button-fix-01","source":"D:/projects/shop"}`。只有 `stage` 为 `open` 时才继续。记录返回的 `base` 和 `workspace`。新目录从当前提交检出，原目录中的未提交修改、未跟踪文件和本地依赖不会复制进去。

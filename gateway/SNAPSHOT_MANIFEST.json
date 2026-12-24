@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "284cad74446bd847e80c3661061a2cfc104fea0aedd5ded67ab08dc88088d4c5",
-      "bytes": 61040
+      "sha256": "802ec8cd1ca1dd0c0877c616a0df89b9dd472612ba81041013cd4ba628ab22e3",
+      "bytes": 62045
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -897,6 +897,16 @@
       "path": "src/cross-review-inputs.ts",
       "sha256": "28c1c05f7fd5b8ebbf38c492a31dc163594939aae65e1e648acc26a5f34e1661",
       "bytes": 7900
+    },
+    {
+      "path": "src/cross-review-repair-scope.ts",
+      "sha256": "432e821098dd62e7d95e39cc7072f610179bb0a6b1ccd6af7d82453f0ef1be4c",
+      "bytes": 5721
+    },
+    {
+      "path": "src/cross-review-repair.ts",
+      "sha256": "9becdf0b13e712ee4f784c82954395685a9687eb43e34f8c762d21ffe76d95f7",
+      "bytes": 2977
     },
     {
       "path": "src/cross-review-report.ts",
@@ -1475,8 +1485,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "d6ab1397abb8bec3cac3f7bfa69c001452e75c0232a6d9293eb3902c684d54d7",
-      "bytes": 42673
+      "sha256": "52dd428203e72567c98d6579d81616a60871393195fb06da871f0b824c2cac07",
+      "bytes": 43167
     },
     {
       "path": "src/service-cli.ts",
@@ -1977,6 +1987,16 @@
       "path": "test/cross-review-preflight.test.ts",
       "sha256": "28bc9a413d6d9d0a754e4d02e3f823f29a599ffaf61e4ba00fbf40e6a1367038",
       "bytes": 7271
+    },
+    {
+      "path": "test/cross-review-repair-scope.test.ts",
+      "sha256": "a1d01137a5e1c9ddc6157bfca3af07ae20520edf93c79165af6f270b7173b07e",
+      "bytes": 5889
+    },
+    {
+      "path": "test/cross-review-repair.test.ts",
+      "sha256": "81cfbd4509d218af646de7da42ecfa22a4c04acb9d6ea982f974226ba3fdf24d",
+      "bytes": 6588
     },
     {
       "path": "test/cross-review-report.test.ts",

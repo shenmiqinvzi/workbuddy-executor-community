@@ -177,7 +177,7 @@ U6.3、U6.5 由[开发提交 a86756e](https://github.com/shenmiqinvzi/workbuddy-
 
 ### U10 · P1 · 一个执行器实现，另一个独立审查
 
-[当前开发节点](U10_CROSS_REVIEW.md)已分别实测 DSH 实现、采纳拦截、材料与草稿、拒绝同端自审，以及以构造实现为输入的 DSH 只读审查、丢回执恢复与逐项裁决。尚缺同一补丁上两端真实串行执行、越界审查、关联修复和双报告调研。
+[当前开发节点](U10_CROSS_REVIEW.md)已分别实测 DSH 实现、采纳保护、材料与草稿、拒绝同端自审，以及以构造实现为输入的真实 DSH 审查、故障恢复和逐项裁决。已从两项裁决生成只读修复草稿，另在隔离样例完成修复并生成新的待审记录。尚缺同一补丁的双端真实串行执行、越界审查、同仓修复交接和双报告调研。
 
 **实现方案**
 
@@ -341,8 +341,9 @@ npm run acceptance:check
 | U14 工作流版本 | `754588d615c2`，统一网关阶段队列与独立 DSH | 同一工作流在两个目录保存，首份 v1 实际启动后编辑 v2 并回退为 v3 | 三份计划共六个任务编号，实例化零派工。只启动首阶段一次，3/4 → 4/4，原计划及关闭证据仍指向 v1 | [实测与边界](U14_WORKFLOWS.md#u14-真实验收) | [开发分支](https://github.com/shenmiqinvzi/workbuddy-executor-community/tree/feat/u14-versioned-workflows)已推送，原生确认由测试驱动 |
 | U15 模板建议 | `713eafa9e358`，统一网关阶段队列与独立 DSH | 3/10 构造命中后采纳，v2 真实修复子模块页面，复发 0/1，回退 v3 | 同一代码按 v1、v2、v3 重跑为 4/5、5/5、4/5。回退前后 31 张任务表内容摘要不变 | [实测与边界](U15_TEMPLATE_FEEDBACK.md#u15-真实验收) | [开发分支](https://github.com/shenmiqinvzi/workbuddy-executor-community/tree/feat/u15-template-feedback)已推送，尚无长期效果数据 |
 | U14、U15 短路径复测 | 原网关摘要不变，Windows 真实 8.3 目录和两个独立 DSH 任务 | 修正 CI 的目录别名断言，逐分支重新验收 | U14 仍绑定 v1，3/4 → 4/4。U15 仍绑定 v2，4/5 → 5/5，回退不改 31 张任务表 | [U14](U14_WORKFLOWS.md#windows-短路径复测) 和 [U15](U15_TEMPLATE_FEEDBACK.md#windows-短路径复测) | 已推送 [U14 修正](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/d034f9a800f276fb63685e0b9314b748c5c06270) 和 [U15 修正](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/b3ca00d22387c010b2be09280bfb9c6c496b14ea)。[U14 回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51579750336)、[U15 回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51580200700)与两项归档配对均通过 |
-| U10 审查派工与恢复 | `232b929d35fc` 和 `0f33d098f391`，构造实现记录，真实独立 DSH 审查 | 正常接单、专用客户端丢失回复后按 U5 对账 | 两次均各一轮。独立核对 7 个输入，确认 48 小时漏报。原文件不变，报告验收后可重读，采纳仍被拦截 | [实测与限制](U10_CROSS_REVIEW.md#专用审查派工真实验收) | [审查端节点](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/fcd195b95eb98e30a10c34c5dfc94afcf2939312)通过本机实测，完整双端串行、逐项裁决、关联修复及双份调研报告仍待验收 |
+| U10 审查派工与恢复 | `232b929d35fc` 和 `0f33d098f391`，构造实现记录，真实独立 DSH 审查 | 正常接单、专用客户端丢失回复后按 U5 对账 | 两次均各一轮。独立核对 7 个输入，确认 48 小时漏报。原文件不变，报告验收后可重读，采纳仍被拦截 | [实测与限制](U10_CROSS_REVIEW.md#专用审查派工真实验收) | [审查端节点](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/fcd195b95eb98e30a10c34c5dfc94afcf2939312)通过本机实测和[远端回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51582953553)，双端串行仍待验证 |
 | U10 逐项裁决 | `ce394057a1ff`，真实独立 DSH 审查和本机裁决入口 | 构造旧规则实现，独立核对两种取件状态、六个时点及 43 行报告 | 12 组中 4 组不符，两条阻断均采信。原有 29 张表不变，重启后仅一条裁决，双入口仍阻止采纳 | [裁决实测](U10_CROSS_REVIEW.md#逐项裁决真实验收) | 误报驳回只经过自动化。下一步为关联修复和新补丁复审 |
-| U10 裁决完整性 | `83bc14ad529f`，构造修正规则，独立 DSH 真实复审 | 12 组输入均符合要求。临时库模拟忽略写入和两个编号分别错位 | 没有产生假回执，异常记录不能换号重建，回滚后重读同一份裁决。原 29 张表不变 | [完整性复验](U10_CROSS_REVIEW.md#裁决完整性修正与复验) | 无发现也不自动放行。独立构造的样例不能代替 U10.3 关联修复 |
+| U10 裁决完整性 | `83bc14ad529f`，构造修正规则，独立 DSH 真实复审 | 12 组输入均符合要求。临时库模拟忽略写入和两个编号分别错位 | 没有产生假回执，异常记录不能换号重建，回滚后重读同一份裁决。原 29 张表不变 | [完整性复验](U10_CROSS_REVIEW.md#裁决完整性修正与复验) | [裁决功能分支](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/7f00546cf6648bfbdf857a71baeadc18cf2ae394)已推送。无发现也不自动放行。独立构造的样例不能代替 U10.3 关联修复 |
+| U10 关联修复草稿 | `b38589049ee0`，统一网关和独立 DSH | 按原裁决复核两项缺陷，另建同内容独立样例，实测新修复与复审材料 | 修复前 8/12，修复后 12/12，额外 32/32。原草稿不变，旧裁决不能应用于新输入，交接和采纳保持拦截 | [草稿与独立实测](U10_CROSS_REVIEW.md#关联修复草稿真实验收) | 新输入等待 WorkBuddy。未完成同仓受控交接、真实双端复审或只读调研对照 |
 
 v1.0.0 的整体验收使用 U8 的超时提醒示例。从 U14 工作流创建草稿，查看 U13 推荐并逐任务确认，模拟中断后按 U5 恢复，复现一次 U6 返工，完成 U10 审查、U12 页面验证和用户采纳。最后核对任务历史、工作区差异、检查结果与采纳回执能否逐项对应。U11 和 U15 如启用，另跑互斥采纳与模板回退场景。
