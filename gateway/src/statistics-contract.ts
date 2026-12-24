@@ -1,3 +1,53 @@
+import type { ExecutionSelection } from "./task-contract.js";
+import type { reviewedCosts } from "./reviewed-cost.js";
+
+export const HISTORY_SCHEMA = "workbuddy-executor/reviewed-history-1";
+export const HISTORY_CATEGORIES = ["java_backend", "frontend", "fix", "review", "research"] as const;
+export type HistoryCategory = (typeof HISTORY_CATEGORIES)[number] | "unknown";
+export const HISTORY_WINDOW_MS = 30 * 86_400_000;
+export const HISTORY_MINIMUM = 10;
+export const HISTORY_MAX_AGE_MS = 900_000;
+
+export interface ReviewedPerformance {
+  valid: number;
+  firstPass: number;
+  reworked: number;
+  medianMs: number | null;
+  coverage: { measured: number; total: number };
+  excluded: { cancelled: number; blocked: number; checker_error: number; unfinished: number; unknown: number };
+  costs: ReturnType<typeof reviewedCosts>;
+}
+
+export interface ReviewedHistory {
+  schemaVersion: typeof HISTORY_SCHEMA;
+  generatedAt: string;
+  from: string;
+  to: string;
+  truncated: boolean;
+  incomplete: number;
+  tasks: number;
+  unattributed: number;
+  groups: Array<{ category: HistoryCategory; selection: ExecutionSelection; performance: ReviewedPerformance }>;
+}
+
+// Contract paths and text never leave the reader. A multi-stack change without
+// a clear primary purpose cannot be treated as a sample for either stack.
+export function taskCategory(input: { title?: string; objective: string; allowedChanges: readonly string[] }): HistoryCategory {
+  const text = ((input.title ?? "") + " " + input.objective).normalize("NFKC").toLowerCase();
+  const paths = input.allowedChanges;
+  if (!paths.length && /审查|评审|审阅|代码检查|\breview\b/.test(text)) return "review";
+  if (/资料整理|整理资料|文献整理|资料汇总|收集资料|调研|\bresearch\b/.test(text)) return "research";
+  const java = paths.some(file => /\.(?:java|kt)$|(?:^|[\\/])pom\.xml$/i.test(file)) ||
+    /java\s*后端|spring\s*boot|\bjava backend\b/.test(text);
+  const web = paths.some(file => /\.(?:css|scss|html?|vue|svelte|jsx|tsx)$/i.test(file)) ||
+    /前端|网页|页面|\b(?:frontend|front-end|react|vue)\b/.test(text);
+  if (java && web) return "unknown";
+  if (java) return "java_backend";
+  if (web) return "frontend";
+  if (/修复|修正|纠错|排错|修补|\b(?:bug|fix|fixes|bugfix|repair)\b/.test(text)) return "fix";
+  return "unknown";
+}
+
 /**
  * The read-only export a consumer (B's recommendation view, D's automation)
  * may rely on.

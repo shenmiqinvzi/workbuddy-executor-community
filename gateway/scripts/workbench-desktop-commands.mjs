@@ -14,14 +14,20 @@ export function desktopProductivityCommands(runtime) {
 }
 
 // Private parent/child transport only. Nothing is registered on the HTTP server.
-export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null) {
+export function desktopCommandHandler(session, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null, readHistory = null) {
     return async (method, parameters) => {
         if (method === 'catalog') { desktopExact(parameters, []); return session.catalog(); }
         if (method === 'catalog_refresh') { desktopExact(parameters, []); return session.catalog('refresh'); }
         if (method === 'recommend') {
             // An explanation of the catalog the page can already read: no model
             // call, no attempt, and no write to the task store.
-            return recommendTask(parameters, await session.catalog(), Date.now());
+            const catalog = await session.catalog(), now = Date.now();
+            let history;
+            if (readHistory) {
+                try { history = readHistory(now) ?? null; }
+                catch { history = null; }
+            }
+            return recommendTask(parameters, catalog, now, history);
         }
         // Only the native shell can request a confirmation or redeem it.
         // The public web action "worktree" is deliberately not a pipe method.
@@ -115,8 +121,8 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         throw Error('Unsupported desktop command.');
     };
 }
-export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null) {
-    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity, worktrees, isolation);
+export function installDesktopCommands(session, input = process.stdin, output = process.stdout, controls = null, recovery = null, attention = null, declarations = null, productivity = null, worktrees = null, isolation = null, readHistory = null) {
+    const handle = desktopCommandHandler(session, controls, recovery, attention, declarations, productivity, worktrees, isolation, readHistory);
     let pending = 0, buffer = '', dropping = false;
     input.setEncoding('utf8');
     async function receive(line) {

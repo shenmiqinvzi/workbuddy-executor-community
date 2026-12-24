@@ -396,3 +396,151 @@ test('adopting a recommendation only fills the form and never dispatches',async(
     assert.equal(host.calls.filter(call=>call.action==='dispatch').length,0);
     assert.equal(host.dispatched(),0);
 });
+
+const performanceSample = (over={}) => ({
+    valid:10, firstPass:7, reworked:3, medianMs:12345,
+    coverage:{measured:10,total:13},
+    excluded:{cancelled:1, blocked:1, checker_error:1, unfinished:0, unknown:0},
+    costs:{status:'unknown',requests:0,amounts:[],coveredTasks:0}, used:true,
+    message:'样本满足原档内比较条件。', ...over,
+});
+function ranked(category, performance=performanceSample(), over={}) {
+    const first = candidate(wb2,{performance});
+    const ranking = {category, from:'2026-10-06T12:00:00.000Z', to:'2026-11-05T12:00:00.000Z',
+        generatedAt:'2026-11-05T12:01:00.000Z', used:performance.used,
+        message:performance.used?'仅调整同档顺序。':'同档至少一个候选不足 10 个有效样本。',
+        limitations:['仅统计可验证的历史任务。']};
+    return explanation({explanationVersion:2, recommended:first, candidates:[first,candidate(wb)],
+        history:{...explanation().history,ranking}, ...over});
+}
+const chooseType = category => {
+    q('recommendation-category').value=category;
+    q('recommendation-category').dispatch('change');
+};
+const selectManualModel = () => {
+    q('compose-source').value=sourceKey(wb.execution);q('compose-source').dispatch('change');
+    q('compose-model').value=wb.execution.modelId;q('compose-model').dispatch('change');
+    q('compose-effort').value='__none__';q('compose-effort').dispatch('change');
+};
+
+test('U13 shows reviewed denominators, time window, exclusions and missing spend without adopting a choice',async()=>{
+    const host=await openEditor({answer:parameters=>ranked(parameters.intent.category)});
+    fillIntent();
+    const selector=q('recommendation-category');
+    assert.equal(selector.value,'auto');
+    assert.deepEqual(selector.children.map(o=>o.value),['auto','java_backend','frontend','fix','review','research']);
+    chooseType('frontend');
+    await until(()=>q('recommendation-ranking'));
+    const summary=q('recommendation-ranking'), details=document.querySelector('.recommendation-performance');
+    assert.equal(summary.getAttribute('data-used'),'true');
+    assert.match(summary.textContent,/前端 · 已参考历史表现排序/);
+    assert.match(summary.textContent,/2026-10-06T12:00:00.000Z 至 2026-11-05T12:00:00.000Z/);
+    assert.match(summary.textContent,/统计更新时间 2026-11-05T12:01:00.000Z/);
+    assert.match(summary.textContent,/仅统计可验证的历史任务/);
+    assert.match(details.textContent,/有效样本 10\/13.*首轮通过 7\/10.*返工 3\/10/);
+    assert.match(details.textContent,/耗时中位数 12\.345 秒 · 时长覆盖 10\/10/);
+    assert.match(details.textContent,/取消 1 · 阻塞 1 · 检查器异常 1 · 未完成 0 · 未知 0/);
+    assert.match(details.textContent,/历史费用未知 · 费用覆盖 0\/13/);
+    assert.doesNotMatch(details.textContent,/免费|节省/);
+    assert.equal(q('compose-model').value,'');
+    assert.equal(q('compose-effort').value,'');
+    assert.deepEqual(host.calls.filter(c=>c.action==='recommend').map(c=>c.parameters.intent.category),['frontend']);
+    assert.equal(host.dispatched(),0);
+});
+
+test('U13 type changes and refresh preserve a manual choice and send only read-only recommendations',async()=>{
+    const partial = performanceSample({valid:9,firstPass:6,coverage:{measured:8,total:12},
+        costs:{status:'partial',requests:3,coveredTasks:2,amounts:[{unit:'CNY',amount:'0.30'},{unit:'USD',amount:'1.25'}]},
+        used:false,message:'样本不足，保留原排序。'});
+    const host=await openEditor({answer:parameters=>ranked(parameters.intent.category??'unknown',partial)});
+    fillIntent();selectManualModel();
+    const start = host.calls.length;
+    chooseType('review');await until(()=>q('recommendation-ranking'));
+    assert.equal(q('recommendation-ranking').getAttribute('data-used'),'false');
+    assert.match(q('recommendation-ranking').textContent,/不足 10 个有效样本/);
+    assert.match(document.querySelector('.recommendation-performance').textContent,/时长覆盖 8\/9/);
+    assert.match(document.querySelector('.recommendation-costs').textContent,/部分费用 0.30 CNY、1.25 USD，其余未知 · 费用覆盖 2\/12/);
+    const oldButton=q('recommendation-candidates').querySelector('button');
+    chooseType('fix');
+    assert.equal(q('recommendation-ranking'),null);
+    oldButton.click();
+    await until(()=>q('recommendation-ranking'));
+    assert.match(q('recommendation-ranking').textContent,/修复/);
+    q('recommendation-refresh').click();
+    await until(()=>host.calls.length===start+3);
+    chooseType('auto');await until(()=>q('recommendation-ranking'));
+    const calls=host.calls.slice(start);
+    assert.deepEqual(calls.map(c=>c.action),['recommend','recommend','recommend','recommend']);
+    assert.deepEqual(calls.map(c=>c.parameters.intent.category),['review','fix','fix',undefined]);
+    for(const call of calls)assert.deepEqual(call.parameters.constraints.selection,wb.execution);
+    assert.equal(q('compose-model').value,wb.execution.modelId);
+    assert.equal(q('compose-effort').value,'__none__');
+    assert.equal(host.dispatched(),0);
+    chooseType('frontend');await until(()=>q('recommendation-ranking'));
+    await submit();await until(()=>q('confirm-task'));
+    assert.ok(!('category' in host.calls.find(c=>c.action==='preview').parameters));
+});
+
+test('U13 an outdated category response cannot replace a newer category or repopulate stale candidates',async()=>{
+    const pending=Promise.withResolvers();
+    const host=await openEditor({answer:p=>p.intent.category==='research'?pending.promise:ranked(p.intent.category)});
+    fillIntent();chooseType('research');
+    await until(()=>host.calls.some(c=>c.action==='recommend'&&c.parameters.intent.category==='research'));
+    chooseType('java_backend');await until(()=>q('recommendation-ranking'));
+    pending.resolve(ranked('research'));await tick();await tick();
+    assert.match(q('recommendation-ranking').textContent,/Java 后端/);
+    assert.doesNotMatch(q('recommendation-ranking').textContent,/资料整理/);
+    assert.equal(q('compose-model').value,'');
+    assert.equal(host.dispatched(),0);
+});
+
+test('U13 a handpicked item outside the returned shortlist shows only its own provider and effort counts',async()=>{
+    const userSelection={status:'available',selection:wb.execution};
+    const chosen=candidate(wb,{performance:performanceSample()});
+    const others=Array.from({length:20},(_,i)=>candidate(wb,{
+        selection:{...wb.execution,reasoningEffort:i?'max':null,providerId:'other-'+i},
+        performance:performanceSample({firstPass:9,reworked:1}),
+    }));
+    const host=await openEditor({answer:()=>ranked('frontend',chosen.performance,{
+        userSelection,recommended:chosen,candidates:others,
+    })});
+    fillIntent();selectManualModel();chooseType('frontend');
+    await until(()=>q('recommendation-specified'));
+    assert.equal(q('recommendation-candidates').children.length,8);
+    assert.match(q('recommendation-candidates').textContent,/首轮通过 9\/10/);
+    assert.doesNotMatch(q('recommendation-candidates').textContent,/首轮通过 7\/10/);
+    assert.match(q('recommendation-specified').textContent,/首轮通过 7\/10/);
+    assert.doesNotMatch(q('recommendation-specified').textContent,/首轮通过 9\/10/);
+    assert.equal(q('recommendation-specified').querySelector('button'),null);
+    assert.equal(q('compose-model').value,wb.execution.modelId);
+    assert.equal(host.dispatched(),0);
+});
+
+test('U13 a reported unavailable user selection waits for a refresh or a different explicit selection',async()=>{
+    let offline=true;
+    const host=await openEditor({answer:parameters=>ranked('fix',performanceSample(),offline ? {
+        decision:'wait',recommended:null,userSelection:{status:'unavailable',selection:parameters.constraints.selection},
+        decisionReason:{code:'user_selection_unavailable',message:'当前来源不可用',codes:[]},
+    }:{userSelection:{status:'available',selection:wb.execution},recommended:candidate(wb)})});
+    fillIntent();selectManualModel();chooseType('fix');
+    await until(()=>q('recommendation-unavailable'));
+    assert.match(q('recommendation-unavailable').textContent,/等待来源恢复或重新选择/);
+    assert.equal(q('compose-model').value,wb.execution.modelId);
+    assert.equal(q('preview-task').disabled,true);
+    await submit();
+    assert.equal(host.calls.filter(c=>c.action==='preview'||c.action==='dispatch').length,0);
+    offline=false;
+    q('recommendation-refresh').click();await until(()=>!q('recommendation-unavailable'));
+    assert.equal(q('preview-task').disabled,false);
+    assert.equal(q('compose-model').value,wb.execution.modelId);
+    assert.equal(host.dispatched(),0);
+});
+
+test('U13 a newly unavailable selection cannot dispatch even when the host omitted drift reasons',async()=>{
+    const {host,pending}=await reviewedWithPendingCheck();
+    pending.resolve(explanation({decision:'wait',recommended:null,
+        userSelection:{status:'unavailable',selection:wb.execution},drift:null}));
+    await until(()=>!q('confirm-task').disabled);
+    assert.match(body.textContent,/指定项当前不可用/);
+    assert.equal(host.dispatched(),0);
+});

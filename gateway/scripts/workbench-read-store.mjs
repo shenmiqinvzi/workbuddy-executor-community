@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../dist/task-store.js';
+import { readReviewedHistory } from '../dist/statistics-service.js';
+import { readUsageRecords } from '../dist/usage-attribution.js';
 import { CollaborationRegistry } from '../dist/collaboration.js';
 import { DshBindingStore } from '../dist/dsh-bindings.js';
 import { OperationAdmission, operationDigest, readCapacityOccupant } from '../dist/operation-admission.js';
@@ -80,6 +82,14 @@ export function openWorkbenchReadStore(file, options = {}) {
         },
     } };
     const store = { file, close: () => db.close() };
+    // No writes, schema creation or controller synchronisation. Keep admissions,
+    // attempts, independent verdicts and usage in one SQLite read transaction.
+    store.reviewedHistory = now => {
+        db.exec('BEGIN');
+        try {
+            return readReviewedHistory({ store, usageRecordsFor: taskId => readUsageRecords(db, { taskId }).records }, now);
+        } finally { db.exec('ROLLBACK'); }
+    };
     /** The panel reads per-attempt admissions through `store.collaboration`,
      * exactly like the gateway does. Without this binding the projection threw
      * and every honest answer became null. */

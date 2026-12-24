@@ -130,6 +130,45 @@ function preflightView(report, phase, current = true) {
                 el('small', {}, row.source + ' · ' + row.code))))));
 }
 
+const recommendationCategories = {
+    auto: '自动识别', java_backend: 'Java 后端', frontend: '前端', fix: '修复', review: '审查', research: '资料整理',
+};
+const sameExecution = (a, b) => Boolean(a && b && sourceKey(a) === sourceKey(b)
+    && a.modelId === b.modelId && (a.reasoningEffort ?? null) === (b.reasoningEffort ?? null));
+function rankingSummary(ranking) {
+    if (!ranking) return null;
+    const category = Object.hasOwn(recommendationCategories, ranking.category)
+        ? recommendationCategories[ranking.category] : '未确定类型';
+    return el('section', { id: 'recommendation-ranking', 'data-used': String(ranking.used), 'aria-label': '同类任务统计', 'aria-live': 'polite' },
+        el('strong', {}, category + ' · ' + (ranking.used ? '已参考历史表现排序' : '未使用历史表现排序')),
+        el('p', {}, ranking.message),
+        el('p', { class: 'dispatch-hint' }, '观察窗口 ', ranking.from, ' 至 ', ranking.to,
+            ' · 统计更新时间 ', ranking.generatedAt ?? '未知'),
+        ranking.limitations?.length ? el('p', { class: 'dispatch-hint' }, '局限 · ', ranking.limitations.join('、')) : null);
+}
+
+function performanceDetails(performance, expand) {
+    if (!performance) return null;
+    const { valid, firstPass, reworked, medianMs, coverage, excluded, costs, used, message } = performance;
+    const duration = Number.isFinite(medianMs) && medianMs >= 0 ? medianMs / 1000 + ' 秒' : '未知';
+    const amounts = costs.status === 'known' || costs.status === 'partial'
+        ? costs.amounts.map(item => item.amount + ' ' + item.unit).join('、') : '';
+    const bill = !amounts ? '历史费用未知' : costs.status === 'partial'
+        ? '部分费用 ' + amounts + '，其余未知' : '历史费用 ' + amounts;
+    const fraction = (name, n, total) => el('span', {}, name + ' ', el('strong', {}, n + '/' + total));
+    return el('details', { class: 'recommendation-performance', open: expand, 'data-used': String(used) },
+        el('summary', {}, fraction('有效样本', valid, coverage.total),
+            valid ? [fraction('首轮通过', firstPass, valid), fraction('返工', reworked, valid)] : '暂无有效样本',
+            ' · ', used ? '参与排序' : '未参与排序'),
+        el('p', {}, message),
+        el('p', {}, '耗时中位数 ', duration, ' · 时长覆盖 ', valid ? coverage.measured + '/' + valid : '暂无有效样本'),
+        el('p', {}, '排除项 · 取消 ', excluded.cancelled, ' · 阻塞 ', excluded.blocked, ' · 检查器异常 ', excluded.checker_error,
+            ' · 未完成 ', excluded.unfinished, ' · 未知 ', excluded.unknown),
+        el('p', { class: 'recommendation-costs' }, bill, ' · 费用覆盖 ',
+            coverage.total ? costs.coveredTasks + '/' + coverage.total + ' 项任务（含排除项）' : '暂无任务',
+            ' · 有费用凭据的请求 ', costs.requests, ' 次'));
+}
+
 export async function mountDesktopDispatch({ onTask, onResources = null }) {
     const sheet = document.querySelector('.sheet'), heading = document.querySelector('.heading-tools');
     const open = el('button', { type: 'button', class: 'button dispatch-primary', id: 'new-task', disabled: true, title: '在独立桌面应用中准备任务' }, '新建任务');
@@ -149,9 +188,21 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
      * working: the panel degrades to hidden instead of blocking a dispatch. */
     let recommendation = null, recommendationInputs = null, recommendationSupported = null, recommendationGeneration = 0, recommendationTimer = null, selectionTouched = false;
     const recommendationBody = el('div', { id: 'recommendation-body' });
+    // This selector deliberately stays out of controls, the editor snapshot and the task contract.
+    const recommendationCategory = el('select', { id: 'recommendation-category', onchange: () => {
+        if (busy || isDemo() || stage !== 'edit' || panel.hidden) return;
+        clearTimeout(recommendationTimer);
+        recommendationGeneration++;
+        recommendation = recommendationInputs = null;
+        recommendationBody.replaceChildren(el('p', { class: 'dispatch-hint', role: 'status' }, '任务类型已更改，请核对新的评估结果。'));
+        void refreshRecommendation(null);
+    } }, Object.entries(recommendationCategories).map(([value, title]) => option(value, title)));
     const recommendationRefresh = el('button', { class: 'text-button', id: 'recommendation-refresh', type: 'button', onclick: () => refreshRecommendation(null) }, '评估选择');
     const recommendationPanel = el('section', { class: 'dispatch-recommendation', id: 'recommendation', 'aria-label': '推荐与排除原因' },
-        el('h3', {}, '推荐与排除原因'), recommendationRefresh, recommendationBody,
+        el('h3', {}, '推荐与排除原因'),
+        el('div', { class: 'dispatch-field recommendation-options' },
+            el('label', { htmlFor: recommendationCategory.id }, '任务类型（仅用于推荐）'), recommendationCategory, recommendationRefresh),
+        recommendationBody,
         el('p', { class: 'dispatch-hint' }, '只依据本次约定、当前能力快照与已有统计给出解释；不调用模型、不创建轮次，推荐不等于授权。'));
     const panel = el('section', { class: 'dispatch-workflow', id: 'task-compose', hidden: true, 'aria-label': '准备新任务' });
     sheet.querySelector('.page-heading').after(panel);
@@ -181,6 +232,8 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
     }
     const isDemo=()=>document.getElementById('data-source')?.value==='demo';
     function sourceChanged() {
+        recommendationCategory.disabled = busy || isDemo();
+        recommendationRefresh.disabled = busy || isDemo();
         open.disabled=busy||!available||isDemo();open.title=!available||isDemo()?'演示和浏览器模式不能派工；请使用桌面应用的已保存任务':'准备任务约定，核对后在本机确认';
         panel.querySelector('.dispatch-back').disabled=busy&&!catalogLoading;
         const preview=document.getElementById('preview-task'),confirm=document.getElementById('confirm-task');
@@ -197,6 +250,7 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         clearTimeout(timer); panel.hidden = false; sheet.classList.add('composing');
         document.getElementById('page-title').textContent = '新建任务'; document.querySelector('.page-intro').textContent = '先明确约定，再启动执行。';
         isolation = null; originalChecks = '';
+        recommendationCategory.value = 'auto';
         activeTemplate = null; selectionTouched = false; draft = null; catalog = null; polls = 0; receiptSignature = ''; selectedProjectId = null; revising = null; consumedDraftId = null; showNotice(''); renderEditor();
         busy=true;sourceChanged();
         const saved = (() => { try { return localStorage.getItem(receiptKey); } catch { return null; } })();
@@ -421,6 +475,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const submit = el('button', { type: 'submit', class: 'button dispatch-primary', id: 'preview-task', disabled: true }, '核对任务约定');
         const form = el('form', { class: 'dispatch-grid', onsubmit: async event => {
             event.preventDefault(); if (busy || !catalog || !selectedChoice() || isDemo()) return;
+            if (unavailableChoice(selectedChoice())) {
+                showNotice('指定项当前不可用，请等待来源恢复后重新评估，或重新选择。', true);
+                return;
+            }
             if (isolated() && !readyIsolation(selectedChoice())) { showNotice('请先创建并核对隔离目录，未派工。', true); return; }
             try { checkEditor.validate(); } catch { return; }
             const requestedTree = isolated() ? isolation : null;
@@ -637,12 +695,24 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             inspect.disabled = busy || isDemo() || !choice || !hasProject || !supportsPreflight();
         }
         updateIsolation(choice, hasProject);
-        const canPreview = (!isolated() || readyIsolation(choice)) && choice && !choice.blockedReason && hasProject && (choice.execution.executorId !== 'dsh' || controls.session.value);
-        const submit = document.getElementById('preview-task');
         controls.mode.disabled = busy;
-        if (submit) { submit.disabled = busy || isDemo() || !canPreview; submit.textContent = revising ? `核对第 ${revising.revision + 1} 版` : '核对任务约定'; }
+        updatePreviewAction();
         if (choice?.blockedReason) showNotice(choice.blockedReason,true);
         scheduleRecommendation();
+    }
+    function unavailableChoice(choice) {
+        return recommendation?.userSelection?.status === 'unavailable'
+            && sameExecution(choice?.execution, recommendation.userSelection.selection);
+    }
+    function updatePreviewAction() {
+        const submit = document.getElementById('preview-task');
+        if (!submit || stage !== 'edit') return;
+        const choice = selectedChoice();
+        const hasProject = selectedProjectId ? controls.project.value === selectedProjectId : !!controls.workspace.value.trim();
+        const canPreview = choice && !choice.blockedReason && !unavailableChoice(choice) && hasProject
+            && (!isolated() || readyIsolation(choice)) && (choice.execution.executorId !== 'dsh' || controls.session.value);
+        submit.disabled = busy || isDemo() || !canPreview;
+        submit.textContent = revising ? `核对第 ${revising.revision + 1} 版` : '核对任务约定';
     }
     const isUnsupportedRecommendation = error => /unsupported desktop (command|action)/i.test(String(error?.message || ''));
     const effortSuffix = execution => execution.reasoningEffort ? ` · ${execution.reasoningEffort}` : '';
@@ -669,7 +739,11 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
             sessionId: choice && choice.execution.executorId === 'dsh' && controls.session.value ? controls.session.value : null };
     }
     function constraintsFromForm() { const choice = selectedChoice(); return selectionTouched && choice ? { selection: choice.execution } : {}; }
-    function recommendationRequest() { return { intent: intentFromForm(), constraints: constraintsFromForm() }; }
+    function recommendationRequest() {
+        const intent = intentFromForm(), category = recommendationCategory.value;
+        if (category !== 'auto' && Object.hasOwn(recommendationCategories, category)) intent.category = category;
+        return { intent, constraints: constraintsFromForm() };
+    }
     async function readStatisticsSample() {
         try { const response = await fetch('/workbench/v1/statistics?limit=20', { signal: AbortSignal.timeout(15000) }); if (!response.ok) return null; const doc = await response.json(); return doc && doc.schemaVersion ? doc : null; } catch { return null; }
     }
@@ -683,15 +757,29 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
         const recommended = result.recommended;
         const head = result.decision === 'direct' ? '建议直接处理' : result.decision === 'wait' ? '暂不派工' : '建议交给执行器';
         const reasons = recommended ? recommended.reasons.map(item => el('li', {}, item.message)) : [el('li', {}, result.decisionReason.message)];
-        const candidates = result.candidates.slice(0, 8).map(item => el('li', {},
+        const visible = result.candidates.slice(0, 8);
+        const specified = result.userSelection?.status === 'available' ? result.userSelection.selection : null;
+        // The desktop response may already cap the list. Never infer the chosen
+        // provider or reasoning level from a similarly named candidate.
+        const selectedOutside = recommended?.performance && sameExecution(specified, recommended.selection)
+            && !visible.some(item => sameExecution(item.selection, specified));
+        const candidates = visible.map((item, index) => el('li', item.performance ? { class: 'with-performance' } : {},
             el('span', {}, `${candidateText(item)} · ${item.reasons.slice(0, 2).map(reason => reason.message).join('；')}`),
             el('span', { class: 'technical' }, `${costText(item)} · ${resourceDetail(item)}`),
-            el('button', { class: 'text-button', type: 'button', onclick: () => applySelection(item.selection) }, '采用此候选')));
+            el('button', { class: 'text-button', type: 'button', onclick: () => {
+                if (recommendation === result && !busy && stage === 'edit' && !panel.hidden) applySelection(item.selection);
+            } }, '采用此候选'),
+            performanceDetails(item.performance, specified ? sameExecution(item.selection, specified) : index === 0)));
         const requires = Array.isArray(result.authorization?.requires) ? result.authorization.requires : [];
         const cap = result.constraints?.hardCostCap;
-        recommendationBody.replaceChildren(
+        recommendationBody.replaceChildren(...[
             el('p', { class: 'dispatch-rate', id: 'recommendation-decision' }, recommended ? `${head} · ${candidateText(recommended)}` : `${head} · ${result.decisionReason.message}`),
             el('ul', { class: 'dispatch-hint', id: 'recommendation-why' }, reasons, el('li', {}, `判定编号：${[result.decisionReason.code, ...result.decisionReason.codes].join('、')}`)),
+            result.userSelection?.status === 'unavailable' ? el('p', { class: 'dispatch-hint is-error', id: 'recommendation-unavailable' },
+                '指定项当前不可用，请等待来源恢复或重新选择。系统不会自动替换。') : null,
+            rankingSummary(result.history.ranking),
+            selectedOutside ? el('section', { id: 'recommendation-specified', 'aria-label': '指定项的历史表现' },
+                el('strong', {}, '指定项 · ', candidateText(recommended)), performanceDetails(recommended.performance, true)) : null,
             el('ul', { class: 'dispatch-recommendation-list', id: 'recommendation-candidates' }, candidates),
             el('p', { class: 'dispatch-hint', id: 'recommendation-authority' }, `建议不授予派工权：仍需${requires.map(item => ({ preview: '预览', confirmation: '本机确认' }[item] || item)).join('与') || '人工确认'}；这里不会建立执行轮次（记录的执行轮次：${result.attempt === null ? '无' : '有'}，原生派工：${result.nativeAttempt === 'none' ? '未发生' : result.nativeAttempt}）。`),
             result.decision === 'direct' ? el('p', { class: 'dispatch-hint', id: 'recommendation-direct' }, '建议直接处理：这类任务在本机完成更快，若仍要派工，需自己选择执行器并核对约定。') : null,
@@ -703,9 +791,11 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                 : `历史统计：${result.history.status === 'partial' ? '仅部分覆盖' : '可用'} · 样本 ${result.history.sampleSize ?? '未知'} 项 · 时间窗 ${result.history.window ? `${result.history.window.from ?? '未限定'} 至 ${result.history.window.to ?? '现在'}` : '未知'}`),
             el('p', { class: 'dispatch-hint', id: 'recommendation-limitations' }, `局限：${result.limitations.join('、')}`),
             result.drift && result.drift.codes.length ? el('p', { class: 'dispatch-hint is-error', id: 'recommendation-drift' }, `与上次评估不同：${result.drift.message}`) : null,
-            el('p', { class: 'technical', id: 'recommendation-digest' }, `评估 ${result.digest.slice(0, 16)} · 快照 ${result.catalog.catalogId || '未知'}${result.catalog.fresh ? '' : '（已过期）'}`));
+            el('p', { class: 'technical', id: 'recommendation-digest' }, `评估 ${result.digest.slice(0, 16)} · 快照 ${result.catalog.catalogId || '未知'}${result.catalog.fresh ? '' : '（已过期）'}`)
+        ].filter(Boolean));
         recommendation = result;
         recommendationInputs = inputs;
+        updatePreviewAction();
     }
     function applySelection(execution) {
         selectionTouched = true;
@@ -722,35 +812,41 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
      * and leaves the existing composer untouched.
      */
     async function refreshRecommendation(previous) {
-        if (busy || recommendationSupported === false || !available || isDemo() || stage !== 'edit') return;
+        if (busy || recommendationSupported === false || !available || isDemo() || stage !== 'edit' || panel.hidden) return;
+        clearTimeout(recommendationTimer);
         const generation = ++recommendationGeneration;
         const parameters = recommendationRequest();
         const inputs = JSON.stringify(parameters);
         if (previous) parameters.previous = previous;
+        const stale = () => generation !== recommendationGeneration || panel.hidden || isDemo() || stage !== 'edit';
         const statistics = await readStatisticsSample();
-        if (generation !== recommendationGeneration || panel.hidden) return;
+        if (stale()) return;
         if (statistics) parameters.statistics = statistics;
         let result;
         try { result = await desktopRequest('recommend', parameters); }
         catch (error) {
-            if (generation !== recommendationGeneration || panel.hidden) return;
+            if (stale()) return;
             if (isUnsupportedRecommendation(error)) { recommendationSupported = false; recommendationPanel.hidden = true; return; }
             showNotice(`推荐未能生成：${error.message}`, true);
             return;
         }
-        if (generation !== recommendationGeneration || panel.hidden) return;
+        if (stale()) return;
         // A host that answers with nothing has not implemented the command; the
         // panel disappears instead of reporting an empty evaluation.
         if (!result || !Array.isArray(result.candidates)) { recommendationSupported = false; recommendationPanel.hidden = true; return; }
         const documents = [];
-        for (const item of result.candidates.slice(0, 5)) { const doc = await readResourceReference(item.selection); if (doc) documents.push(doc); }
-        if (documents.length && generation === recommendationGeneration) {
+        for (const item of result.candidates.slice(0, 5)) {
+            const doc = await readResourceReference(item.selection);
+            if (stale()) return;
+            if (doc) documents.push(doc);
+        }
+        if (documents.length) {
             try {
                 const refined = await desktopRequest('recommend', { ...parameters, resources: documents });
                 if (generation === recommendationGeneration) result = refined;
             } catch { /* the first answer stands; resources stay named as missing */ }
         }
-        if (generation !== recommendationGeneration || panel.hidden) return;
+        if (stale()) return;
         renderRecommendation(result, inputs);
     }
     function scheduleRecommendation() {
@@ -824,6 +920,10 @@ export async function mountDesktopDispatch({ onTask, onResources = null }) {
                         previous: { digest:recommendation.digest, catalogId:recommendation.catalog.catalogId,
                             policyVersion:recommendation.policy.version, selection:recommendation.recommended?.selection ?? null }
                     });
+                    if (check.userSelection?.status === 'unavailable') {
+                        showNotice('指定项当前不可用，请等待来源恢复或返回修改后重新选择。尚未派工。', true);
+                        return;
+                    }
                     if (check.drift?.blockedForDispatch) {
                         showNotice(`能力快照或政策已变化（${check.drift.codes.join('、')}）；请返回修改后重新核对，不会按旧解释派工。`, true);
                         return;

@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import type { ExecutionSelection } from "./task-contract.js";
+import { HISTORY_CATEGORIES, taskCategory, type HistoryCategory, type ReviewedHistory, type ReviewedPerformance } from "./statistics-contract.js";
+import { rankReviewedHistory, type RankingSummary } from "./reviewed-ranking.js";
 
 /**
  * Explainable recommendation for one collaboration task.
@@ -21,7 +23,7 @@ import type { ExecutionSelection } from "./task-contract.js";
  */
 export const RECOMMENDATION_SCHEMA = "workbuddy-executor/recommendation-1";
 /** Bump when a rule changes meaning; the version travels with every answer. */
-export const RECOMMENDATION_EXPLANATION_VERSION = 1;
+export const RECOMMENDATION_EXPLANATION_VERSION = 2;
 export const PLAN_REFERENCE_SCHEMA = "workbuddy-executor/plan-resource-reference-1";
 export const STATISTICS_SCHEMA = "workbuddy-executor/statistics-1";
 
@@ -71,6 +73,7 @@ export interface RecommendationCatalog {
 }
 
 export interface RecommendationIntent {
+  category?: "auto" | Exclude<HistoryCategory,"unknown">;
   title?: string;
   objective?: string;
   allowedChanges?: string[];
@@ -82,6 +85,7 @@ export interface RecommendationIntent {
 }
 
 export interface RecommendationCandidate {
+  performance?: ReviewedPerformance & { used:boolean; message:string };
   selection: ExecutionSelection;
   sourceId: string;
   sourceLabel: string;
@@ -103,6 +107,7 @@ export interface RecommendationCandidate {
 export interface RecommendationExclusion { selection: ExecutionSelection; sourceLabel: string; code: string; message: string }
 export interface RecommendationMissing { code: string; message: string; severity: "blocks" | "limits" }
 export interface RecommendationHistory {
+  ranking?: RankingSummary;
   status: "available" | "partial" | "unavailable";
   code: string;
   window: { from: string | null; to: string | null } | null;
@@ -209,11 +214,12 @@ function readHistory(value: unknown): RecommendationHistory {
   const window = { from: typeof windowRaw.from === "string" ? windowRaw.from : null, to: typeof windowRaw.to === "string" ? windowRaw.to : null };
   const limitations = Array.isArray(doc.limitations) ? doc.limitations.filter((item): item is string => typeof item === "string").slice(0, 8) : [];
   // Partial coverage is named, never rounded up into a complete picture.
-  const partial = number("tasksTruncated") === null ? true
-    : (number("tasksTruncated") ?? 0) > 0 || (number("eventsTruncated") ?? 0) > 0 || (number("tasksIncomplete") ?? 0) > 0 || (number("tasksWithoutEvents") ?? 0) > 0;
+  const flag = (key: string) => typeof coverage?.[key] === "boolean" ? Number(coverage[key]) : number(key);
+  const partial = flag("tasksTruncated") !== 0 || flag("eventsTruncated") !== 0 ||
+    (number("tasksIncomplete") ?? 0) > 0 || (number("tasksWithoutEvents") ?? 0) > 0;
   const counts: Record<string, number> = {};
   for (const key of ["tasksRead", "tasksIncluded", "tasksExcludedOutsideWindow", "tasksWithoutEvents", "tasksIncomplete", "eventsRead", "tasksTruncated", "eventsTruncated"]) {
-    const value = number(key);
+    const value = flag(key);
     if (value !== null) counts[key] = value;
   }
   if (sampleSize === null) return { status: "unavailable", code: "statistics_without_sample", window: null, sampleSize: null, coverage: null, limitations, claims: { savings: null, superiority: null } };
@@ -266,6 +272,7 @@ function readResources(value: unknown, execution: ExecutionSelection): ResourceV
 }
 
 interface ParsedRequest {
+  category: HistoryCategory | "auto";
   intent: { title: string; objective: string; allowedChanges: string[]; permittedMetadata: string[]; checks: string[]; maxAttempts: number | null; timeoutSeconds: number | null; sessionId: string | null };
   selection: ExecutionSelection | null;
   freeOnly: boolean;
@@ -279,6 +286,9 @@ function parse(parameters: unknown): ParsedRequest {
   const allowedKeys = ["intent", "constraints", "statistics", "resources", "previous"];
   if (Object.keys(root).some(key => !allowedKeys.includes(key))) fail("INVALID_REQUEST", "Recommendation request contains an unsupported field.");
   const intent = record(root.intent, "Recommendation intent");
+  const category = intent.category === undefined ? "auto" : intent.category;
+  if (category !== "auto" && !HISTORY_CATEGORIES.some(item => item === category))
+    fail("INVALID_REQUEST", "Unknown recommendation category.");
   const constraintRaw = root.constraints === undefined ? {} : record(root.constraints, "Recommendation constraints");
   if (Object.keys(constraintRaw).some(key => !["selection", "freeOnly", "hardCostCap"].includes(key))) fail("INVALID_REQUEST", "Recommendation constraints contain an unsupported field.");
   const capRaw = constraintRaw.hardCostCap;
@@ -291,6 +301,7 @@ function parse(parameters: unknown): ParsedRequest {
   if (constraintRaw.freeOnly !== undefined && typeof constraintRaw.freeOnly !== "boolean") fail("INVALID_REQUEST", "freeOnly must be a boolean.");
   const previousRaw = root.previous === undefined || root.previous === null ? null : record(root.previous, "Previous recommendation");
   return {
+    category: category as ParsedRequest["category"],
     intent: {
       title: optionalText(intent.title, 200, "Title")?.trim() ?? "",
       objective: optionalText(intent.objective, 8000, "Objective")?.trim() ?? "",
@@ -345,7 +356,7 @@ function directReasons(intent: ParsedRequest["intent"]): { eligible: boolean; re
  * composer received from `catalog`; nothing else is read here, and the caller
  * passes the clock so a replay and a review can be compared exactly.
  */
-export function recommendTask(parameters: unknown, catalog: unknown, now: number): Recommendation {
+export function recommendTask(parameters: unknown, catalog: unknown, now: number, snapshot?: ReviewedHistory | null): Recommendation {
   if (typeof now !== "number" || !Number.isFinite(now)) fail("INVALID_REQUEST", "recommendTask needs an explicit clock reading.");
   const request = parse(parameters);
   const raw = record(catalog, "Capability catalog");
@@ -370,7 +381,19 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
     maxTimeoutSeconds: typeof policyRaw.maxTimeoutSeconds === "number" ? policyRaw.maxTimeoutSeconds : null,
     dispatchEnabled,
   };
-  const history = readHistory(request.statistics);
+  // Caller-supplied overviews remain display-only for older clients. A local
+  // snapshot, including an unavailable one, always supersedes those numbers.
+  const history = readHistory(snapshot === undefined ? request.statistics : null);
+  const category = request.category === "auto" ? taskCategory(request.intent) : request.category;
+  if (snapshot) {
+    const partial = snapshot.truncated || snapshot.incomplete > 0 || snapshot.unattributed > 0;
+    history.status = partial ? "partial" : "available";
+    history.code = partial ? "statistics_partial_coverage" : "statistics_window_sample";
+    history.sampleSize = snapshot.groups.filter(g => g.category === category).reduce((n,g) => n+g.performance.valid,0);
+    history.window = {from:snapshot.from,to:snapshot.to};
+    history.coverage = {tasksRead:snapshot.tasks, tasksIncomplete:snapshot.incomplete,
+      tasksTruncated:Number(snapshot.truncated), unattributed:snapshot.unattributed};
+  }
   const missing: RecommendationMissing[] = [];
   const addMissing = (code: string, message: string, severity: "blocks" | "limits" = "limits") => { if (!missing.some(item => item.code === code) && missing.length < LIMIT.missing) missing.push({ code, message, severity }); };
   const limitations: string[] = ["recommendation_only", "no_model_call", "no_attempt_created", "routing_unverified"];
@@ -389,7 +412,16 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
     const exclude = (code: string, message: string) => ({ candidate: null, exclusion: { selection: execution, sourceLabel: label, code, message } });
     // A catalog read proves listing and policy, not reachability or dispatch.
     if (model.blockedReason) return exclude("policy_blocked", model.blockedReason);
-    if (policy.requireFree && !verifiedZero(model.credits, model.pricingVerified)) return exclude("policy_requires_free", "当前部署政策要求已核实的零费率。");
+    const allowed = Array.isArray(policyRaw.allowed) ? policyRaw.allowed : [];
+    if ((policy.selectionMode === "allowlist" || allowed.length > 0 ||
+        (policy.selectionMode === null && Array.isArray(policyRaw.allowed))) &&
+        !allowed.some(item => sameSelection(item,execution)))
+      return exclude("policy_blocked", "当前来源、连接、模型或推理档位不在允许清单中。");
+    const pinned = execution.executorId === "workbuddy" && raw.requiredFreeModel;
+    if (pinned && execution.modelId !== pinned) return exclude("policy_blocked", "当前部署限定了其他精确模型。");
+    const zeroOnly = execution.executorId === "workbuddy" && (raw.requireZeroRate ?? !!pinned);
+    if ((policy.requireFree || zeroOnly) && !verifiedZero(model.credits, model.pricingVerified))
+      return exclude("policy_requires_free", "当前部署政策要求已核实的零费率。");
     if (state !== "online") return exclude("source_not_online", source?.stateReason || `来源状态为 ${state}；在线不等于可执行。`);
     if (!dispatchable) return exclude("source_not_dispatchable", "来源已列出但当前不可派工；在线不等于可执行。");
     if (!dispatchEnabled) return exclude("dispatch_not_enabled", "当前安装仅准备任务，尚未启用派工。");
@@ -434,6 +466,7 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
   }
   if (unreadable) addMissing("catalog_entry_unreadable", `能力快照中有 ${unreadable} 条模型条目无法解读，已跳过；它们没有参与推荐。`);
   offered.sort((a, b) => (a.rank.tier - b.rank.tier) || (selectionKey(a.selection) < selectionKey(b.selection) ? -1 : selectionKey(a.selection) > selectionKey(b.selection) ? 1 : 0));
+  if (snapshot !== undefined) history.ranking = rankReviewedHistory(offered,category,snapshot,now);
 
   const cap = request.hardCostCap;
   const constraints: Recommendation["constraints"] = {
@@ -477,7 +510,10 @@ export function recommendTask(parameters: unknown, catalog: unknown, now: number
     recommended = offered[0]!;
     decision = "delegate";
     decisionReason = { code: offered.length > 1 ? "delegate_ranked_candidates" : "delegate_single_candidate", message: offered.length > 1 ? `共 ${offered.length} 个候选，按档位与字典序确定首个；这是政策顺序，不是质量或价格排名。` : "只有一个可用候选。", codes: [recommended.reasons[0]?.code ?? "candidate"] };
-    if (offered.length > 1) notes.push("多候选：排序是确定的政策顺序（零费率/已观测费率/未知费用，其次字典序），不是质量排名；未测量质量时不给分数。");
+    if (history.ranking?.used) {
+      decisionReason.message = history.ranking.message;
+      notes.push("同类任务的历史表现仅供参考。实付金额只汇总有凭据的请求，未知金额不计为零。");
+    } else if (offered.length > 1) notes.push("当前结果不是质量排名。同档候选按稳定标识排序。");
     if (!recommended.cost.known) addMissing("pricing_unknown", "首个候选的费用未知，可能计费；未知不等于免费，也不是上限。");
   }
   if (direct.blocked && !request.selection && !cap && !offered.length) addMissing("direct_not_applicable", `未按直接处理：${direct.blocked}。`);

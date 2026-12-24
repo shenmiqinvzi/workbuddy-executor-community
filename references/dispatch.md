@@ -140,7 +140,7 @@ node scripts/plan.mjs authorize <返回的 planId> <返回的 revision> --source
 ```json
 {
   "schemaVersion":"workbuddy-executor/recommendation-1",
-  "explanationVersion":1,
+  "explanationVersion":2,
   "readOnly":true,
   "generatedAt":"2026-11-05T12:00:00.000Z",
   "decision":"delegate",
@@ -167,12 +167,13 @@ node scripts/plan.mjs authorize <返回的 planId> <返回的 revision> --source
 怎么读：
 
 - `decision=direct` 表示范围与验收都很小（精确文件、少量检查、单轮），建议 Codex 自己改；它不会创建原生轮次，`attempt` 恒为 `null`、`nativeAttempt` 恒为 `none`。这不是拒绝委派：用户指定 WorkBuddy 时照旧委派。
-- `decision=delegate` 表示建议交给执行器；`candidates` 的 `rank.tier` 只是分档（1 零费率且资源引用新鲜、2 零费率、3 已观测费率且资源新鲜、4 已观测费率、5 费用未知），同档按执行选择标识排序，**不是质量排名**，也没有 `score` 字段。
+- `decision=delegate` 表示建议交给执行器。`rank.tier` 依次区分零费率且资源引用新鲜、零费率、费率已观测且资源引用新鲜、费率已观测、费用未知。先核实来源、允许清单和费用限制，再看同档候选。
 - `decision=wait` 表示现在不该派：没有任何候选、用户选择不可用、或费用上限无法保证。`recommended` 为 `null` 时不挑“最便宜”的替代，等用户重新决定。`hard_cost_cap_unsupported` 就是“要一个硬费用上限”这一条：本模块不保证，别把未知价格当成零，也别当成硬限。
 - `userSelection` 记录你显式点的模型：命中就是 `available` 且 `user_selection_wins`；缺失或不可用时是 `user_selection_unavailable`，原因写在 `missing`，不静默换模型。
 - `excluded` 是逐项排除原因，常见 `policy_blocked`（原 allowlist/精确模型限制）、`policy_requires_free`、`source_not_online`、`source_not_dispatchable`、`dispatch_not_enabled`、`catalog_expired`、`free_only_not_verified`。分类只据结构判断，不把“在线”当“可执行”。
 - `resources` 来自 `/workbench/v1/resources/plan-reference`：`status=fresh|stale|unavailable`，`routingVerified` 恒为 `false`。声明的关联不是真实路由；`quotaRemaining=null` 表示未知，不是零或充足。
-- `history` 来自 `/workbench/v1/statistics`：`partial` 时照样给样本量与时间窗，并说明覆盖不全；不可用就写不可用，`claims.savings`/`claims.superiority` 恒为 `null`，没有对照实测就不宣称更省或更强。
+- 在推荐面板切换 Java 后端、前端、修复、审查或资料整理，只改变查看的类别。`history.ranking` 说明本机统计的 30 天窗口、时间和限制。`performance` 同时列出首轮通过与返工的分子、分母、排除项和时长覆盖。样本按执行器、连接、供应商、模型和推理档位区分。
+- 同档每项至少有 10 个有效样本且记录完整、新鲜，才依次按首轮通过率高、返工率低和时长中位数短排序，最后按稳定标识打破平局。未达到条件时沿用原顺序。页面提供的统计快照不能参与排序。仅按可核实的实账分单位汇总，缺少账单时金额未知，`claims.savings` 和 `claims.superiority` 均为空。
 - `digest` 只由输入与快照内容决定（同一约定、同一快照重算得到同一 digest）。`previous` 参与评估时返回 `drift`：快照、政策、选择或过期状态变化会标 `blockedForDispatch`，此时确认按钮拦下，不按旧解释派工；一致时 `codes` 为空。
 
 采用候选只是把执行来源/模型/档位填回表单，仍要核对约定并在本机确认；推荐本身不授权，也不等于已经派工。宿主未实现该命令时面板隐藏，手工选择流程不受影响。

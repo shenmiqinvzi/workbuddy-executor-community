@@ -22,7 +22,13 @@
 import type { StoredAttempt, StoredTask, StoredTaskEvent, TaskContractRead } from "./task-store.js";
 import type { PersistedTaskContract } from "./task-contract.js";
 import type { ReviewRecord } from "./task-reviews.js";
-import { buildTaskMetricSummary } from "./task-metrics.js";
+import { isDeepStrictEqual } from "node:util";
+import type { CollaborationRegistry } from "./collaboration.js";
+import type { ExecutionSelection } from "./task-contract.js";
+import type { StoredUsageRecord } from "./usage-attribution.js";
+import { buildTaskMetricSummary, reviewedOutcome, type ReviewedOutcome } from "./task-metrics.js";
+import { reviewedCostIndex, type ReviewedCostRow } from "./reviewed-cost.js";
+import { HISTORY_SCHEMA, HISTORY_WINDOW_MS, taskCategory, type HistoryCategory, type ReviewedHistory } from "./statistics-contract.js";
 import type { TaskViewCallMetric, TaskViewMetricSummary } from "./task-view.js";
 import type { TaskUsageAttribution, UsageAmountGroup, UsageAttributionLevel } from "./usage-attribution.js";
 
@@ -197,6 +203,116 @@ export function readTaskStatistics(sources: StatisticsSources, taskId: string, o
 /* ------------------------------------------------------------------ *
  * Windowed overview
  * ------------------------------------------------------------------ */
+
+export type ReviewedSample = ReviewedOutcome & ReviewedCostRow & {category: HistoryCategory};
+
+function modelKey(selection: ExecutionSelection) {
+  const {executorId,connectionId,providerId,modelId,reasoningEffort} = selection;
+  return [executorId,connectionId,providerId,modelId,reasoningEffort];
+}
+
+export function summarizeReviewedHistory(samples: readonly ReviewedSample[], now: number,
+    integrity: {truncated:boolean; incomplete:number} = {truncated:false,incomplete:0}): ReviewedHistory {
+  const unique = new Map<string,ReviewedSample>();
+  const conflicts = new Set<string>();
+  for (const sample of samples) {
+    const previous = unique.get(sample.taskId);
+    if (previous && !isDeepStrictEqual(previous,sample)) conflicts.add(sample.taskId);
+    else unique.set(sample.taskId,sample);
+  }
+  const groups = new Map<string,ReviewedSample[]>();
+  let unattributed = 0;
+  for (const row of unique.values()) {
+    if (!row.selection || conflicts.has(row.taskId)) { unattributed++; continue; }
+    const key = JSON.stringify([row.category, ...modelKey(row.selection)]);
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key,list);
+  }
+  const costsFor = reviewedCostIndex(Array.from(unique.values()));
+  const result: ReviewedHistory = {
+    schemaVersion: HISTORY_SCHEMA, generatedAt: new Date(now).toISOString(),
+    from:new Date(now-HISTORY_WINDOW_MS).toISOString(), to:new Date(now).toISOString(),
+    truncated:integrity.truncated, incomplete:integrity.incomplete+conflicts.size,
+    tasks:unique.size, unattributed, groups:[],
+  };
+  for (const key of [...groups.keys()].sort()) {
+    const rows = groups.get(key)!;
+    const excluded = { cancelled:0, blocked:0, checker_error:0, unfinished:0, unknown:0 };
+    const times: number[] = [];
+    let valid = 0, firstPass = 0, reworked = 0;
+    for (const row of rows) {
+      if (row.outcome !== "first_pass" && row.outcome !== "reviewed") { excluded[row.outcome]++; continue; }
+      valid++;
+      if (row.outcome === "first_pass") firstPass++;
+      if (row.reworked) reworked++;
+      if (row.durationMs !== null && Number.isSafeInteger(row.durationMs) && row.durationMs >= 0)
+        times.push(row.durationMs);
+    }
+    times.sort((a,b) => a-b);
+    const mid = Math.floor(times.length/2);
+    const medianMs = !times.length ? null : times.length%2 ? times[mid]! : (times[mid-1]! + times[mid]!)/2;
+    result.groups.push({ category:rows[0]!.category, selection:rows[0]!.selection!, performance:{
+      valid, firstPass, reworked, medianMs, excluded, coverage:{measured:times.length,total:rows.length},
+      costs:costsFor(rows),
+    } });
+  }
+  return result;
+}
+
+export type ReviewedSources = StatisticsSources & {
+  store: StatisticsStore & {collaboration: Pick<CollaborationRegistry, "getTaskAdmission"|"listAttemptAdmissions">};
+  usageRecordsFor?: (taskId:string) => readonly StoredUsageRecord[];
+};
+
+// Read from one snapshot supplied by the caller. Missing ledger entries only
+// affect spending coverage. A failed event or review read invalidates ranking.
+export function readReviewedHistory(sources: ReviewedSources, now: number): ReviewedHistory {
+  const { store } = sources;
+  const samples: ReviewedSample[] = [];
+  const integrity = {truncated:false, incomplete:0};
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let page=0; page<STATISTICS_TASK_PAGE_CAP; page++) {
+    let batch;
+    try { batch = store.listTasksByCreatedCursor({limit:500,afterTaskId:cursor}); }
+    catch { integrity.truncated = true; break; }
+    if (!batch.anchorFound) { integrity.truncated = true; break; }
+    for (const task of batch.tasks) {
+      const { taskId,createdAt } = task;
+      if (seen.has(taskId)) { integrity.truncated = true; continue; }
+      seen.add(taskId);
+      if (!isStatisticsTimestamp(createdAt)) { integrity.incomplete++; continue; }
+      if (Date.parse(createdAt) < now-HISTORY_WINDOW_MS || Date.parse(createdAt) >= now) continue;
+      try {
+        const contract = store.getContract(taskId);
+        const saved = contract.state === "found" ? contract.record : null;
+        if (!saved) { integrity.incomplete++; continue; }
+        const current = saved.contract;
+        const category = taskCategory({ title:current.title ?? "", objective:current.objective,
+          allowedChanges:current.scope.allowedChanges });
+        const attempts = store.listAttempts(taskId);
+        const attemptIds = attempts.map(a => a.attemptId);
+        const { events,truncated } = readEventStream(store,taskId,STATISTICS_EVENT_PAGE_CAP);
+        if (truncated) { integrity.truncated = true; continue; }
+        const outcome = reviewedOutcome({task, attempts, events, contract:saved, usage:null,
+          reviews:store.reviews.list(taskId), admission:store.collaboration.getTaskAdmission(taskId),
+          attemptAdmissions:store.collaboration.listAttemptAdmissions(taskId)});
+        let attribution: TaskUsageAttribution|null = null;
+        let records: readonly StoredUsageRecord[] = [];
+        try {
+          attribution = sources.usageFor?.(taskId,attemptIds) ?? null;
+          records = sources.usageRecordsFor?.(taskId) ?? [];
+        } catch { attribution = null; records = []; }
+        samples.push({taskId, category, ...outcome, attemptIds, attribution, records});
+      } catch { integrity.incomplete++; }
+    }
+    if (batch.tasks.length < 500) break;
+    cursor = batch.tasks.at(-1)!.taskId;
+    if (page === STATISTICS_TASK_PAGE_CAP-1) integrity.truncated = true;
+  }
+  return summarizeReviewedHistory(samples,now,integrity);
+}
 
 export interface StatisticsWindow {
   /** Inclusive lower bound on task createdAt, or null for "no lower bound". */

@@ -108,7 +108,7 @@ const declarations = Object.freeze({
 const productivityCommands = desktopProductivityCommands(productivity);
 const dispatch = createDesktopDispatchSession(config);
 const isolation = new DesktopIsolationSession(config, dispatch);
-installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation);
+installDesktopCommands(dispatch,process.stdin,process.stdout,createDesktopControlSession(config),recovery,attention,declarations,productivityCommands,worktrees,isolation,store.reviewedHistory);
 // Notification episodes are polled on a timer, never pushed by the page: the
 // centre reads saved events, dedupes by event identity and throttles per reason.
 // A failed poll leaves the ledger untouched and is retried on the next tick.

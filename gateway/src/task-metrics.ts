@@ -36,6 +36,8 @@ import type {
 } from "./task-view.js";
 import type { TaskUsageAttribution, UsageAmountGroup } from "./usage-attribution.js";
 
+export { reviewedOutcome, type ReviewedOutcome, type ReviewedOutcomeInput } from "./task-outcome.js";
+
 /** Version of the metric summary this build produces. */
 export const TASK_METRICS_SCHEMA = "workbuddy-executor/metrics-1";
 
