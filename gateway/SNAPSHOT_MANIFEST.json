@@ -1735,8 +1735,8 @@
     },
     {
       "path": "test/cross-review-files.test.ts",
-      "sha256": "1f70d8fe35e009932b3504e75dfd70bd13884b0aa643b74e342f545ee046ab33",
-      "bytes": 8625
+      "sha256": "50e976c20d4aaf4e33f547f9e2c8c2e8b0dc42be129a5c771b29e5a6ff61cd4f",
+      "bytes": 8724
     },
     {
       "path": "test/cross-review-gate.test.ts",
@@ -2190,8 +2190,8 @@
     },
     {
       "path": "test/package.test.ts",
-      "sha256": "5b5a7a45ed75409c2f30c3df10f66a6ce1d8e6ba9bf7188811f7c54d476f0c14",
-      "bytes": 27449
+      "sha256": "e4685f6666ad82032805e63da83fbd7495f7a86e6b6565bd0be9d50983b1feb5",
+      "bytes": 28004
     },
     {
       "path": "test/path-contains.test.ts",

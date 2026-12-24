@@ -91,7 +91,8 @@ test("U10 credentials anywhere in current, explicitly requested, deleted or cont
   const values = [
     "'password': 'canary'", '"Authorization": "canary"', "const apiKey = 'canary'",
     "cookie: canary", "sessionToken='canary'", "令牌为 canary", "密码：canary", "密碼：canary",
-    "ＡＰＩ＿ＫＥＹ＝canary", "-----BEGIN PRIVATE KEY-----", "postgres://fixture:canary@localhost",
+    // Construct the marker only in memory. The release also scans test sources.
+    "ＡＰＩ＿ＫＥＹ＝canary", ["-----BEGIN", "PRIVATE", "KEY-----"].join(" "), "postgres://fixture:canary@localhost",
   ];
   for (const value of values) {
     write("code.js", "x".repeat(8192) + "\n" + value);

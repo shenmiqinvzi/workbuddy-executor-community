@@ -307,6 +307,16 @@ test("private machine paths are rejected on POSIX and Windows, placeholders stil
   }
 });
 
+test("shipped test sources pass the same content scan as the archive", async () => {
+  const root = new URL("./", import.meta.url);
+  for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".test.ts")) continue;
+    assertSafeContent("test/" + entry.name, await fs.readFile(new URL(entry.name, root), "utf8"));
+  }
+  const marker = ["-----BEGIN", "PRIVATE", "KEY-----"].join(" ");
+  assert.throws(() => assertSafeContent("test/fixture.test.ts", marker), /Private key in release file/);
+});
+
 test("release refuses token-like content in an allowed source file", async () => {
   const value = await fixture();
   try {
