@@ -1,8 +1,16 @@
 # WorkBuddy Executor 与 DeepSeek Executor 开发交接
 
-**2026-12-24，Windows 本机。长期目标已暂停。** 本次仅收尾并迁移上下文。在用户于新对话明确恢复前，不启动开发、实测、额外测试、安装或发布。
+**2026-12-24，Windows 本机，已恢复开发。** 当前工作树沿用原目录，独立集成测试分支 `feat/v1-integration-test`。用户已确认计划范围内的独立 DSH 桌面端、`wb-proxy`、`deepseek-v4.1-flash`、`max`，费率未知，可能计费。原生 WorkBuddy 缺少选择，模型查询仍提示等待原生任务结束。不得换端、改安装或替用户决定另存、采纳、放弃或清理。
 
-## 先读这里
+## 当前集成进度
+
+- 已核对交接提交 `730cf329fd55` 和功能提交 `96a438700b64`。交接时未提交的文件只有 `docs/STABILITY_PRIORITIES.md`，继续留在原处。两次 DSH 审查均已关闭，原生请求和停止各一次。48 小时目录版本失效，24 小时核验摘要仍为 `e8faca82549f`，均无处置回执。四组早期 DSH 实现的原项目、隔离树文件与留存摘要一致。旧材料不自动补登记。
+- 远端 31 个 U4–U15 开发分支与同名本地提交逐一相符。按 SHA 重查下表 30 个历史顶端的推送，两项 CI 全部成功。另查交接提交的 [Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561775) 已通过，[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51605561963) 仍需按原运行编号核对。
+- 集成提交 `43dde9f2f5c4` 的两个父提交为 `730cf329fd55` 和 `d034f9a800f2`。全部 31 个顶端都在历史内。对交接提交的净差异仅为补回 [U14 短路径复测](U14_WORKFLOWS.md#windows-短路径复测) 4 行，未重复应用已在 U15 的路径修正。未改主线或包版本。
+- [历史库副本升级、重启、重复升级和只读回退](V1_MIGRATION.md)已核对。工作台 296 项、桌面策略 796 项通过，快照 709 个文件一致，矩阵结构 53 项通过。仓库技能同步，已安装两份技能与源码有差异，`skill:check` 未通过。不要自动安装。
+- 计划维持 38/40。U10.1、U10.3 与 v1.0.0 整体验收仍未完成。以下为恢复前交接快照，保留当时的提交、证据与操作边界，以本节和后续验收记录为准。
+
+## 上轮交接快照
 
 - 唯一续接工作树是 `E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111`，当前开发分支 `feat/u10-review-readiness`。最后一笔功能提交为 [`96a438700b64`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/96a438700b642c6c851bb58516603ddb6562149c)，父提交 `706db763d3a1`。本交接文档单独提交，紧接功能提交。用 `git log -2 --oneline` 核对两笔，避免从主线或旧工作树重新开始。
 - 原始需求位于 `E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111\docs\DEVELOPMENT_PLAN_V1.md`。先看[路线与每轮完成条件](DEVELOPMENT_PLAN_V1.md#每轮改进的完成条件)、[实测与交付记录](DEVELOPMENT_PLAN_V1.md#实测与交付记录)、[仓库规则](../AGENTS.md)和[派工说明](../references/dispatch.md)。较早的“下一步”保留了当时进度，当前状态以下表和最新记录为准。
