@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "802ec8cd1ca1dd0c0877c616a0df89b9dd472612ba81041013cd4ba628ab22e3",
-      "bytes": 62045
+      "sha256": "6236d8060a925d9fe91d448ad7ccf7bcaf788104a42a1a175d6839656b0a729c",
+      "bytes": 63566
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -910,8 +910,8 @@
     },
     {
       "path": "src/cross-review-report.ts",
-      "sha256": "fe49077f6030807824bfc2877f327223b0aac575189624eb224711f3b365fc56",
-      "bytes": 13498
+      "sha256": "32580579593448e0bbfcad82adf625d63b81b0f63c3cba0734961506af1b0fc4",
+      "bytes": 13894
     },
     {
       "path": "src/cross-review-source.ts",
@@ -1399,6 +1399,16 @@
       "bytes": 6473
     },
     {
+      "path": "src/research-comparison.ts",
+      "sha256": "7560811213b7fd76acdc3322cd8e62b5673c8a98c9a43d36be56e294b71b73d3",
+      "bytes": 4722
+    },
+    {
+      "path": "src/research-view.ts",
+      "sha256": "703f89a2181c6d727ed9d076314a7555e423537a1e2573624d06670eb9139251",
+      "bytes": 5168
+    },
+    {
       "path": "src/resource-attribution.ts",
       "sha256": "5c31597338349b55937f71268d0df523d46d78720cfbae8cffdf66740df863fd",
       "bytes": 8210
@@ -1485,8 +1495,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "52dd428203e72567c98d6579d81616a60871393195fb06da871f0b824c2cac07",
-      "bytes": 43167
+      "sha256": "cd6bd2b3b687557f2a70966d482b282b883c9276a124b0abb8051f20131364bc",
+      "bytes": 44213
     },
     {
       "path": "src/service-cli.ts",
@@ -2609,6 +2619,16 @@
       "bytes": 31866
     },
     {
+      "path": "test/research-comparison.test.ts",
+      "sha256": "6427a21c89cf9d1f1cb889617940d170d85ecf6480f12b0f41212e8f76943cc4",
+      "bytes": 6975
+    },
+    {
+      "path": "test/research-view.test.ts",
+      "sha256": "716722d8f3c7d772650bd3107a1a291b9758409461c8b26cf859e2b86e95cb15",
+      "bytes": 4231
+    },
+    {
       "path": "test/resource-attribution.test.ts",
       "sha256": "393f588369e3aab0d605c906638c72cc6cf2ca8996b1b3f8aa37cb0d8131f9b4",
       "bytes": 5330
@@ -3425,8 +3445,8 @@
     },
     {
       "path": "workbench/test/recommendation-view.test.mjs",
-      "sha256": "cd0243b27dc2fd71bada8239ed38a614781ac2fb1e0fd683901429b0cf57d2f4",
-      "bytes": 39886
+      "sha256": "04ad9999042b96abee46ea4d4869b9f0e64fd955e361c48675405e02535b6c95",
+      "bytes": 40582
     },
     {
       "path": "workbench/test/recovery.test.mjs",

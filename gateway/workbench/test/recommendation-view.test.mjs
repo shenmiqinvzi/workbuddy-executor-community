@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installMiniDom,MiniElement} from './support/mini-dom.mjs';
 const {body}=installMiniDom();
+// Each test installs its own fetch. Delayed edits must stay with that editor,
+// even when the next test mounts before the 400 ms debounce has elapsed.
+test.beforeEach(t => { t.mock.timers.enable({apis:['setTimeout']}); });
 Object.defineProperty(MiniElement.prototype,'id',{get(){return this.getAttribute('id')??''},set(v){this.setAttribute('id',v)}});
 Object.defineProperty(MiniElement.prototype,'options',{get(){return this.tagName==='SELECT'?this.children:undefined}});
 Object.defineProperty(MiniElement.prototype,'value',{get(){return this._value??''},set(v){this._value=this.tagName==='SELECT'&&!this.children.some(x=>x.value===String(v))?'':String(v)}});
@@ -77,6 +80,18 @@ function fillIntent(){
     q('compose-workspace').value=projectPath;q('compose-workspace').dispatch('input');
     q('compose-title').value='Synthetic scoped task';q('compose-objective').value='Update only the allowed files';q('compose-checks').value='Independent check';
 }
+
+test('editing the question schedules only one read-only recommendation for the current editor',async t=>{
+    const host=await openEditor();
+    const start=host.calls.length;
+    fillIntent();
+    t.mock.timers.tick(399);
+    assert.deepEqual(host.calls.slice(start),[]);
+    t.mock.timers.tick(1);
+    await until(()=>q('recommendation-digest'));
+    assert.deepEqual(host.calls.slice(start).map(c=>c.action),['recommend']);
+    assert.equal(host.dispatched(),0);
+});
 
 test('the explanation shows reasons, exclusions, the missing sample and no authorization',async()=>{
     const host=await openEditor();

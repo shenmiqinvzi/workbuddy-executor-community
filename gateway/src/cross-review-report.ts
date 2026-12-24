@@ -39,7 +39,8 @@ function readEvents(store: TaskStore, taskId: string) {
 
 // TaskReviews.assertCurrentReview is a pre-acceptance gate. The closed task
 // has a different revision, so rejoin its recorded proofs without reopening it.
-function verifyProofs(store: TaskStore, workspace: string, review: ReviewRecord) {
+type ReportCheck = "findings" | "research";
+function verifyProofs(store: TaskStore, workspace: string, review: ReviewRecord, checkId: ReportCheck) {
   const select = store.database.prepare("SELECT body,digest FROM task_review_records WHERE task_id=? AND id=? AND kind=?");
   const read = (id: string, kind: "machine" | "inspection") => {
     const row = select.get(review.taskId, id, kind);
@@ -52,7 +53,7 @@ function verifyProofs(store: TaskStore, workspace: string, review: ReviewRecord)
   const machine = read(review.machineCheckIds[0]!, "machine");
   verify(machine.binding.digest === review.bindingDigest &&
     operationDigest(machine.checks) === operationDigest(review.checks.filter(c => c.kind !== "semantic")));
-  const findings = review.checks.find(c => c.checkId === "findings")!;
+  const findings = review.checks.find(c => c.checkId === checkId)!;
   const hashes: Record<string, string> = {};
   for (const id of findings.evidenceRefs) {
     const record = read(id, "inspection");
@@ -93,7 +94,7 @@ function reconciled(store: TaskStore, op: OperationRecord) {
   return true;
 }
 
-function inspect(store: TaskStore, runs: string, expected: Expected) {
+function inspect(store: TaskStore, runs: string, expected: Expected, checkId: ReportCheck) {
   const { taskId, operationId, sessionId, workspace, contractHash, planId, executorId } = expected;
   const task = store.get(taskId);
   ready(task?.state === "accepted" && !task.cancelNote && task.attemptId && task.revision &&
@@ -132,7 +133,7 @@ function inspect(store: TaskStore, runs: string, expected: Expected) {
   verify("execution" in contract && contract.execution.executorId === executorId && contract.taskId === taskId &&
     contract.objective === task.objective && contract.maxAttempts === 1 && !contract.scope.allowedChanges.length &&
     !contract.scope.permittedMetadata.length && contract.requiredChecks.length === 1 &&
-    contract.requiredChecks[0]!.id === "findings" && contract.requiredChecks[0]!.kind === "semantic" &&
+    contract.requiredChecks[0]!.id === checkId && contract.requiredChecks[0]!.kind === "semantic" &&
     admission?.planId === planId && admission.planRevision === plan.revision && admission.workspace.realPath === workspace &&
     plan.mode === "manual" && !plan.automation && plan.authorizationSource?.trim() && plan.authorizedAt &&
     plan.consumedBy === taskId && plan.proposal.taskId === taskId && collaborationTermsHash(contract) === plan.termsHash &&
@@ -184,7 +185,7 @@ function inspect(store: TaskStore, runs: string, expected: Expected) {
     full.inventoryDigest && full.inventoryDigest === evidence.scopeDigest &&
     review.bindingDigest === evidence.digest && review.agreement.hash === contractHash && review.agreement.version === agreementVersion &&
     evidence.agreement.hash === contractHash && evidence.agreement.version === agreementVersion);
-  const required = new Map([["$scope", "scope"], ["$provenance", "provenance"], ["findings", "semantic"]]);
+  const required = new Map([["$scope", "scope"], ["$provenance", "provenance"], [checkId, "semantic"]]);
   for (const check of review.checks) {
     verify(check.status === "passed" && check.attemptId === attemptId && required.get(check.checkId) === check.kind &&
       required.delete(check.checkId) && check.actor === (check.kind === "semantic" ? "independent_reviewer" : "program"));
@@ -192,15 +193,21 @@ function inspect(store: TaskStore, runs: string, expected: Expected) {
     if (check.kind === "provenance") verify(check.fileHashes.evidence === evidence.evidenceDigest);
   }
   verify(required.size === 0);
-  verifyProofs(store, workspace, review);
+  verifyProofs(store, workspace, review, checkId);
   store.workspaceProtection.assertAcceptance(taskId, attemptId);
   verify(store.get(taskId)?.revision === task.revision);
   const reportDigest = operationDigest({ taskId, attemptId, sessionId, contractHash, report });
   return { taskId, operationId, attemptId, reviewId, reportDigest, report, scopeDigest: full.inventoryDigest };
 }
 
+// Keep the two contracts disjoint. No caller-supplied check name can make a
+// research report count as the opposite executor's verdict on a patch.
+export function verifyResearchReport(store: TaskStore, runs: string, expected: Expected) {
+  return inspect(store, runs, expected, "research");
+}
+
 export function verifyCrossReviewReport(store: TaskStore, runs: string, expected: Expected) {
-  try { return inspect(store, runs, expected); }
+  try { return inspect(store, runs, expected, "findings"); }
   catch (error) {
     if (error instanceof AdmissionError && error.code === "CROSS_REVIEW_NOT_READY") throw error;
     throw new AdmissionError("CROSS_REVIEW_STALE", "审查报告、任务约定或独立验收依据无法核实，请重新核对。");
