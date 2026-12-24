@@ -7,6 +7,7 @@ import { CrossReviewDecisions } from "./cross-review-decisions.js";
 import { CrossReviewDispatch } from "./cross-review-dispatch.js";
 import { CrossReviewDrafts } from "./cross-review-drafts.js";
 import { CrossReviewInputs } from "./cross-review-inputs.js";
+import { CrossReviewRepair } from "./cross-review-repair.js";
 import { assertDesktopDispatchDatabase } from "./desktop-dispatch-runtime.js";
 import { loadDotEnv } from "./env.js";
 import { runsDirectory } from "./run-journal.js";
@@ -80,7 +81,8 @@ function existingConfig() {
 }
 
 async function record() {
-  if (process.argv.length !== 2) return invalid();
+  const saveRepairInput = process.argv.length === 3 && process.argv[2] === "--save-repair-input";
+  if (process.argv.length !== 2 && !saveRepairInput) return invalid();
   const request = await readRequest();
   const config = existingConfig();
   const store = new TaskStore(config.dbFile);
@@ -91,8 +93,17 @@ async function record() {
     const inputs = new CrossReviewInputs(store, runs);
     const drafts = new CrossReviewDrafts(inputs, store, service, async () => { throw new Error("Catalog disabled"); });
     const dispatch = new CrossReviewDispatch(store, service, inputs, drafts, runs);
-    const { inputId, requestId, decisionDigest, adoptionAuthorized } =
-      new CrossReviewDecisions(store, inputs, dispatch).recordFromLocalCoordinator(request);
+    const decisions = new CrossReviewDecisions(store, inputs, dispatch);
+    if (saveRepairInput) {
+      const { CrossReviewExport } = await import("./cross-review-export.js");
+      const repair = new CrossReviewRepair(store, inputs, decisions);
+      const { exportId, receiptDigest, adoptionAuthorized, discardAuthorized, dispatchAuthorized } =
+        await new CrossReviewExport(store, inputs, repair).saveFromLocalCoordinator(request);
+      if (adoptionAuthorized !== false || discardAuthorized !== false || dispatchAuthorized !== false ||
+          typeof exportId !== "string" || !exportId || typeof receiptDigest !== "string" || !receiptDigest) return invalid();
+      return { ok: true, exportId, receiptDigest, adoptionAuthorized, discardAuthorized, dispatchAuthorized };
+    }
+    const { inputId, requestId, decisionDigest, adoptionAuthorized } = decisions.recordFromLocalCoordinator(request);
     if (adoptionAuthorized !== false) return invalid();
     return { ok: true, inputId, requestId, decisionDigest, adoptionAuthorized };
   } finally { store.close(); }
