@@ -31,7 +31,8 @@ internal static class DesktopControlPolicy
             or "productivity_catalog" or "productivity_template_detail" or "productivity_template_save" or "productivity_template_check" or "productivity_template_archive_check" or "productivity_template_archive" or "productivity_template_instantiate" or "productivity_notifications" or "productivity_notification_config" or "productivity_export_preview" or "productivity_export_check" or "productivity_export_save"
             or "recommend" or "worktree" or "isolate" or "productivity_template_load" or "catalog_refresh" or "preflight"
             or "rework_permission_preview" or "rework_permission" or "memory_list" or "memory_preview" or "memory"
-            or "stages_preview" or "stages_save"))
+            or "stages_preview" or "stages_save"
+            or "workflow_catalog" or "workflow_detail" or "workflow_check" or "workflow_save" or "workflow_preview"))
             throw new ArgumentException("Unsupported desktop action.");
         var parameters = root.GetProperty("parameters");
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Object parameters are required.");
@@ -42,6 +43,7 @@ internal static class DesktopControlPolicy
         if (action == "stages_save" && !IsDraftReference(parameters))
             throw new ArgumentException("A stage plan request and digest are required.");
         if (action == "stages_preview") ValidateStagePlan(parameters);
+        if (action.StartsWith("workflow_", StringComparison.Ordinal)) ValidateWorkflow(action, parameters);
         if (action == "preflight")
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -236,21 +238,57 @@ internal static class DesktopControlPolicy
             || !revision.TryGetInt64(out var value) || value is < 1 or > 9_007_199_254_740_991))
             throw new ArgumentException("Expected a positive revision or null for a new plan.");
 
-        // Keep field-specific validation in the gateway. Duplicate JSON keys
-        // would be lost when the gateway decodes them, so reject those here.
-        static void CheckKeys(JsonElement item)
-        {
-            if (item.ValueKind == JsonValueKind.Array)
-                foreach (var child in item.EnumerateArray()) CheckKeys(child);
-            if (item.ValueKind != JsonValueKind.Object) return;
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in item.EnumerateObject())
-            {
-                if (!names.Add(property.Name)) throw new ArgumentException("Duplicate stage field.");
-                CheckKeys(property.Value);
-            }
-        }
         CheckKeys(fields.GetProperty("stages"));
+    }
+
+    // The gateway validates the individual fields. A duplicate JSON key
+    // would be lost before that validation, so reject it at any depth here.
+    private static void CheckKeys(JsonElement item)
+    {
+        if (item.ValueKind == JsonValueKind.Array)
+            foreach (var child in item.EnumerateArray()) CheckKeys(child);
+        if (item.ValueKind != JsonValueKind.Object) return;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in item.EnumerateObject())
+        {
+            if (!names.Add(property.Name)) throw new ArgumentException("Duplicate plan or workflow field.");
+            CheckKeys(property.Value);
+        }
+    }
+
+    private static void ValidateWorkflow(string action, JsonElement fields)
+    {
+        static bool Id(JsonElement id) => id.ValueKind == JsonValueKind.String
+            && id.GetString() is { Length: >= 4 and <= 63 } text && text.StartsWith("wf-", StringComparison.Ordinal)
+            && text.Skip(3).All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+        static bool Version(JsonElement version) => version.ValueKind == JsonValueKind.Number
+            && version.TryGetInt64(out var value) && value is >= 1 and <= 9_007_199_254_740_991;
+        if (action == "workflow_catalog" && HasExactFields(fields)) return;
+        if (action == "workflow_detail" && HasExactFields(fields, "id", "version")
+            && Id(fields.GetProperty("id")) && Version(fields.GetProperty("version"))) return;
+        if (action == "workflow_preview" && HasExactFields(fields, "id", "version", "digest", "workspace", "parameters")
+            && Id(fields.GetProperty("id")) && Version(fields.GetProperty("version"))
+            && fields.GetProperty("digest").ValueKind == JsonValueKind.String && IsFingerprint(fields.GetProperty("digest").GetString())
+            && IsWorkspacePath(fields.GetProperty("workspace")))
+        {
+            var values = fields.GetProperty("parameters");
+            if (values.ValueKind != JsonValueKind.Object || values.EnumerateObject().Any(p => p.Value.ValueKind != JsonValueKind.String))
+                throw new ArgumentException("Workflow parameters must be text.");
+            CheckKeys(values);
+            return;
+        }
+        if (action is "workflow_check" or "workflow_save"
+            && HasExactFields(fields, "id", "expectedVersion", "definition", "rollbackVersion")
+            && fields.GetProperty("definition").ValueKind == JsonValueKind.Object)
+        {
+            var id = fields.GetProperty("id");
+            var expected = fields.GetProperty("expectedVersion");
+            var rollback = fields.GetProperty("rollbackVersion");
+            CheckKeys(fields.GetProperty("definition"));
+            if (id.ValueKind == JsonValueKind.Null && expected.ValueKind == JsonValueKind.Null && rollback.ValueKind == JsonValueKind.Null) return;
+            if (Id(id) && Version(expected) && (rollback.ValueKind == JsonValueKind.Null || Version(rollback))) return;
+        }
+        throw new ArgumentException("A precise workflow revision and the original parameters are required.");
     }
 
     internal static bool IsMemoryAction(JsonElement value)

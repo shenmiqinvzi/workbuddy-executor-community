@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError } from "./collaboration.js";
 import { operationDigest } from "./operation-admission.js";
+import { WorkflowVersions, type WorkflowOrigin } from "./workflow-versions.js";
 import { appendHandoff, handoffSnapshot, readHandoffs, type HandoffRecord } from "./stage-handoff-store.js";
 import { validateStagePlan, type StagePlanInput, type StageIssue, type Stage } from "./stage-plan-validation.js";
 
@@ -14,6 +15,7 @@ export type StagePlan = Omit<StagePlanInput, "expectedRevision"> & {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  workflowOrigin?: WorkflowOrigin;
   bindings: Array<{stageId: string; draftId: string; taskId: string | null}>;
 };
 type Problem = { ok: false; issues: StageIssue[] };
@@ -118,6 +120,7 @@ function identities(input: StagePlanInput, projectId: string, current: StagePlan
 
 export class StagePlans {
   readonly file: string;
+  readonly workflows = new WorkflowVersions((write,run)=>this.use(write,run));
   constructor(dbFile: string, readonly maxAttempts: number, private readonly clock: () => number = Date.now) {
     this.file = stagePlanFile(dbFile);
   }
@@ -150,21 +153,23 @@ export class StagePlans {
         (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))) return null;
     return this.use(false, db => lookup(db,id,revision));
   }
-  private next(input: StagePlanInput, projectId: string, current: StagePlan | null): PlanResult {
+  private next(input: StagePlanInput, projectId: string, current: StagePlan | null, origin?:WorkflowOrigin): PlanResult {
     const {expectedRevision,...terms} = input;
     if ((current?.revision ?? null) !== expectedRevision) return stale();
     if (current && current.projectId !== projectId)
       return issue("STAGE_PROJECT_CHANGED", "workspace", "原项目目录身份已变化，请重新选择项目。");
     const now = new Date(this.clock()).toISOString();
+    const source = current ? current.workflowOrigin && {...current.workflowOrigin,edited:true as const} : origin;
     return {ok:true, plan:{...structuredClone(terms),schemaVersion:"stage-plan/1", projectId,
+      ...(source ? {workflowOrigin:structuredClone(source)} : {}),
       revision:(expectedRevision ?? 0)+1, createdAt:current?.createdAt ?? now, updatedAt:now,
       bindings: identities(input,projectId,current)}};
   }
-  preview(value: unknown): PlanResult {
+  preview(value: unknown, origin?:WorkflowOrigin): PlanResult {
     const v = validateStagePlan(value, this.maxAttempts);
     if (!v.ok) return v;
     if (!safeLocation(this.file,v.input.workspace)) return badLocation();
-    return this.next(v.input,v.projectId,this.get(v.input.id));
+    return this.next(v.input,v.projectId,this.get(v.input.id),origin);
   }
   save(value: unknown, reviewed?: StagePlan): PlanResult {
     const initial = validateStagePlan(value,this.maxAttempts);
@@ -178,7 +183,7 @@ export class StagePlans {
       if (!v.ok) return v;
       if (initial.projectId !== v.projectId || (reviewed && v.projectId !== reviewed.projectId))
         return issue("STAGE_PROJECT_CHANGED","workspace","预览后目录身份已变化，请重新选择。");
-      const result = this.next(v.input,v.projectId,lookup(db,v.input.id));
+      const result = this.next(v.input,v.projectId,lookup(db,v.input.id),reviewed?.workflowOrigin);
       if (!result.ok) return result;
       const {plan} = result;
       if (reviewed && operationDigest({...plan,updatedAt:reviewed.updatedAt,createdAt:reviewed.createdAt}) !== operationDigest(reviewed))
@@ -222,10 +227,19 @@ export class StagePlans {
     if (stage.dependencies.length)
       return issue("STAGE_WAITING","dependencies","前置阶段的交接依据尚未核对。",stage.id);
     return {ok:true as const,draft:{planId:id,revision,stageId,draftId:binding.draftId,
+      ...workflowTask(plan,stageId),
       workspace:plan.workspace,projectId:plan.projectId,title:stage.role,objective:stage.objective,scope:stage.scope,
       requiredChecks:stage.requiredChecks,timeoutSeconds:stage.timeoutSeconds,maxAttempts:stage.maxAttempts,
       deliverables:stage.deliverables,deliveryConditions:stage.deliveryConditions}};
   }
+}
+// A manually amended plan keeps provenance but its edited terms need new task identities.
+export function workflowTask(plan:StagePlan,stageId:string) {
+  const origin = plan.workflowOrigin;
+  if (!origin || origin.edited) return {};
+  const task = origin.tasks.find(t=>t.stageId===stageId);
+  if (!task?.taskId) return unavailable();
+  return {taskId:task.taskId};
 }
 export function editStagePlan({id,title,objective,workspace,revision,stages}:StagePlan): StagePlanInput {
   return {id,title,objective,workspace,expectedRevision:revision,stages:structuredClone(stages)};

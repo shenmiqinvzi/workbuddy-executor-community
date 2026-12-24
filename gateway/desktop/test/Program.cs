@@ -604,6 +604,7 @@ try
     await ReworkPermissionTests.RunAsync(controller, Check);
     await MemoryTests.RunAsync(controller, Check);
     await StagePlanTests.RunAsync(controller, Check);
+    await WorkflowTests.RunAsync(controller, Check);
 }
 finally
 {

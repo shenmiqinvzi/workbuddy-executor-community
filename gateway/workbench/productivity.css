@@ -23,3 +23,34 @@
 .productivity-config dd { margin: 0; overflow-wrap: anywhere; }
 .productivity-detail { display: grid; gap: 8px; }
 .productivity-detail:empty { display: none; }
+
+/* The workflow definition, its parameter values and the resulting plan
+   occupy separate blocks. Long paths and digests must stay in the panel. */
+#workflows {min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+#workflows .productivity-detail,#workflows .workflow-editor,#workflow-plan {display:grid;min-width:0;gap:12px}
+#workflows .productivity-detail:empty,#workflow-plan:empty,#workflow-status:empty {display:none}
+#workflows .workflow-editor {border:0;padding:0;margin:0}
+#workflows .workflow-editor legend {padding:0 0 8px;font-weight:600}
+#workflows p,#workflows h3 {margin:0}
+#workflows .productivity-button {min-height:40px;padding:8px 14px}
+#workflows .workflow-primary {background:var(--accent);color:var(--surface);border-color:var(--accent)}
+#workflows .workflow-field {display:grid;min-width:0;max-width:100%;gap:5px;color:var(--muted)}
+#workflows .productivity-input {width:100%;min-width:0;max-width:100%;min-height:40px;color:var(--text);box-sizing:border-box}
+#workflows textarea {resize:vertical}
+#workflows .workflow-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;min-width:0}
+#workflows :is(input,select,textarea,summary,button):focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+#workflows details {min-width:0;border:1px solid var(--line);border-radius:8px;padding:0 12px}
+#workflows summary {padding:10px 0;cursor:pointer}
+#workflows summary .productivity-meta {display:inline-block;margin-left:10px}
+#workflows details[open] > :not(summary) {margin:0 0 10px}
+#workflows .workflow-stages {display:grid;gap:6px;margin:0;padding-left:24px}
+#workflows .workflow-checks {list-style:none;padding:0;display:grid;gap:8px;margin:8px 0}
+#workflows pre,#workflow-json {font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#workflows pre {margin:4px 0 0;min-width:0;background:var(--raised);border-radius:6px;padding:7px 10px}
+#workflow-plan {padding-top:14px;border-top:1px solid var(--line)}
+#workflow-adjustments:not(:empty) {padding:10px 12px;background:var(--raised);border-left:3px solid var(--accent)}
+@media (max-width:640px) {
+  #workflows :is(.productivity-button,.productivity-input) {min-height:44px}
+  #workflows .productivity-toolbar > .workflow-field {width:100%}
+  #workflows .workflow-stages {padding-left:18px}
+}

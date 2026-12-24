@@ -33,9 +33,9 @@ internal static class DesktopStageConfirmation
             if (!current()) throw new DesktopCommandError("CONTROL_NOT_ENABLED", "当前连接不能预览或保存阶段计划，请核对桌面设置。");
         }
         CheckConnection();
-        if (request.Action == "stages_preview")
+        if (request.Action is "stages_preview" or "workflow_preview")
         {
-            var preview = await call("stages_preview", request.Parameters);
+            var preview = await call(request.Action, request.Parameters);
             CheckConnection();
             return PublicResult(preview, true);
         }

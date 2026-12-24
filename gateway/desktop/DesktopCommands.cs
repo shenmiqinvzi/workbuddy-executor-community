@@ -21,12 +21,13 @@ internal sealed class DesktopCommandChannel : IDisposable
     public static ProcessStartInfo StartInfo(string node, string directory) => new(node) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
     public DesktopCommandChannel(Process host) { this.host = host; _ = ReadAsync(); }
     // This is a UTF-8 JSON line to the private child process, never HTML.
-    // Escaping every Chinese character doubles the size of a long stage plan.
+    // Escaping every Chinese character doubles the size of a long stage plan or workflow.
     private static readonly JsonSerializerOptions stageJson = new()
         { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     internal static string CommandLine(string id, string method, JsonElement parameters)
     {
-        var line = JsonSerializer.Serialize(new { id, method, parameters }, method == "stages_preview" ? stageJson : null);
+        var line = JsonSerializer.Serialize(new { id, method, parameters },
+            method is "stages_preview" or "workflow_check" or "workflow_save" or "workflow_preview" ? stageJson : null);
         if (Encoding.UTF8.GetByteCount(line) > 70000) throw new ArgumentException("Command too large.");
         return line;
     }

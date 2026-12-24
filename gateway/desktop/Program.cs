@@ -377,7 +377,23 @@ internal sealed class WorkbenchWindow : Form
                     }
                     finally { confirming = false; }
                 }
-                else if (request.Action is "stages_preview" or "stages_save")
+                else if (request.Action is "workflow_catalog" or "workflow_detail" or "workflow_check" or "workflow_save")
+                {
+                    if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
+                    if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))
+                        throw new DesktopCommandError("UNTRUSTED_PAGE", "此页面不能查看或保存工作流。");
+                    var channel = commands;
+                    bool Current() => !closing && ready && commands == channel && origin is not null
+                        && DesktopControlPolicy.IsTrustedPage(origin, web.CoreWebView2.Source);
+                    if (request.Action == "workflow_save") confirming = true;
+                    try
+                    {
+                        result = await DesktopWorkflowConfirmation.RunAsync(request, channel.CallAsync, Current, this, confirmations,
+                            text => DesktopWorkflowConfirmation.Show(this, text));
+                    }
+                    finally { if (request.Action == "workflow_save") confirming = false; }
+                }
+                else if (request.Action is "stages_preview" or "stages_save" or "workflow_preview")
                 {
                     if (confirming) throw new DesktopCommandError("CONFIRMATION_BUSY", "请先完成当前确认窗口。");
                     if (e.Request.Headers.Contains("Origin") && e.Request.Headers.GetHeader("Origin") != origin.GetLeftPart(UriPartial.Authority))

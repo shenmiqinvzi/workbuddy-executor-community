@@ -4,4 +4,5 @@
   <ItemGroup><Compile Include="../DesktopProductivityConfirmation.cs" Link="DesktopProductivityConfirmation.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../DesktopMemoryConfirmation.cs" Link="DesktopMemoryConfirmation.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../DesktopStageConfirmation.cs" Link="DesktopStageConfirmation.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../DesktopWorkflowConfirmation.cs" Link="DesktopWorkflowConfirmation.cs" /></ItemGroup>
 </Project>

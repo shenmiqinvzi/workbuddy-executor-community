@@ -190,13 +190,13 @@
     },
     {
       "path": "desktop/DesktopCommands.cs",
-      "sha256": "55b03c6cda944b975c2bea27e30af0b850c4abbeec66b9579640f8b84469ba17",
-      "bytes": 35863
+      "sha256": "3cf58f526ecadf1a2fb2646157af0302045b0d972879eee692888a35624d3d47",
+      "bytes": 35948
     },
     {
       "path": "desktop/DesktopControlPolicy.cs",
-      "sha256": "3d35fef5b8cb79dc4319007eb0032332e09ad2b23121a71466ee818344db2005",
-      "bytes": 26057
+      "sha256": "eaa4f7e8564a8af84bee8be7c8abbc829cc4fc50df71d0fbb78278a9b4f5e4f4",
+      "bytes": 28735
     },
     {
       "path": "desktop/DesktopMemoryConfirmation.cs",
@@ -215,8 +215,13 @@
     },
     {
       "path": "desktop/DesktopStageConfirmation.cs",
-      "sha256": "ff64025f2b224af22672ab5b3b38f99dbfedc648d357efc1539429ebe8335eea",
-      "bytes": 4695
+      "sha256": "936e9da312a4d46ab7516e30a77b29838fd2faa10136c44614f6adf67f1d1247",
+      "bytes": 4715
+    },
+    {
+      "path": "desktop/DesktopWorkflowConfirmation.cs",
+      "sha256": "bb7bd5ea964190cb61e6c2e5c3a6e4c051c0691b07ffa533848c86ce7934893c",
+      "bytes": 5929
     },
     {
       "path": "desktop/GatewayDependencies.cs",
@@ -225,8 +230,8 @@
     },
     {
       "path": "desktop/Program.cs",
-      "sha256": "9028f40e3cbb50803bb07234eddf1276b84b8a04bbf14a7cbac201fb343015f9",
-      "bytes": 45414
+      "sha256": "5a7fa61bd68eaebbf76485b263dbf41a62a9009e73941bbe3889c8216f504a82",
+      "bytes": 46697
     },
     {
       "path": "desktop/StartupProgress.cs",
@@ -260,13 +265,13 @@
     },
     {
       "path": "desktop/test/PolicyTests.csproj",
-      "sha256": "de8847db5059879a52fc4728c726dc4864e254210f86c1683c54241ef699c3af",
-      "bytes": 1088
+      "sha256": "fdb612f8af023289cb0b86e161cc990fe6c8160abf77de7567947d31d4be2bcc",
+      "bytes": 1207
     },
     {
       "path": "desktop/test/Program.cs",
-      "sha256": "3164c3985510a3a74800825feff2923479292b2092fe9bec58ee58d57e070925",
-      "bytes": 60927
+      "sha256": "5aa7ab68f1fca466ba4047256c66403a49d90107d374c1570789e6b9ff3d8c47",
+      "bytes": 60981
     },
     {
       "path": "desktop/test/ReworkPermissionTests.cs",
@@ -277,6 +282,11 @@
       "path": "desktop/test/StagePlanTests.cs",
       "sha256": "2ee9cde2c06347c00f82925b8a3401cbfe96011572978452956c41411e5666b5",
       "bytes": 10570
+    },
+    {
+      "path": "desktop/test/WorkflowTests.cs",
+      "sha256": "0e51971871f9d72be760c87c9d24d33db36706ec1b0371b83d512f74854d53bd",
+      "bytes": 10825
     },
     {
       "path": "desktop/workbench.ico",
@@ -535,8 +545,8 @@
     },
     {
       "path": "scripts/package.mjs",
-      "sha256": "4963b1ac41756f7efc76897b47ba04f71a0b071680eb9b3216e5b7ee094983e0",
-      "bytes": 23166
+      "sha256": "5c7f3d334da5854325c55a2b9f601762f3497e2c21f3b16a7fd046094dcd625a",
+      "bytes": 23363
     },
     {
       "path": "scripts/plan.mjs",
@@ -610,8 +620,8 @@
     },
     {
       "path": "scripts/workbench-desktop-commands.mjs",
-      "sha256": "dde1af62189124a026f93fde16de681a4e7fa458b31bf29a35a1ca2bbb5cc511",
-      "bytes": 13726
+      "sha256": "bef13b6cd0b3144b17c394080bf328facb54b379c3a67334d5dbcabc4a57080c",
+      "bytes": 13986
     },
     {
       "path": "scripts/workbench-desktop-host.mjs",
@@ -675,8 +685,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "0856157c1ac4b06d7567391a0f36a9326093f6d97c10d3d8867fa6a1542b87c5",
-      "bytes": 55501
+      "sha256": "0e2151d759295b44ed51fed16cd01c6fb28fea3f0e4e2ba5b4e3215a94447f3b",
+      "bytes": 56896
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -945,8 +955,8 @@
     },
     {
       "path": "src/desktop-dispatch-runtime.ts",
-      "sha256": "b1a60af82f737f6eb94061fe7e20a426f97703e4d2a935990b0bb1dcaf757d6f",
-      "bytes": 19743
+      "sha256": "3cce07090e5b7be882f7ebca228c6708c596bdf242bb1ba00e6dc3fc9bc6c8ac",
+      "bytes": 19771
     },
     {
       "path": "src/desktop-dispatch.ts",
@@ -995,8 +1005,8 @@
     },
     {
       "path": "src/desktop-stage-plans.ts",
-      "sha256": "d1cea479966c45786b9a2491dc0d538a686d4aa6f4b3212053249396c67124a3",
-      "bytes": 4052
+      "sha256": "f8d8e02ca87794fc4126d64e707f8531e93d8185e2eec32010d73ed3a796b5eb",
+      "bytes": 6289
     },
     {
       "path": "src/desktop-template.ts",
@@ -1455,8 +1465,8 @@
     },
     {
       "path": "src/stage-handoffs.ts",
-      "sha256": "0d6b001efcd3b2af325aa2778508b1f271f25bc76bb1bc82c5db36490ce51c34",
-      "bytes": 16221
+      "sha256": "980bd3c7cfa06532d0542fcfc84b36ea43a4bec685f875bc6c15ad709df84a14",
+      "bytes": 16595
     },
     {
       "path": "src/stage-manual-admission.ts",
@@ -1470,8 +1480,8 @@
     },
     {
       "path": "src/stage-plans.ts",
-      "sha256": "ef7cab50b3b57856879cbcab2ed6c2b90aba74cba769b6bcbdf5c0e554f3afe7",
-      "bytes": 12623
+      "sha256": "943f967e172bacbf2b4ff1b22e7d8e088137aa78fc1fbbdcc7c1760fe2fc2bd0",
+      "bytes": 13483
     },
     {
       "path": "src/stage-queue-control.ts",
@@ -1637,6 +1647,21 @@
       "path": "src/worker-result.ts",
       "sha256": "a1c7319f6afb917866abbe7919a0b1aa65a348ac514655a5830d63263557b195",
       "bytes": 7446
+    },
+    {
+      "path": "src/workflow-definition.ts",
+      "sha256": "5fcb0004bb89b646c4a1f32ba4f0db4c3398c05f92daa1af49326bd53a3018cb",
+      "bytes": 20887
+    },
+    {
+      "path": "src/workflow-examples.ts",
+      "sha256": "fcfea9d9f1651e3c98c3f0c936cd81a90491e8d36aaaaab870c9c1b7cbf50112",
+      "bytes": 3939
+    },
+    {
+      "path": "src/workflow-versions.ts",
+      "sha256": "8749cb84f82e0f1336a76b8a56f189b81e57329c2a5cc98669491989feffacb3",
+      "bytes": 7702
     },
     {
       "path": "src/workspace-manager.ts",
@@ -2325,8 +2350,8 @@
     },
     {
       "path": "test/package.test.ts",
-      "sha256": "7132e55177bc1b152bed76fcd3bbf0d9501f6c9fa76f15c4e3aa0695a7adaa07",
-      "bytes": 28293
+      "sha256": "71c596055cb979c2e452319c861af58b341ecf15186e4cbe8b0de77030564b66",
+      "bytes": 28768
     },
     {
       "path": "test/path-contains.test.ts",
@@ -2924,6 +2949,21 @@
       "bytes": 3375
     },
     {
+      "path": "test/workflow-definition.test.ts",
+      "sha256": "495c13412e96e96e4bab221ca85db02567c20f969b97c095b7542f69ad7aab68",
+      "bytes": 12692
+    },
+    {
+      "path": "test/workflow-handoff.test.ts",
+      "sha256": "dcfaa75cd6cfa50db39aab958bc172b6dd4dc6c13a9c4feabb14cb7615a98ff5",
+      "bytes": 8995
+    },
+    {
+      "path": "test/workflow-versions.test.ts",
+      "sha256": "0cec221a88ca6fbf63c482c6d474c79d386574eb37bac3742679c0b060843384",
+      "bytes": 7684
+    },
+    {
       "path": "test/workspace-autostart.test.ts",
       "sha256": "d0819b7bf85e2343575c5f1c825c11476a0af4b7139f078f62c1036a06e73e5e",
       "bytes": 1683
@@ -3010,8 +3050,8 @@
     },
     {
       "path": "workbench/dispatch.mjs",
-      "sha256": "d13f418cc6c402b2713bb1eeec8937557f6362b9f7d916b160f0ca9d4b532910",
-      "bytes": 91514
+      "sha256": "ccae6ae75a2034ea50d53b2bfe2a6da839ca17329b5b71044c3eeeb3838ac0f8",
+      "bytes": 91531
     },
     {
       "path": "workbench/draft-templates.mjs",
@@ -3075,13 +3115,13 @@
     },
     {
       "path": "workbench/productivity.css",
-      "sha256": "a3f56668a38512a951bc53890e08a8e0aa9c7a4fea1429a9f7931e516ee50fb0",
-      "bytes": 2500
+      "sha256": "ae0fb8edf6fb259c0df0dcc0554ceaff5c81dddb70c3821db8ad1e7df9936ee7",
+      "bytes": 4856
     },
     {
       "path": "workbench/productivity.mjs",
-      "sha256": "baad07e6a8d5a2e3c9597fc540365320602e32c8a768a5caf01f19f80ca2ca3a",
-      "bytes": 26335
+      "sha256": "fd231940fe10c3d77f9bb45f081851ab17bce4a9776c37c3c3a177766a164e49",
+      "bytes": 49466
     },
     {
       "path": "workbench/resources-model.mjs",
@@ -3322,6 +3362,11 @@
       "path": "workbench/test/workbench-layout-probe.mjs",
       "sha256": "534f9c0b50e8e927cbc41b1d5c2c7345c5dfe2bb3a64f681f6dc5587f4b88644",
       "bytes": 13492
+    },
+    {
+      "path": "workbench/test/workflow-view.test.mjs",
+      "sha256": "dad02ab5a4d33a38ac9551d728ddd31e17db589fc85faededff3544257739fe0",
+      "bytes": 12192
     },
     {
       "path": "workbench/test/worktrees.test.mjs",

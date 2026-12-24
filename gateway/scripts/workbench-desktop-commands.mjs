@@ -40,6 +40,8 @@ export function desktopCommandHandler(session, controls = null, recovery = null,
         if (method === 'memory_preview' && session?.memory) return session.memory.preview(parameters);
         if (method === 'memory_review' && session?.memory) return session.memory.review(parameters);
         if (method === 'memory_commit' && session?.memory) return session.memory.commit(parameters);
+        if (productivity && session?.stagePlans && ['workflow_catalog','workflow_detail','workflow_check','workflow_save','workflow_preview'].includes(method))
+            return session.stagePlans.workflow(method, parameters, productivity.sources.templates);
         if (method === 'stages_preview' && session?.stagePlans) return session.stagePlans.preview(parameters);
         if (method === 'stages_review' && session?.stagePlans) return session.stagePlans.review(parameters);
         if (method === 'stages_commit' && session?.stagePlans) return session.stagePlans.commit(parameters);

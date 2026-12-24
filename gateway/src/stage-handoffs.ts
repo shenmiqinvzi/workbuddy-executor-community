@@ -4,7 +4,7 @@ import { comparisonMember } from "./comparison-groups.js";
 import { mapIsolatedChecks } from "./desktop-isolation-checks.js";
 import { safeMemoryRelative, safeMemoryText } from "./memory-export.js";
 import { operationDigest } from "./operation-admission.js";
-import { editStagePlan, type StagePlan, type StagePlans } from "./stage-plans.js";
+import { editStagePlan, workflowTask, type StagePlan, type StagePlans } from "./stage-plans.js";
 import { validateStagePlan, type Stage } from "./stage-plan-validation.js";
 import { handoffSnapshot, type HandoffRecord, type Requirement } from "./stage-handoff-store.js";
 import { verifyStageSource, type StageSource } from "./stage-evidence.js";
@@ -162,6 +162,8 @@ export class StageHandoffs {
   record(input:HandoffInput) {
     try {
       const {plan,records,stage,draftId,inputDigest} = this.current(input);
+      const assigned = workflowTask(plan,stage.id);
+      if (assigned.taskId && assigned.taskId!==input.taskId) return stale();
       const prior = records.find(r => r.stageId === input.stageId);
       if (input.draftId !== draftId || input.inputDigest !== inputDigest ||
           (prior ? operationDigest(prior) : null) !== input.previousId) return stale();
@@ -179,6 +181,8 @@ export class StageHandoffs {
     try {
       const {plan,stage,draftId,inputDigest,files,handoffs,records} = this.current(request);
       const {isolationId} = request;
+      const assigned = workflowTask(plan,stage.id);
+      if (assigned.taskId && isolationId && isolationId!==assigned.taskId) return stale();
       if (!isolationId && needsIsolation(stage))
         return refuse("STAGE_BASELINE_PENDING","后续写入阶段需要核对隔离基线，请指定已准备的隔离目录。");
       const target = this.readers.target({workspace:plan.workspace,projectId:plan.projectId,isolationId,files,activeSendId});
@@ -189,6 +193,7 @@ export class StageHandoffs {
       if (operationDigest(this.plans.get(plan.id)) !== operationDigest(plan) ||
           operationDigest(this.plans.records(plan)) !== operationDigest(records)) return stale();
       return {ok:true as const,reference,handoffs,draft:{planId:plan.id,revision:plan.revision,stageId:stage.id,draftId,
+        ...assigned,
         workspace:target.workspace,projectId:target.identity,title:stage.role,objective:stage.objective,scope:stage.scope,
         requiredChecks,timeoutSeconds:stage.timeoutSeconds,maxAttempts:stage.maxAttempts,
         deliverables:stage.deliverables,deliveryConditions:stage.deliveryConditions}};
@@ -203,6 +208,7 @@ export class StageHandoffs {
     const {draft} = latest;
     const actual = validateSupportedTaskContract(input.contract);
     if (!actual.ok || actual.contract.workspaceId !== draft.projectId || !input.workspace || path.resolve(input.workspace) !== draft.workspace ||
+        (draft.taskId && draft.taskId!==actual.contract.taskId) ||
         (input.taskId && input.taskId !== actual.contract.taskId) || input.objective !== draft.objective ||
         (reference.isolationId && actual.contract.taskId !== reference.isolationId)) return stale();
     const expected = validateSupportedTaskContract({...actual.contract,title:draft.title,objective:draft.objective,
