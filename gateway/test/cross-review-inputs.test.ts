@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { CrossReviewInputs } from "../src/cross-review-inputs.js";
+import { reviewFixture } from "./support/review-fixture.js";
+
+const stale = {code:"CROSS_REVIEW_STALE"};
+
+test("U10 review inputs are bound to the actual delivery, survive restart and reject replacement",async t=>{
+  const f=await reviewFixture(t,"dsh",{isolated:true,crossReview:true,semantic:true});
+  const initial=new CrossReviewInputs(f.store,f.runs);
+  const selection={taskId:"task",context:["README.md"]};
+  const inputId=randomUUID();
+  assert.throws(()=>initial.get(inputId),{code:"CROSS_REVIEW_UNKNOWN"});
+  assert.throws(()=>initial.preview(selection));
+  const changed=path.join(f.workspace,"src","change.js");
+  const marker="const cutoff = age => age > 48;\n";
+  await f.finish(true,undefined,()=>fs.writeFileSync(changed,marker));
+  assert.throws(()=>initial.preview(selection));
+  const {reviewId}=f.review();
+  f.service.acceptReview({...f.op(),reviewId});
+  const prompts=f.prompts();
+  const copies=()=>fs.readdirSync(path.dirname(f.config.dbFile)).filter(name=>name.startsWith("wb-review-"));
+  const expected=initial.preview(selection);
+  assert.deepEqual(expected.files.map(f=>f.path).sort(),["README.md","src/change.js"]);
+  assert.equal(expected.binding.attemptId,f.current().attemptId);
+  assert.equal(expected.binding.reviewId,f.current().evidence![0]);
+  assert.equal(JSON.stringify(expected).includes("const cutoff"),false);
+  const request={...selection,inputId,expectedDigest:expected.snapshotDigest};
+  assert.throws(()=>initial.prepare({...request,context:[]}),stale);
+  const enclosing=path.join(path.dirname(f.config.dbFile),".git");
+  fs.mkdirSync(enclosing);
+  try {
+    assert.throws(()=>initial.preview(selection),{code:"CROSS_REVIEW_DIRECTORY"});
+    assert.throws(()=>initial.prepare(request),{code:"CROSS_REVIEW_DIRECTORY"});
+  } finally { fs.rmdirSync(enclosing); }
+  assert.equal(f.store.database.prepare("SELECT 1 FROM sqlite_schema WHERE name='cross_review_inputs'").get(),undefined);
+  assert.deepEqual(copies(),[]);
+  const receipt=initial.prepare(request);
+  assert.equal(copies().length,1);
+  assert.equal(fs.readFileSync(path.join(receipt.directory,"files","src","change.js"),"utf8"),marker);
+  assert(!fs.existsSync(path.join(receipt.directory,".git")));
+  assert(!fs.existsSync(path.join(receipt.directory,"files","src","input.js")));
+  assert(fs.readFileSync(path.join(receipt.directory,"patch.diff"),"utf8").includes("const cutoff"));
+  const store=f.restart(),again=new CrossReviewInputs(store,f.runs);
+  assert.deepEqual(again.get(inputId),receipt);
+  assert.deepEqual(again.prepare(request),receipt);
+  assert.equal(copies().length,1);
+  assert.throws(()=>again.prepare({...request,context:[]}),stale);
+  assert.equal(store.worktrees.waitingCrossReview("task"),true);
+  assert.equal(f.prompts(),prompts);
+  const db=store.database;
+  assert(!JSON.stringify(db.prepare("SELECT * FROM cross_review_inputs").all()).includes("const cutoff"));
+  const interrupted=randomUUID();
+  db.prepare("INSERT INTO cross_review_inputs(input_id,state,request_digest) VALUES(?,'preparing',?)").run(interrupted,"a".repeat(64));
+  assert.throws(()=>again.get(interrupted),{code:"CROSS_REVIEW_INCOMPLETE"});
+  fs.writeFileSync(path.join(receipt.directory,".other"),"unlisted");
+  assert.throws(()=>again.get(inputId));
+  assert.throws(()=>again.prepare(request));
+  assert.equal(copies().length,1);
+  assert.equal(fs.readFileSync(changed,"utf8"),marker);
+  db.prepare("UPDATE cross_review_inputs SET body='{}' WHERE input_id=?").run(inputId);
+  assert.throws(()=>again.get(inputId),stale);
+});

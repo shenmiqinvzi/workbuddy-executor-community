@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "bcef74a181caad2a1ff771ac3b319765827f3add133a932366d7e435ca74554a",
-      "bytes": 46516
+      "sha256": "de788122f74252a9db530227a568b434975b2bc2fbf12dd2a22966d4bcaf1a83",
+      "bytes": 47784
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -797,6 +797,26 @@
       "path": "src/credit-balance.ts",
       "sha256": "c44aca96b58bfd0c1a04dcf816619aa469feb129ee5c240152694f869a8b9f13",
       "bytes": 13704
+    },
+    {
+      "path": "src/cross-review-directory.ts",
+      "sha256": "00450e72ef1c2e6fbf678a77284205312519d797be2337af8449089d5f5497bc",
+      "bytes": 8635
+    },
+    {
+      "path": "src/cross-review-files.ts",
+      "sha256": "ce1c008ca2f38ccb78fb53d4d9f6cc759ced0f77c04bbb4a2745e7a088e5c5d3",
+      "bytes": 6775
+    },
+    {
+      "path": "src/cross-review-inputs.ts",
+      "sha256": "f598b9cb7af6b198d03a053cefe7f07374ba6b6826d0636c1d929b44b50a6a85",
+      "bytes": 7171
+    },
+    {
+      "path": "src/cross-review-source.ts",
+      "sha256": "36c9472581334a40f4aa62089871d257fa6bc4a5fce905f1b556ea0d3daacd6c",
+      "bytes": 10294
     },
     {
       "path": "src/deepseek-client.ts",
@@ -1110,8 +1130,8 @@
     },
     {
       "path": "src/operation-admission.ts",
-      "sha256": "48720a6856d4a1389773bba5772eb45b8f9476bbd3ceac78c62363de727f1d48",
-      "bytes": 43889
+      "sha256": "94d066a5c6f0df8cd10dfe3c0df7ecc39fe749b8376bca238556cfb4b9289444",
+      "bytes": 44779
     },
     {
       "path": "src/operation-recovery.ts",
@@ -1325,8 +1345,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "c083ed93d26c32328a3fe89a3bdc03f0aa0e742d5c32eef6489f9a3cafd2c474",
-      "bytes": 35015
+      "sha256": "77ae6f5930d3fd9f99a6c5f6e7e3b472aef1c2333b103ea2d3dacd004698425f",
+      "bytes": 36464
     },
     {
       "path": "src/service-cli.ts",
@@ -1485,8 +1505,8 @@
     },
     {
       "path": "src/task-worktrees.ts",
-      "sha256": "b2aa55bc9983e2401889c5b902ca3f01e7ea0c8331ebf5524e3ee13f873939e8",
-      "bytes": 21193
+      "sha256": "16146a28b15b713edd05f3d91292b61e6ed8c82a06eb01bd0f791254fcf6a2df",
+      "bytes": 21150
     },
     {
       "path": "src/token-store.ts",
@@ -1709,9 +1729,29 @@
       "bytes": 13366
     },
     {
+      "path": "test/cross-review-directory.test.ts",
+      "sha256": "da00bd6ef8ef9833f75b23538a4ce73371feb741bdc66082546373297e8d36de",
+      "bytes": 8685
+    },
+    {
+      "path": "test/cross-review-files.test.ts",
+      "sha256": "1f70d8fe35e009932b3504e75dfd70bd13884b0aa643b74e342f545ee046ab33",
+      "bytes": 8625
+    },
+    {
       "path": "test/cross-review-gate.test.ts",
       "sha256": "c329819a08bfb93d6367b751c9734828c33fb4cadea6e15a37414be20d6f1806",
       "bytes": 9767
+    },
+    {
+      "path": "test/cross-review-inputs.test.ts",
+      "sha256": "4b7c19940baccde31c592082eb017b0b34983eaaffbccc6f750a6f5af7c27e5c",
+      "bytes": 3767
+    },
+    {
+      "path": "test/cross-review-source.test.ts",
+      "sha256": "ea076cfa390a61768ed2aa146b70480d9b6d5da7a907b80013a1045bac5411a6",
+      "bytes": 11427
     },
     {
       "path": "test/deepseek-client-discovery.test.ts",

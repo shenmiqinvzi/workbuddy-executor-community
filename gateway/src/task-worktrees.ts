@@ -207,7 +207,7 @@ export class TaskWorktrees {
   private closed(taskId: string, binding: TreeBinding) {
     const task = this.store.get(taskId);
     if ((task && (!task.workspace || !same(path.resolve(task.workspace), binding.workspace) || !this.store.operations.isClosed(task))) ||
-        (this.store.operations.unresolvedForTask(taskId) && !this.store.recoveries.closure(taskId)))
+        this.store.operations.pendingForWorktree(taskId))
       refuse("WORKTREE_ACTIVE", "Wait for verified stop, then accept or close the original task before deciding.");
     return task;
   }

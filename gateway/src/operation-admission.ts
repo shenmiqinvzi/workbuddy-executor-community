@@ -161,6 +161,20 @@ export class OperationAdmission {
   unresolvedForTask(taskId: string): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM task_operations WHERE task_id=? AND state IN ('reserved','effect_started','outcome_unknown')").get(taskId));
   }
+  // Worktree decisions also require a separately verified, closed task.
+  // Reconciliation retains the original operation verbatim. Only a matching
+  // receipt for that exact operation and attempt resolves its uncertainty.
+  pendingForWorktree(taskId: string): boolean {
+    if (!this.unresolvedForTask(taskId) || this.store.recoveries.closure(taskId)) return false;
+    return this.forTask(taskId).some(op => {
+      if (!["reserved", "effect_started", "outcome_unknown"].includes(op.state)) return false;
+      const receipt = this.store.recoveries.forOperation(op.operationId);
+      return !receipt || receipt.action !== "reconcile" || receipt.taskId !== taskId ||
+        !op.attemptId || receipt.attemptId !== op.attemptId ||
+        !["send", "rework", "queue"].includes(op.kind) ||
+        receipt.proof !== (op.executor === "dsh" ? "dsh_receipt" : "queue_receipt");
+    });
+  }
   listUnfinished(): OperationRecord[] {    return this.db.prepare("SELECT operation_id FROM task_operations WHERE state IN ('reserved','effect_started','outcome_unknown') ORDER BY rowid").all().map(row => this.get(String(row.operation_id))!).filter(op => !this.store.recoveries.forOperation(op.operationId) && !this.store.recoveries.closure(op.taskId));
   }
   forTask(taskId: string): OperationRecord[] { return this.db.prepare("SELECT operation_id FROM task_operations WHERE task_id=? ORDER BY rowid").all(taskId).map(row => this.get(String(row.operation_id))!); }

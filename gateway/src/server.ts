@@ -20,6 +20,7 @@ import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 import { StagePlans } from "./stage-plans.js";
 import { StageQueue } from "./stage-queue.js";
 import { manualStageAdmission } from "./stage-manual-admission.js";
+import { CrossReviewInputs } from "./cross-review-inputs.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -153,6 +154,17 @@ server.tool("workbuddy_preview_worktree", "Read the local file list, text diff a
 server.tool("workbuddy_finish_worktree", "Only after the user explicitly chooses this preview. Adopt applies an independently accepted patch without staging or committing. Discard removes the isolated checkout. Neither cancels an active task. Never auto-retry a pending decision.", {
   taskId, decision: z.enum(["adopt", "discard"]), previewId: z.string().regex(/^[0-9a-f]{64}$/),
 }, ({ taskId, decision, previewId }) => guard(async () => ({ ok: true, receipt: store.worktrees.finish(taskId, decision, previewId) })));
+
+const reviewInputs = new CrossReviewInputs(store,runsDirectory(config));
+const reviewSelection = {taskId,context:z.array(z.string().min(1).max(1024)).max(16)
+  .describe("Only explicitly allowed additional project-relative text files, excluding changed paths. Pass [] for no extras.")};
+const reviewInputId = z.string().uuid().describe("One stable version 4 UUID for this input. Reuse to check the original result.");
+server.tool("workbuddy_preview_review_input","List the proposed file and patch hashes for a closed, accepted quality-mode implementation. No directory creation, review or dispatch.",
+  reviewSelection,input => guard(async()=>({ok:true,preview:reviewInputs.preview(input)})));
+server.tool("workbuddy_prepare_review_input","After reviewing the exact preview and allowed context, copy these inputs to a new independent local directory. Supply the preview snapshotDigest as expectedDigest. Does not authorize a second executor or unlock adoption.",
+  {...reviewSelection,inputId:reviewInputId,expectedDigest:stageHash},input => guard(async()=>({ok:true,input:reviewInputs.prepare(input)})));
+server.tool("workbuddy_get_review_input","Verify the original acceptance, patch, source and review directory before use. Does not recopy, dispatch, or change adoption status.",
+  {inputId:reviewInputId},({inputId}) => guard(async()=>({ok:true,input:reviewInputs.get(inputId)})));
 
 const selectedCatalog = (preferred:string[]) => desktopModelCatalog(config,process.env,readOnlyCatalogReaders(),preferred);
 const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
