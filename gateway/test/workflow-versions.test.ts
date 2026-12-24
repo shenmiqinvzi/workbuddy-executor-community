@@ -11,7 +11,7 @@ import type { WorkflowDefinition } from "../src/workflow-definition.js";
 const empty = {get:()=>null};
 const create = (definition:WorkflowDefinition)=>({id:null,expectedVersion:null,rollbackVersion:null,definition});
 function fixture(t:TestContext) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"wf-")));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),"wf-")));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const targets = ["first","second"].map(key=>{
     const dir = path.join(root,key);
