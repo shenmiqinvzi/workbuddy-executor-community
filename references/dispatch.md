@@ -383,3 +383,9 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 - 两项任务均已停止并关闭时，用 `workbuddy_preview_comparison_choice({groupId,expectedDigest})` 查看双方最新差异和阻断原因。向用户说明原项目、共同基线、目标补丁和清理范围。用户可稍后决定，此时不写入。
 - 仅在用户明确确认本次预览后，原样提交 `groupId`、`groupDigest`、`choiceId`、`decisionVersion`，加上新的小写 UUIDv4 `requestId` 和明确的 `choice`，调用 `workbuddy_decide_comparison`。`A` 或 `B` 只能写回一份通过验收的补丁，`discard` 放弃两份。预览过期须重新核对确认。不得自动选优或组合补丁。
 - 连接中断时用 `workbuddy_get_comparison_choice({groupId})` 和双方的 `workbuddy_get_worktree` 查原回执。`pending`、`resolving`、不一致或结果不明时保留目录及任务库，核对写回前后证据，禁止重试写回、改选或清理。成功后保留未选目录，如需移除须重新预览并另行确认放弃。已写回但清理失败时仅重试原回执的清理。
+
+## 页面场景截图
+
+- 统一网关可将已有的 TAP 或 JUnit 场景断言与本机 PNG 截图关联。沿用独立检查的五字段 CommandSpec，派工前先在副本建立基线，本轮再执行同一命令并由审查方核对。只运行已核准的检查。不要让执行器替代独立采集，也不要把执行器截图直接作为验收凭据。
+- 支持导出的测试脚本只在子进程已提供 `WORKBUDDY_SCENARIO_DIR` 时向该目录写入每个场景的 PNG 和一份 `scenarios.json`。清单为 `version: 1`，`scenarios` 每项含 `id`、`title`、`assertion`、`status`、`png`、`browser`、`viewport`、`dataVersion`、`masks`。断言名称和结果必须与独立报告一致。图片只用脱敏测试数据，每轮独立保存。遮罩只排除像素比较区域，不能隐藏原图内容。
+- 在任务详情的“检查与审查”打开页面场景，先核对失败断言，确认浏览器、视口、数据和遮罩相同后再看叠加或差异。缺图、验收轮次不符、截图改变或检查异常时停止依据图片下结论。交付摘要只包含脱敏索引，不附原图。

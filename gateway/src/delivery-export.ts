@@ -32,6 +32,29 @@ export interface ExportStatistics {
 
 export const DELIVERY_EXPORT_SCHEMA = "workbuddy-executor/delivery-export-1";
 
+// The local evidence reader owns the PNG and validates its content. Never
+// follow a path or copy a local image handle into a shareable document.
+interface ScenarioStage {
+  stage: string;
+  attemptId: string | null;
+  status: string;
+  scenarios: ReadonlyArray<{ id: string; status: string; imageId: string; bytes: number }>;
+}
+interface ScenarioEvidence {
+  taskId: string;
+  attemptId: string;
+  checks: ReadonlyArray<{ checkId: string; before: ScenarioStage | null; after: ScenarioStage | null }>;
+}
+interface ExportScenarioIndex {
+  status: "available" | "partial" | "unavailable";
+  entries: Array<{
+    kind: "screenshot"; stage: "before" | "after"; stageStatus: "passed" | "failed";
+    checkHash: string; scenarioHash: string; imageHash: string; status: "passed" | "failed"; bytes: number;
+  }>;
+}
+const imageFields = new Set(["stage", "stageStatus", "checkHash", "scenarioHash", "imageHash", "bytes"]);
+const scenarioKeys = new Set(["kind", "status", ...imageFields]);
+
 export const DELIVERY_EXPORT_LIMITS = {
   bytes: 4 * 1024 * 1024,
   reviews: 50,
@@ -60,6 +83,7 @@ export const EXPORT_KEY_WHITELIST: ReadonlySet<string> = new Set([
   "claims", "savings", "superiority", "redactions", "count", "fields",
   "tasksRead", "tasksIncluded", "tasksExcludedOutsideWindow", "tasksWithoutEvents", "tasksIncomplete",
   "eventsRead", "tasksTruncated", "eventsTruncated",
+  "scenarioIndex", "entries", ...scenarioKeys,
 ]);
 
 const SECRET_KEY = /(secret|token|passwd|password|credential|cookie|authorization|api[-_]?key|private[-_]?key|access[-_]?key|session[-_]?key)/i;
@@ -130,7 +154,22 @@ export function findUnlistedExportKey(value: unknown, dynamic = false): string |
   }
   if (typeof value !== "object" || value === null) return null;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (!dynamic && !EXPORT_KEY_WHITELIST.has(key)) return key;
+    if (!dynamic && (!EXPORT_KEY_WHITELIST.has(key) || key === "entries" || imageFields.has(key))) return key;
+    // Fields such as title and definition belong elsewhere in the export.
+    // Even globally whitelisted free text is forbidden inside this index.
+    if (!dynamic && key === "scenarioIndex") {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return key;
+      for (const field of Object.keys(item)) if (field !== "status" && field !== "entries") return field;
+      const { entries, status } = item as Record<string, unknown>;
+      if (typeof status !== "string" || !Array.isArray(entries)) return key;
+      for (const row of entries) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return "entries";
+        for (const [field, value] of Object.entries(row)) {
+          if (!scenarioKeys.has(field) || typeof value !== (field === "bytes" ? "number" : "string")) return field;
+        }
+      }
+      continue;
+    }
     // Limitation counts are keyed by limitation code, a bounded vocabulary the
     // statistics module owns; the codes themselves are not field names.
     const found = findUnlistedExportKey(item, key === "limitationCounts");
@@ -144,7 +183,7 @@ export interface DeliveryExportStore {
   getContract(taskId: string): TaskContractRead;
   listAttempts(taskId: string): Array<{ attemptId: string }>;
   listTaskEvents(taskId: string, options?: { afterEventId?: number; limit?: number }): { events: StoredTaskEvent[]; nextEventId: number };
-  reviews: { list(taskId: string): ReviewRecord[] };
+  reviews: { list(taskId: string): ReviewRecord[]; scenarioEvidence?(taskId: string): ScenarioEvidence | null };
 }
 
 export interface DeliveryExportDocument {
@@ -165,6 +204,7 @@ export interface DeliveryExportDocument {
       requiredChecks: Array<{ id: string; kind: string; definition: string; definitionTruncated: boolean }>;
     };
   evidence: {
+    scenarioIndex?: ExportScenarioIndex;
     attempts: Array<{ attemptId: string }>;
     reviews: Array<{
       reviewId: string;
@@ -217,6 +257,60 @@ function reviewChecks(record: ReviewRecord): ReviewCheck[] {
   return Array.isArray(record.checks) ? record.checks.slice(0, DELIVERY_EXPORT_LIMITS.checksPerReview) : [];
 }
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const checkHash = (taskId: string, checkId: string) => sha256(JSON.stringify(["scenario-check/1", taskId, checkId]));
+
+function screenshotIndex(store: DeliveryExportStore, taskId: string, task: StoredTask,
+    contract: TaskContractRead): { index: ExportScenarioIndex; ids: Set<string> | null } | null {
+  try {
+    const read = store.reviews.scenarioEvidence;
+    if (read === undefined) return null;
+    const data = read.call(store.reviews, taskId);
+    if (data === null) return null;
+    if (!data || data.taskId !== taskId || task.taskId !== taskId || !task.attemptId ||
+        data.attemptId !== task.attemptId || contract.state !== "found" || contract.record.taskId !== taskId ||
+        contract.record.contract.taskId !== taskId || !Array.isArray(data.checks) || !data.checks.length ||
+        data.checks.length > DELIVERY_EXPORT_LIMITS.checksPerReview) throw Error();
+    const commands = new Set(contract.record.contract.requiredChecks.filter(c => c.kind === "command").map(c => c.id));
+    const ids = new Set<string>();
+    const entries: ExportScenarioIndex["entries"] = [];
+    let incomplete = false;
+    for (const check of data.checks) {
+      const { checkId } = check;
+      if (!commands.has(checkId) || ids.has(checkId)) throw Error();
+      ids.add(checkId);
+      const hash = checkHash(taskId, checkId);
+      for (const stage of ["before", "after"] as const) {
+        const item: ScenarioStage | null = check[stage];
+        if (item === null) { incomplete = true; continue; }
+        if (item.stage !== stage || item.attemptId !== (stage === "before" ? null : data.attemptId) ||
+            !Array.isArray(item.scenarios) || item.scenarios.length > 12) throw Error();
+        const stageStatus = item.status;
+        if ((stageStatus !== "passed" && stageStatus !== "failed") || !item.scenarios.length) {
+          incomplete = true;
+          continue;
+        }
+        let total = 0;
+        const seen = new Set<string>();
+        for (const { id, status, bytes, imageId } of item.scenarios) {
+          if (typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id) || seen.has(id) ||
+              typeof imageId !== "string" || !/^[a-f0-9]{64}$/.test(imageId) ||
+              (status !== "passed" && status !== "failed") || !Number.isSafeInteger(bytes) ||
+              bytes < 1 || bytes > 4 * 1024 * 1024 || (total += bytes) > 16 * 1024 * 1024) throw Error();
+          seen.add(id);
+          entries.push({ kind: "screenshot", stage, stageStatus, checkHash: hash,
+            scenarioHash: sha256(JSON.stringify(["scenario/1", hash, id])), imageHash: sha256(imageId), status, bytes });
+        }
+      }
+    }
+    const status = !entries.length ? "unavailable" : incomplete ? "partial" : "available";
+    return { index: { status, entries }, ids };
+  } catch {
+    // No verified mapping remains. Protect every command and omit raw errors.
+    return { index: { status: "unavailable", entries: [] }, ids: null };
+  }
+}
+
 /**
  * Build the export from the store. `statistics` is optional: without it the
  * document says coverage is unavailable instead of printing zeroes.
@@ -250,6 +344,9 @@ export function buildDeliveryExport(
   }
   catch { eventsReadable = false; }
   const reviews = store.reviews.list(taskId);
+  const scenarios = screenshotIndex(store, taskId, task, contract);
+  const indexed = (id: string, kind: string) =>
+    kind === "command" && scenarios !== null && (scenarios.ids === null || scenarios.ids.has(id));
   const limitations: string[] = [
     "导出只包含白名单字段：不含任务正文原文之外的聊天记录、原生日志、任务数据库、配置或凭据。",
     "导出是某一时刻的只读快照；保存后任务继续变化不会回写这份文件。",
@@ -263,6 +360,10 @@ export function buildDeliveryExport(
   if (!statistics) limitations.push("未提供统计 coverage；这份导出不包含汇总数字，也不把缺失当作零。");
 
   const redactionFields: string[] = [];
+  if (scenarios) {
+    limitations.push("场景索引只保留摘要、类型、阶段、状态和大小。原图和场景命令请在本机核对。");
+    if (scenarios.index.status !== "available") limitations.push("部分或全部场景证据无法核实，不能据此认定页面无差异。");
+  }
   // R2 follow-up: the title and a reviewer correction are free text as well.
   // They are scrubbed instead of clipped, so the whitelist keeps its keys and
   // no credential survives in a field an operator can read.
@@ -282,6 +383,11 @@ export function buildDeliveryExport(
       maxAttempts: { requested: contract.record.requestedMaxAttempts, policy: contract.record.policyMaxAttempts, effective: contract.record.effectiveMaxAttempts },
       scope: { allowedChanges: [...contract.record.contract.scope.allowedChanges], permittedMetadata: [...contract.record.contract.scope.permittedMetadata] },
       requiredChecks: contract.record.contract.requiredChecks.map(check => {
+        if (indexed(check.id, check.kind)) {
+          redactionFields.push("contract.requiredChecks[].id", "contract.requiredChecks[].definition");
+          return { id: checkHash(taskId, check.id), kind: check.kind,
+            definition: "sha256:" + sha256(check.definition), definitionTruncated: false };
+        }
         const definition = clip(check.definition, DELIVERY_EXPORT_LIMITS.definitionCharacters);
         if (definition.redacted) redactionFields.push("contract.requiredChecks[].definition");
         return { id: check.id, kind: check.kind, definition: definition.text, definitionTruncated: definition.truncated };
@@ -294,6 +400,7 @@ export function buildDeliveryExport(
   if (eventCount > 0) evidenceTypes.add("task_event");
   for (const review of reviews) for (const check of reviewChecks(review)) evidenceTypes.add(`check:${check.kind}`);
   if (task.report) evidenceTypes.add("executor_report");
+  if (scenarios) evidenceTypes.add("scenario_index");
 
   const document: DeliveryExportDocument = {
     schemaVersion: DELIVERY_EXPORT_SCHEMA,
@@ -311,6 +418,7 @@ export function buildDeliveryExport(
     },
     contract: contractSection,
     evidence: {
+      ...(scenarios ? { scenarioIndex: scenarios.index } : {}),
       attempts,
       reviews: reviews.slice(-DELIVERY_EXPORT_LIMITS.reviews).map(review => ({
         reviewId: review.reviewId,
@@ -320,8 +428,13 @@ export function buildDeliveryExport(
         reviewer: { actor: review.reviewer.actor, channel: review.reviewer.channel },
         machineCheckIds: [...review.machineCheckIds],
         checks: reviewChecks(review).map(check => {
+          if (indexed(check.checkId, check.kind)) {
+            redactionFields.push("evidence.reviews[].checks[].checkId", "evidence.reviews[].checks[].note");
+            return { checkId: checkHash(taskId, check.checkId), kind: check.kind, status: check.status,
+              actor: check.actor, checkedAt: check.checkedAt, note: "", noteTruncated: Boolean(check.note) };
+          }
           const note = clip(check.note, DELIVERY_EXPORT_LIMITS.noteCharacters);
-      if (note.redacted) redactionFields.push("evidence.reviews[].checks[].note");
+          if (note.redacted) redactionFields.push("evidence.reviews[].checks[].note");
           return { checkId: check.checkId, kind: check.kind, status: check.status, actor: check.actor, checkedAt: check.checkedAt, note: note.text, noteTruncated: note.truncated };
         }),
       })),

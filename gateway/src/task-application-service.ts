@@ -204,6 +204,7 @@ export class TaskApplicationService {
   acceptReview(input: ReviewOptions & { reviewId: string }) { return this.coordinator.store.reviews.accept(input); }
   listReviews(taskId: string) { return this.coordinator.store.reviews.list(taskId); }
   readPanelTask(taskId: string) { return readPanelTask(this.coordinator.store, this.runsDir, taskId, true, this.leaseReader); }
+  readScenarioPng(taskId:string, imageId:string) { return this.coordinator.store.reviews.scenarioPng(taskId,imageId); }
   listPanelWorktrees() { return { items: this.coordinator.store.worktrees.summaries() }; }
   readPanelWorktree(taskId: string) {
     const trees = this.coordinator.store.worktrees;

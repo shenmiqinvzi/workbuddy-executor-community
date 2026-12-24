@@ -1,0 +1,74 @@
+.scenario-evidence {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.scenario-evidence [hidden] { display: none }
+.scenario-evidence p { margin: 6px 0 10px }
+.scenario-check h4 { margin: 16px 0 8px; font-size: 14px }
+.scenario-warning { color: var(--warning) }
+.scenario-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  margin-bottom: 8px;
+  background: var(--surface);
+}
+.scenario-card summary {
+  display: flex;
+  gap: 5px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 9px;
+}
+.scenario-card summary::-webkit-details-marker { display: none }
+.scenario-card summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.scenario-card[open] summary::before { transform: rotate(45deg) }
+.scenario-card[open] summary, .scenario-card summary:hover { background: var(--raised) }
+.scenario-card summary strong { margin-right: auto; min-width: 0; flex: 1 1 110px }
+.scenario-state { font-size: 12px; color: var(--muted) }
+.scenario-state[data-status=passed] { color: var(--positive) }
+.scenario-state[data-status=failed] { font-weight: 600; color: var(--negative) }
+.scenario-body { padding: 12px }
+.scenario-assertion { margin-bottom: 10px }
+.scenario-assertion strong { font-size: 12px; margin-right: 8px }
+.scenario-assertion code { font-size: 12px; white-space: normal; overflow-wrap: anywhere }
+.scenario-assertion small, .scenario-result {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.scenario-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px }
+.scenario-controls:empty { display: none }
+.scenario-controls [aria-pressed=true] { background: var(--accent); color: var(--surface); border-color: var(--accent) }
+.scenario-pair { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.scenario-pair figure { margin: 0; min-width: 0 }
+.scenario-pair figcaption { font-size: 12px; margin-bottom: 5px; font-weight: 600 }
+.scenario-images img, .scenario-images canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  outline: 1px solid var(--border);
+  border-radius: 4px;
+}
+.scenario-pair.scenario-overlay { grid-template-columns: 1fr }
+.scenario-overlay figure { grid-area: 1 / 1 }
+.scenario-overlay figcaption { display: none }
+.scenario-overlay figure + figure { opacity: .5 }
+@media (max-width: 650px) {
+  .scenario-pair { grid-template-columns: minmax(0, 1fr) }
+  .scenario-card summary strong { flex-basis: calc(100% - 24px) }
+  .scenario-card summary { padding-inline: 10px }
+  .scenario-controls .button { min-height: 44px }
+}

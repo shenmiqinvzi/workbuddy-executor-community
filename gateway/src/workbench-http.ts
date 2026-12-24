@@ -481,6 +481,26 @@ export class WorkbenchHttpServer {
         this.refuse(response, 503, "SURFACE_DEGRADED", this.options.degraded.reason);
         return;
       }
+      if (pathname.startsWith("/workbench/v1/panel/scenarios/")) {
+        const id = /^\/workbench\/v1\/panel\/scenarios\/([a-f0-9]{64})$/.exec(pathname)?.[1];
+        const taskId = url.searchParams.get("taskId");
+        if (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin") {
+          this.refuse(response,403,"FORBIDDEN","Images are available only from this workbench."); return;
+        }
+        if (!id || !taskId || taskId.length > 200 || /[\u0000-\u001f]/.test(taskId) || url.searchParams.size !== 1) {
+          this.refuse(response,400,"INVALID_SCENARIO","Invalid scenario reference."); return;
+        }
+        try {
+          const data = this.options.service.readScenarioPng(taskId,id);
+          if (data) {
+            response.writeHead(200,{"content-type":"image/png","content-length":data.length,
+              "cache-control":"no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'",
+              "cross-origin-resource-policy":"same-origin","referrer-policy":"no-referrer"});
+            response.end(method === "HEAD" ? undefined : data); return;
+          }
+        } catch { /* Do not disclose local paths, task state or validation details. */ }
+        this.refuse(response,404,"SCENARIO_UNAVAILABLE","Refresh the original check and verify its evidence."); return;
+      }
       const trees = /^\/workbench\/v1\/panel\/worktrees(?:\/([^/]+))?$/.exec(pathname);
       if (trees) {
         // A dot segment is removed by the URL parser, even as %2E. Only

@@ -66,7 +66,7 @@ export async function executeInCopy(original: CheckFingerprint, spec: CommandSpe
       refuse("CHECK_STAGE_STALE", "无法核对副本内的命令、脚本或输入。");
     beforeStart?.();
     remove = false;
-    const actual = await runBounded(mapped, directory);
+    const actual = await runBounded(mapped, directory, {captureScenarios:true});
     remove = actual.cleanupConfirmed || !actual.processStarted;
     // Preserve the raw supervisor result. The separate review record binds
     // its measured file hashes back to their verified original paths.

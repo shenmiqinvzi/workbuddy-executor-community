@@ -136,6 +136,10 @@ export function openWorkbenchReadStore(file, options = {}) {
         return reader(TaskReviews).permission(taskId);
     }, comparisons(taskId) {
         return reader(TaskReviews, { store }).comparisons(taskId);
+    }, scenarioEvidence(taskId) {
+        return reader(TaskReviews, { store }).scenarioEvidence(taskId);
+    }, scenarioPng(taskId, imageId) {
+        return reader(TaskReviews, { store }).scenarioPng(taskId, imageId);
     }, list(taskId) {
         if (!has('task_review_records')) return [];
         return db.prepare("SELECT digest,body FROM task_review_records WHERE task_id=? AND kind='review' ORDER BY rowid").all(taskId).map(row => {

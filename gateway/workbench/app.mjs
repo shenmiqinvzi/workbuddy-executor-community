@@ -6,6 +6,7 @@ import { taskIdFromHash } from './task-link.mjs';
 import { mountDesktopDispatch, desktopRequest } from './dispatch.mjs';
 import { hasRetestProblem, renderCheckComparisons, renderControlUnavailable, renderDesktopControls, renderReworkDraft, renderReworkPermission } from './controls.mjs';
 import { mountWorktrees } from './worktrees.mjs';
+import { renderScenarios } from './scenarios.mjs';
 import { renderAttention } from './attention.mjs';
 import { mountResources } from './resources.mjs';
 import { mountStatistics } from './statistics.mjs';
@@ -404,6 +405,8 @@ function renderDetail() {
 function activateTab(tab) { state.tab = tab; renderDetail(); if (tab === 'events' && !state.eventsLoaded && !state.eventsBusy)
     loadEvents(); }
 function renderChecks(panel, record) {
+    const scenarios = renderScenarios(h,record);
+    if (scenarios) panel.append(scenarios);
     const comparison = renderCheckComparisons(record);
     if (comparison) panel.append(comparison);
     const review = currentReview(record);

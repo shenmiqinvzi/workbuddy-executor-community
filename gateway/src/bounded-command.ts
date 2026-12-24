@@ -99,7 +99,7 @@ function fingerprints(spec:CommandSpec) {
     return [absolute,crypto.createHash("sha256").update(fs.readFileSync(realFile)).digest("hex")];
   }));
 }
-export async function runBounded(spec:CommandSpec, directory:string, options:{cancelFile?:string;reportBy?:string;startupBudgetMs?:number;targetStartBudgetMs?:number;completionGraceMs?:number}={}) {
+export async function runBounded(spec:CommandSpec, directory:string, options:{cancelFile?:string;reportBy?:string;startupBudgetMs?:number;targetStartBudgetMs?:number;completionGraceMs?:number;captureScenarios?:boolean}={}) {
   if(!path.isAbsolute(spec.executable)||!fs.statSync(spec.executable).isFile()||!Array.isArray(spec.args)||!spec.args.every(v=>typeof v==="string")||!path.isAbsolute(spec.cwd)||!fs.statSync(spec.cwd).isDirectory())throw Error("Use an absolute executable/cwd and an array of arguments; no implicit shell");
   if(!Number.isFinite(spec.timeoutSeconds)||spec.timeoutSeconds<=0||spec.timeoutSeconds>86400)throw Error("Command timeoutSeconds must be in (0,86400]");
   const remaining=options.reportBy?Date.parse(options.reportBy)-Date.now():Infinity;
@@ -109,6 +109,15 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
   const id=crypto.randomUUID(),base=path.join(directory,id),stdout=base+".stdout.log",stderr=base+".stderr.log",record=base+".json",startedMarker=base+".started.json",readyMarker=base+".ready.json";
   const timeoutMs=Math.max(1,Math.min(spec.timeoutSeconds*1000,remaining)),startedAt=new Date().toISOString(),before=fingerprints(spec);
   writePrivateJson(record,{...spec,startedAt,before,state:"running",stdout,stderr});
+  // The original command is unchanged. Only an independent check gets a
+  // fresh output directory, never a path supplied by the task or a worker.
+  const scenarios = record + ".scenarios";
+  const env = { ...process.env };
+  delete env.WORKBUDDY_SCENARIO_DIR;
+  if (options.captureScenarios) {
+    fs.mkdirSync(scenarios, {mode:0o700});
+    env.WORKBUDDY_SCENARIO_DIR = scenarios;
+  }
   let outcome: {exitCode:number;reason:string;cleanupConfirmed:boolean;pid?:number;ownership?:string;failure?:CommandFailureEvidence};
   let timings:CommandTimings|undefined;
   if(process.platform==="win32") {
@@ -121,7 +130,7 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
       // This is the gateway's own bundled helper, not user content: the machine's execution policy
       // (a machine with CurrentUser=RemoteSigned refuses every unsigned local script) must not be able
       // to turn every bounded validation into "supervisor exited 1". Bypass applies to this child only.
-      const child=spawn(windowsPowerShellPath(),["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",helper,"-SpecFile",specFile,"-StartedFile",startedMarker,"-ReadyFile",readyMarker],{windowsHide:true,stdio:["ignore","pipe","pipe"]});
+      const child=spawn(windowsPowerShellPath(),["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",helper,"-SpecFile",specFile,"-StartedFile",startedMarker,"-ReadyFile",readyMarker],{env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
       writePrivateJson(record,{...spec,startedAt,before,state:"running",stdout,stderr,supervisorPid:child.pid,supervisorSpec:specFile,readyMarker,ownership:"windows_job_object"});
       let out="",err="",helperExitCode:number|null=null,phaseExpired:CommandSupervisionPhase|null=null;
       const spawnedAt=Date.now();
@@ -156,7 +165,7 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
   } else {
     const out=fs.openSync(stdout,"w"),err=fs.openSync(stderr,"w");
     outcome=await new Promise((resolve)=>{
-      const child=spawn(spec.executable,spec.args,{cwd:spec.cwd,detached:true,stdio:["ignore",out,err]});
+      const child=spawn(spec.executable,spec.args,{env,cwd:spec.cwd,detached:true,stdio:["ignore",out,err]});
       if(child.pid)writePrivateJson(startedMarker,{pid:child.pid,startedAt:new Date().toISOString()});
       let reason="exit";const start=Date.now();
       const kill=()=>{try{process.kill(-child.pid!,"SIGKILL");}catch{}};
@@ -169,6 +178,11 @@ export async function runBounded(spec:CommandSpec, directory:string, options:{ca
   // The marker is written only after the target process exists. Its absence is the one fact that
   // separates "a supervisor which never ran" from "a command that may still own a process tree".
   const processStarted=fs.existsSync(startedMarker);
+  if (options.captureScenarios && outcome.cleanupConfirmed) {
+    try {
+      if (fs.lstatSync(scenarios).isDirectory() && !fs.readdirSync(scenarios).length) fs.rmdirSync(scenarios);
+    } catch { /* Retain any unexpected contents for evidence verification. */ }
+  }
   if(timings)timings.supervisorMs=Date.now()-Date.parse(startedAt);
   const result={...spec,startedAt,endedAt:new Date().toISOString(),durationMs:Date.now()-Date.parse(startedAt),before,after:fingerprints(spec),...outcome,processStarted,startedMarker,...(process.platform==="win32"?{readyMarker,phaseTimings:timings}:{}),stdout,stderr,record};
   writePrivateJson(record,result);return result;

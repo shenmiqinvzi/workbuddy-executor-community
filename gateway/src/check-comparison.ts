@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CommandSpec, runBounded } from "./bounded-command.js";
 import type { CheckFingerprint } from "./check-fingerprint.js";
 import { parseCheckReport, type ParsedCheckReport } from "./check-report.js";
+import { collectScreens, type ScreenBundle } from "./scenario-files.js";
 
 type Outcome = Awaited<ReturnType<typeof runBounded>>;
 type Status = "passed" | "failed" | "unknown" | "checker_error" | "not_run";
@@ -16,6 +17,8 @@ export type CheckStage = StageKey & {
   fingerprint: CheckFingerprint | null; exitCode: number | null; report: ParsedCheckReport;
   evidenceRef: string | null; hashes: Record<string, string>;
   evidenceInvalid?: boolean;
+  screens?: {record:string; bundle:ScreenBundle; redaction:"local_only"};
+  screenIssue?: boolean;
 };
 export type Adoption = "not_applicable" | "pending" | "adopted" | "discarded";
 type Change = "passed" | "persistent_failure" | "fixed" | "regression" | "missing" | "added" | "unknown";
@@ -38,6 +41,11 @@ const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex")
 export function currentStage(value: CheckStage): CheckStage {
   if (!value.evidenceRef) return value;
   try {
+    if (value.screens) {
+      const {record,bundle} = value.screens;
+      if (!value.hashes[record] || JSON.stringify(collectScreens(record,value.report)) !== JSON.stringify(bundle))
+        throw Error("Changed scenario evidence");
+    }
     if (value.hashes[value.evidenceRef] &&
         Object.entries(value.hashes).every(([file, hash]) => digest(bytes(file)) === hash)) return value;
   } catch { /* Missing evidence has the same effect as modified evidence. */ }
@@ -79,6 +87,17 @@ export function observeResult(key: StageKey, fingerprint: CheckFingerprint, resu
     stage.status = "unknown";
     stage.reason = "存在未执行的用例，无法证明检查完整通过。";
   } else stage.status = "passed";
+  if (stage.status === "passed" || stage.status === "failed") {
+    try {
+      const record = "copyRecord" in result && typeof result.copyRecord === "string" ? result.copyRecord : result.record;
+      const bundle = collectScreens(record,report);
+      if (bundle) stage.screens = {record,bundle,redaction:"local_only"};
+    } catch {
+      stage.status = "checker_error";
+      stage.screenIssue = true;
+      stage.reason = "场景清单、截图或用例关联无法核实，请检查采集结果。";
+    }
+  }
   return stage;
 }
 
@@ -132,7 +151,9 @@ export function requireCoverage(before: CheckStage | null, after: CheckStage): C
   const reason = before.evidenceInvalid ? "原基线证据已损坏，不能核实用例范围。"
     : before.fingerprint.scriptHash !== after.fingerprint.scriptHash
     ? "测试脚本变化，需重新核实约定。"
-    : before.report.cases.some(c => !present.has(c.id)) ? "原有用例消失，不能以退出码通过验收。" : null;
+    : before.report.cases.some(c => !present.has(c.id)) ? "原有用例消失，不能以退出码通过验收。"
+    : before.screens?.bundle.scenarios.some(c => !after.screens?.bundle.scenarios.some(n => n.id === c.id && n.caseId === c.caseId))
+    ? "缺少原有场景的本轮截图，请先核实采集结果。" : null;
   return reason ? { ...after, status: "unknown", reason } : after;
 }
 
