@@ -4,10 +4,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CrossReviewDecisions } from "../src/cross-review-decisions.js";
 import { CrossReviewExport } from "../src/cross-review-export.js";
 import { CrossReviewRepair } from "../src/cross-review-repair.js";
+import { CrossReviewRestart } from "../src/cross-review-restart.js";
+import type { DeepSeekEvent } from "../src/deepseek-client.js";
 import { operationDigest } from "../src/operation-admission.js";
 import type { TaskStore } from "../src/task-store.js";
 import { acceptedReviewFixture } from "./support/cross-review-accepted.js";
@@ -237,4 +239,157 @@ test("U10 controlled repair export requires explicit consent and survives separa
   assert.throws(() => reader.get(exportId), { code: "CROSS_REVIEW_EXPORT_STALE" });
   assert.throws(() => exporter.saveFromLocalCoordinator(approved), { code: "CROSS_REVIEW_EXPORT_STALE" });
   assert.equal(f.prompts(), 1);
+});
+
+// Use a fresh synthetic DSH session. The manual plan, dispatch records, inventory,
+// actual boundary checks, inspection and acceptance run through the local service.
+async function completeRepair(f: Awaited<ReturnType<typeof decisionFixture>>["f"],
+    draft: ReturnType<CrossReviewRestart["draft"]>, candidate: string, readDraft: () => typeof draft) {
+  const { store, service, dsh } = f;
+  const { taskId, workspace, terms } = draft;
+  const sessionId = "independent-repair-session";
+  const execution = { executorId: "dsh" as const, connectionId: "host", providerId: "synthetic", modelId: "repairer", reasoningEffort: null };
+  const session = { hostId: execution.connectionId, sessionId, workspace, attached: true, busy: false };
+  let selected = false;
+  dsh.client.session = async () => ({ ...session, selectedModel: selected ? execution : null });
+  dsh.client.models = async () => ({ pricingVerified: false, models: [{ ...execution, credits: null, reasoningEfforts: [] }] });
+  dsh.client.selectModel = async () => { selected = true; return { ...session, selectedModel: execution }; };
+  service.registerWorkspace(terms.workspaceId, workspace, "Synthetic repair tree");
+  const proposal = { schemaVersion: "workbuddy-executor/vnext-2", ...terms, taskId, execution,
+    collaboration: { planId: "pending", expectedPlanRevision: "pending" } };
+  const { planId, revision } = service.createCollaborationPlan(proposal, { mode: "manual", reason: "Independent synthetic repair" });
+  assert.deepEqual(readDraft(), draft);
+  service.authorizeCollaborationPlan(planId, revision, "synthetic");
+  assert.deepEqual(readDraft(), draft);
+  const contract = { ...proposal, collaboration: { planId, expectedPlanRevision: revision } };
+  const sent = await service.send({ operationId: randomUUID(), taskId, workspace, sessionId, contract, objective: terms.objective,
+    expectedRevision: null, expectedAttemptId: null });
+  assert.ok(sent.ok, JSON.stringify(sent));
+
+  const file = path.join(workspace, "src", "change.js");
+  assert.match(candidate, /hours > 48/);
+  fs.writeFileSync(file, candidate.replace("hours > 48", "hours >= 48"));
+  const { requestId, attemptId } = store.dshBindings.forTask(taskId)!;
+  const events: DeepSeekEvent[] = [];
+  const emit = (type: DeepSeekEvent["type"], rawType: string, data?: unknown, text?: string) =>
+    events.push({ type, rawType, data, text, seq: events.length, timestamp: new Date().toISOString(), requestId, turnId: taskId });
+  emit("started", "turn/start");
+  emit("progress", "request/header", { header: { config: { provider: execution.providerId, model: execution.modelId } } });
+  emit("completed", "turn/end", undefined, "TASK_STATUS: completed\nsrc/change.js includes the 48 hour boundary.");
+  dsh.client.events = async ({ requestId: id, afterSeq, limit }) => {
+    const page = events.filter(event => event.requestId === id && event.seq > afterSeq).slice(0, limit);
+    return { events: page, cursor: page.at(-1)?.seq ?? afterSeq };
+  };
+  assert.equal((await service.sync(taskId)).state, "needs_review");
+  const op = () => ({ taskId, operationId: randomUUID(), expectedAttemptId: attemptId, expectedRevision: store.get(taskId)!.revision! });
+  const batch = service.reviewChecks(op());
+  const readme = path.join(workspace, "README.md");
+  assert.match(fs.readFileSync(readme, "utf8"), /包含 48 小时/);
+  const { overdue } = await import(pathToFileURL(file).href);
+  assert.deepEqual([47, 48, 49].map(hours => overdue(hours)), [false, true, true]);
+  const note = "已对照需求验算 47、48、49 小时，分别不提醒、提醒、提醒。";
+  const proof = service.recordInspection({ ...op(), files: [file, readme], note });
+  const { reviewId } = service.review({ ...op(), note, machineCheckIds: batch.machineCheckIds,
+    semanticChecks: [{ checkId: "repair", status: "passed", note, evidenceRefs: [proof.evidenceId] }] });
+  service.acceptReview({ ...op(), reviewId });
+  return { attemptId, reviewId };
+}
+
+test("U10 restart links a clean same-repository repair to the original findings without carrying over review", async t => {
+  const { f, evidence, inputs, decisions, repair, query, record, reopen, workspace } = await decisionFixture(t);
+  const { store, original } = f;
+  const trees = store.worktrees;
+  const originalFiles = () => ["change.js", "input.js"].map(file => fs.readFileSync(path.join(original, "src", file)));
+  const untouched = originalFiles();
+  record();
+  const prior = repair.draft(query);
+  const exporter = new CrossReviewExport(store, inputs, repair);
+  const selection = { ...query, expectedDraftDigest: prior.draftDigest };
+  const preview = exporter.preview(selection);
+  const saved = exporter.saveFromLocalCoordinator({ ...selection, exportId: randomUUID(),
+    expectedExportDigest: preview.exportDigest, action: "save_repair_input" });
+  const candidate = fs.readFileSync(path.join(saved.directory, "files", "src", "change.js"), "utf8");
+  const restart = new CrossReviewRestart(store, inputs, decisions, exporter);
+  const receipt = { exportId: saved.exportId, expectedReceiptDigest: saved.receiptDigest };
+  const taskId = "repair-inclusive-threshold";
+  const request = { ...receipt, taskId, objective: "根据原候选实现修复漏报，未取件满 48 小时即提醒，未满不提醒。" };
+  const old = evidence.implementation;
+  assert.throws(() => restart.draft(request));
+  assert.throws(() => trees.prepare(taskId, original, undefined, true), { code: "WORKTREE_BUSY" });
+  assert.equal(trees.finish(old.taskId, "discard", preview.previewId).cleanupPending, false);
+  assert.throws(() => restart.draft({ ...request, taskId: old.taskId }));
+  const ordinary = trees.prepare("ordinary-repair", original);
+  assert.throws(() => restart.draft({ ...request, taskId: ordinary.taskId }));
+  trees.finish(ordinary.taskId, "discard", trees.preview(ordinary.taskId).previewId);
+
+  const next = trees.prepare(taskId, original, undefined, true);
+  assert.notEqual(next.workspace, f.workspace);
+  const extra = path.join(next.workspace, "dirty.txt");
+  fs.writeFileSync(extra, "Unrelated edit");
+  assert.throws(() => restart.draft(request));
+  assert.equal(fs.readFileSync(extra, "utf8"), "Unrelated edit");
+  fs.unlinkSync(extra);
+  const before = ledger(store);
+  assert.throws(() => restart.draft({ ...request, expectedReceiptDigest: preview.exportDigest }));
+  const draft = restart.draft(request);
+  assert.equal(draft.taskId, taskId);
+  assert.equal(draft.workspace, next.workspace);
+  assert.equal(draft.adoptionAuthorized, false);
+  assert.equal(draft.dispatchAuthorized, false);
+  assert.ok(draft.terms.objective.includes(draft.linkDigest) && draft.terms.objective.includes(request.objective));
+  assert.match(draft.linkDigest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(draft.terms.scope, { allowedChanges: ["src/change.js"], permittedMetadata: [] });
+  assert.deepEqual(draft.terms.requiredChecks.map(check => [check.id, check.kind]), [["repair", "semantic"]]);
+  assert.equal(draft.terms.timeoutSeconds, 600);
+  assert.equal(draft.terms.maxAttempts, 1);
+  assert.deepEqual(trees.preview(taskId).changes, []);
+  assert.deepEqual(ledger(store), before);
+  assert.equal(f.prompts(), 1);
+
+  const accepted = await completeRepair(f, draft, candidate, () => restart.draft(request));
+  assert.throws(() => restart.draft(request), { code: "CROSS_REVIEW_RESTART_STALE" });
+  const unrelated = { taskId, context: ["src/input.js"] };
+  const incomplete = inputs.prepare({ ...unrelated, inputId: randomUUID(), expectedDigest: inputs.preview(unrelated).snapshotDigest });
+  assert.throws(() => restart.trace({ ...receipt, inputId: incomplete.inputId }), { code: "CROSS_REVIEW_RESTART_STALE" });
+  const review = { taskId, context: ["README.md"] };
+  const replacement = inputs.prepare({ ...review, inputId: randomUUID(), expectedDigest: inputs.preview(review).snapshotDigest });
+  const trace = { ...receipt, inputId: replacement.inputId };
+  assert.deepEqual(fs.readFileSync(path.join(replacement.directory, "files", "README.md")),
+    fs.readFileSync(path.join(workspace, "files", "README.md")));
+  assert.equal(replacement.binding.attemptId, accepted.attemptId);
+  assert.equal(replacement.binding.reviewId, accepted.reviewId);
+  assert.notEqual(replacement.binding.patchDigest, old.patchDigest);
+  assert.notEqual(replacement.binding.reviewId, old.reviewId);
+  assert.equal(replacement.binding.base, old.base);
+  assert.equal(replacement.binding.sourceDigest, old.sourceDigest);
+  assert.equal(decisions.get(query.inputId).status, "history_only");
+  assert.equal(decisions.get(trace.inputId).status, "absent");
+  const after = ledger(store);
+  assert.throws(() => restart.trace({ ...receipt, inputId: query.inputId }));
+  assert.throws(() => restart.trace({ ...trace, expectedReceiptDigest: preview.exportDigest }));
+  const link = restart.trace(trace);
+  assert.equal(link.linkDigest, draft.linkDigest);
+  assert.equal(link.replacementInputId, replacement.inputId);
+  assert.equal(link.snapshotDigest, replacement.snapshotDigest);
+  assert.deepEqual(link.original, old);
+  assert.deepEqual(link.replacement, replacement.binding);
+  assert.deepEqual(link.findingIds, prior.findings.map(finding => finding.findingId));
+  assert.equal(link.adoptionAuthorized, false);
+  assert.equal(link.dispatchAuthorized, false);
+  assert.equal(link.requiresFreshReview, true);
+  assert.deepEqual(ledger(store), after);
+  const peer = reopen();
+  peer.store.database.exec("PRAGMA query_only=ON");
+  const history = new CrossReviewDecisions(peer.store, peer.inputs, peer.dispatch);
+  const exports = new CrossReviewExport(peer.store, peer.inputs, new CrossReviewRepair(peer.store, peer.inputs, history));
+  const reader = new CrossReviewRestart(peer.store, peer.inputs, history, exports);
+  assert.deepEqual(reader.trace(trace), link);
+  const gate = trees.preview(taskId);
+  assert.equal(gate.canAdopt, false);
+  assert.equal(gate.adoptionBlocker, "WORKTREE_CROSS_REVIEW_REQUIRED");
+  assert.throws(() => trees.finish(taskId, "adopt", gate.previewId), { code: "WORKTREE_CROSS_REVIEW_REQUIRED" });
+  fs.appendFileSync(path.join(replacement.directory, "files", "src", "change.js"), "changed after acceptance\n");
+  assert.throws(() => reader.trace(trace));
+  assert.deepEqual(originalFiles(), untouched);
+  assert.equal(f.prompts(), 2);
 });

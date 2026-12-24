@@ -284,6 +284,16 @@ export class WorkspaceProtection {
     if (digest(body) !== row.digest || body.taskId !== taskId || body.attemptId !== attemptId || body.baselineDigest !== this.baseline(taskId).digest) return fail("SCOPE_BASELINE_INTEGRITY", "Attempt scope identity does not verify.");
     return body;
   }
+  // Compare two dispatch-time inputs even after the first worktree was
+  // discarded. Recheck both ledger digests without walking a historical path.
+  initialInventory(taskId: string, attemptId: string) {
+    const baseline = this.baseline(taskId).value;
+    const start = this.attempt(taskId, attemptId);
+    if (baseline.mode !== "contract" || baseline.git !== "observed" || baseline.protectedPaths.length ||
+        baseline.excludedPaths.length || digest(start.inventory) !== digest(baseline.inventory))
+      return fail("SCOPE_BASELINE_INTEGRITY", "A matching clean contract input is required.");
+    return baseline.inventory;
+  }
   private assertCurrentAttempt(taskId: string, attemptId: string) {
     const task = this.db.prepare("SELECT attempt_id FROM tasks WHERE task_id=?").get(taskId) as { attempt_id: string | null } | undefined;
     if (!task || task.attempt_id !== attemptId) return fail("STALE_ATTEMPT", "Workspace protection requires the current task attempt.");

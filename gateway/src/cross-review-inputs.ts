@@ -76,6 +76,19 @@ export class CrossReviewInputs {
     return this.verified(inputId,active).receipt;
   }
 
+  // Historical file metadata only. A discarded checkout cannot be reopened.
+  // The caller supplies the snapshot from the independently stored decision.
+  historicalRequirement(inputId:string,snapshot:string,path:string) {
+    const row=this.lookup(inputId);
+    if (!row) return stale();
+    const {inputId:id,directory,directoryDigest,snapshotDigest,...manifest}=this.receipt(inputId,row);
+    if (snapshotDigest!==snapshot || operationDigest(["review-input/1",manifest])!==snapshot ||
+        !manifest.context.includes(path)) return stale();
+    const file=manifest.files.find(f=>f.path===path);
+    if (!file || !file.bytes) return stale();
+    return file;
+  }
+
   // Bind citations to the exact bytes checked by the input verifier. Do not
   // reopen files by a caller's path after the verification has completed.
   findingMaterial(inputId:string) {

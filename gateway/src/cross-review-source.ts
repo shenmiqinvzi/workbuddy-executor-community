@@ -101,7 +101,7 @@ function reviewer(store: TaskStore, implementation: StoredTask, active: Reserved
 
 // A completed workflow can still own the physical slot until the next claim.
 // Use the same closure rule as admission, without claiming or releasing it.
-function idle(store: TaskStore, implementation: StoredTask, active?: Reserved) {
+export function assertReviewIdle(store: TaskStore, implementation: StoredTask, active?: Reserved) {
   if (active) reviewer(store, implementation, active);
   else {
     const owner = store.operations.occupant();
@@ -150,7 +150,7 @@ function indexBytes(root: string, common: string) {
 
 // Cover unrelated dirty, ignored and untracked paths too. Only their combined
 // digest crosses this boundary. Never expose the source inventory to a worker.
-function projectDigest(repo: TreeBinding["repo"]) {
+export function projectDigest(repo: TreeBinding["repo"]) {
   verify(operationDigest(repository(repo.root)) === operationDigest(repo));
   const entries: [string, number, string | null][] = [];
   const seen = new Set<string>();
@@ -206,7 +206,7 @@ function inspect(store: TaskStore, runsDir: string, taskId: string, active?: Res
   ready(task && task.state === "accepted" && task.attemptId && task.sessionId && task.workspace &&
     !task.cancelNote && store.operations.isClosed(task) && !store.recoveries.closure(taskId) &&
     !store.operations.pendingForWorktree(taskId));
-  idle(store, task, active);
+  assertReviewIdle(store, task, active);
   const select = store.database.prepare("SELECT * FROM task_worktrees WHERE task_id=?");
   const row = select.get(taskId) as Parameters<typeof loadTreeBinding>[0] | undefined;
   ready(row?.stage === "open" && row.receipt === null && store.worktrees.waitingCrossReview(taskId));
@@ -248,7 +248,7 @@ function inspect(store: TaskStore, runsDir: string, taskId: string, active?: Res
   verify(tree.diff && !tree.diffIssue && !tree.conflicts.length && tree.indexDigest === origin.index);
   matchChanges(scope.changes, tree);
   verify(projectDigest(repo) === sourceDigest && indexBytes(workspace, repo.gitDir) === index);
-  idle(store, task, active);
+  assertReviewIdle(store, task, active);
   // A concurrent discard enters resolving before cleanup. Pending review
   // alone cannot distinguish that intermediate state from an open checkout.
   const current = select.get(taskId);

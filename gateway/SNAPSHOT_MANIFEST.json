@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "d61d61ffe427d1bea6aa25956828570477abaae88c55536c58287a1271bb4aa3",
-      "bytes": 64692
+      "sha256": "c0ea32a71fd553b6443c09d8465fbe377bcdc3920100a092e6a959f02851ec73",
+      "bytes": 66237
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -900,8 +900,8 @@
     },
     {
       "path": "src/cross-review-inputs.ts",
-      "sha256": "28c1c05f7fd5b8ebbf38c492a31dc163594939aae65e1e648acc26a5f34e1661",
-      "bytes": 7900
+      "sha256": "c3bb837b4ff16a8148f975d9ef4acb7ba7acc33a83a12296349e8f1f7013584a",
+      "bytes": 8570
     },
     {
       "path": "src/cross-review-repair-scope.ts",
@@ -919,9 +919,14 @@
       "bytes": 13894
     },
     {
+      "path": "src/cross-review-restart.ts",
+      "sha256": "d1e9ba04fcc9c82ef1cbd92d35a0844c72159142a5cfc61d718ecabd854bf9c8",
+      "bytes": 11031
+    },
+    {
       "path": "src/cross-review-source.ts",
-      "sha256": "990e4fb4f8bc36973caea6e39bcbf321f7648eb477958e4d4f37ededc944cf60",
-      "bytes": 15837
+      "sha256": "75d3e918f2a3f35d5f1c7d017da21e82ec5470c9b7c67ebbdc6aeba9b903fa24",
+      "bytes": 15887
     },
     {
       "path": "src/deepseek-client.ts",
@@ -1500,8 +1505,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "ded0f0ec2bec8e18667b2f463ef3f32982543eb804a29238ac31954a96ac51e1",
-      "bytes": 44969
+      "sha256": "a5078b89e8238c74c823dbfaddbeb7b854ab083431c56905c43a563ea4ee12ad",
+      "bytes": 45791
     },
     {
       "path": "src/service-cli.ts",
@@ -1745,8 +1750,8 @@
     },
     {
       "path": "src/workspace-protection.ts",
-      "sha256": "14072bbe8f7283cd4d1a3e7da5e2d7533f34318d9dccd05a2bc00e27d716d9a6",
-      "bytes": 37544
+      "sha256": "7124b33040694fc6286bcc352160efc645b1721ea7e00535c36b31b98aa47948",
+      "bytes": 38184
     },
     {
       "path": "src/workspace-workers.ts",
@@ -2015,8 +2020,8 @@
     },
     {
       "path": "test/cross-review-repair.test.ts",
-      "sha256": "73ca89dbbc2cd6a1d698a2a814e2f408024d5018012ae450ff925c4d99abd382",
-      "bytes": 13507
+      "sha256": "258eac9a3cc121504d3f84ef27fdc9e22d87ce4684ed89f1f53935ad45b6296e",
+      "bytes": 23984
     },
     {
       "path": "test/cross-review-report.test.ts",

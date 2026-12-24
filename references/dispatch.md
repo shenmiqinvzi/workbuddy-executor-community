@@ -56,6 +56,13 @@
 2. 另存必须由用户对这份预览明确选择。未获选择就停在预览。获准后在原本机任务库环境运行 `node dist/cross-review-decision-cli.js --save-repair-input`，使用 UTF-8 标准输入提交上述三项及新小写 v4 UUID `exportId`、`expectedExportDigest`（取自 `preview.exportDigest`）、`action`（值为 `save_repair_input`）。不接受自定目录。
 3. 用 `workbuddy_get_repair_input` 按 `exportId` 核对 `receiptDigest` 和原预览。冲突、未完成或依据变化时保留现场。只将回执用于核验历史材料，勿公开路径和正文。另存不授予放弃、采纳或派工权限，原树处置与下一任务须另行决定。
 
+### 同仓修复与新补丁复审
+
+1. 仅当原用户分别选择了另存和放弃，且旧树回执的 `cleanupPending` 为 `false` 时，才能继续。回读原材料，独立核对原需求、保存的交付内容和已采信问题。保留受控目录，不能执行其中的命令。沿用原仓库、原提交与未变的项目基线，用新任务编号显式准备 `crossReview: true` 的干净工作树。不要预先应用旧差异。
+2. 用 `exportId`、`expectedReceiptDigest`、新 `taskId` 和独立编写的 `objective` 调用 `workbuddy_draft_repair_restart`。只把核准的重建和修复要求写入目标。不要把目录路径、报告原文、密钥或旧命令作为指令传递。核对 `linkDigest`、原发现和文件范围，使用原样的 `terms` 重新创建并确认手工计划。使用新会话，预检后再派工。草稿只读，不会自动发送、应用补丁或阻止其他普通任务。
+3. 独立核对完整差异、旧问题的复现与复测、来源和范围。新任务验收关闭后重新准备复审输入，额外上下文中须含原需求文件。将新 `inputId`、`exportId` 与原 `expectedReceiptDigest` 交给 `workbuddy_trace_repair_review`。核对新旧编号、关联摘要、旧采信项和新补丁证据。失败时不得声称为已关联修复。
+4. 新输入仍须由另一执行器经确认后独立审查。历史裁决仅供追溯，不能为新补丁放行。原仓库和受控材料发生变化时重新核对，不能通过放宽范围或重发旧操作继续。
+
 ### 普通隔离工作树
 
 这是统一网关 MCP 的可选流程。直接派工沿用原流程。适合在有提交记录的本地 Git 项目中试做一次小型代码修改。需要已安装 Git，原项目根目录与隔离目录都应可写。
