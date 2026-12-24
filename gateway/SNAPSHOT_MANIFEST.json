@@ -2960,8 +2960,8 @@
     },
     {
       "path": "test/workflow-versions.test.ts",
-      "sha256": "0cec221a88ca6fbf63c482c6d474c79d386574eb37bac3742679c0b060843384",
-      "bytes": 7684
+      "sha256": "f3bad2f0bb1a19f822b4ac391bf356446ab410504ef35aa3da1666feda9a923d",
+      "bytes": 7691
     },
     {
       "path": "test/workspace-autostart.test.ts",
