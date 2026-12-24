@@ -70,8 +70,18 @@ type Derived = {stage:Stage;draftId:string;inputDigest:string;files:Record<strin
 
 // Only trusted, independently checked excerpts cross a stage boundary. Re-read
 // the evidence on every use. A stale ancestor also blocks its descendants.
-function resolveInputs(plan:StagePlan, records:HandoffRecord[], readers:StageReaders, stageId:string) {
+function inputResolver(plan:StagePlan, records:HandoffRecord[], readers:StageReaders) {
   const memo = new Map<string,Derived>(), inspected = new Set<string>();
+  function verify(parent:Derived,record:HandoffRecord) {
+    if (record.inputDigest !== parent.inputDigest || record.draftId !== parent.draftId) return stale();
+    if (inspected.has(parent.draftId)) return;
+    const source = readers.evidence({taskId:record.taskId,workspace:plan.workspace,projectId:plan.projectId,stage:parent.stage,
+      draftId:parent.draftId,inputDigest:parent.inputDigest});
+    const names = Object.keys(record.paths);
+    const current = {...record,...receipt(record.level,source,parent.stage,names),paths:proofPaths(names,source)};
+    if (operationDigest(current) !== operationDigest(record)) return stale();
+    inspected.add(parent.draftId);
+  }
   function resolve(id:string):Derived {
     const cached = memo.get(id);
     if (cached) return cached;
@@ -83,15 +93,7 @@ function resolveInputs(plan:StagePlan, records:HandoffRecord[], readers:StageRea
       const parent = resolve(edge.stageId);
       const record = records.find(item => item.stageId === edge.stageId);
       if (!record || rank[record.level] < rank[edge.requirement]) return waiting();
-      if (record.inputDigest !== parent.inputDigest || record.draftId !== parent.draftId) return stale();
-      if (!inspected.has(parent.draftId)) {
-        const source = readers.evidence({taskId:record.taskId,workspace:plan.workspace,projectId:plan.projectId,stage:parent.stage,
-          draftId:parent.draftId,inputDigest:parent.inputDigest});
-        const names = Object.keys(record.paths);
-        const current = {...record,...receipt(record.level,source,parent.stage,names),paths:proofPaths(names,source)};
-        if (operationDigest(current) !== operationDigest(record)) return stale();
-        inspected.add(parent.draftId);
-      }
+      verify(parent,record);
       for (const [name,sha] of Object.entries(record.paths)) {
         if (files.has(name) && files.get(name) !== sha) return stale();
         files.set(name,sha);
@@ -110,7 +112,7 @@ function resolveInputs(plan:StagePlan, records:HandoffRecord[], readers:StageRea
     memo.set(id,value);
     return value;
   }
-  return resolve(stageId);
+  return {resolve,verify};
 }
 function diagnose(error:unknown, stageId:string) {
   const known = error instanceof AdmissionError && error.code.startsWith("STAGE_");
@@ -125,8 +127,31 @@ export class StageHandoffs {
     const valid = validateStagePlan(editStagePlan(plan),this.plans.maxAttempts);
     if (!valid.ok || valid.projectId !== plan.projectId) return refuse("STAGE_PROJECT_CHANGED","请重新核对项目身份、写范围与检查。");
     const records = this.plans.records(plan);
-    const inputs = resolveInputs(plan,records,this.readers,request.stageId);
+    const inputs = inputResolver(plan,records,this.readers).resolve(request.stageId);
     return {plan,records,...inputs};
+  }
+  // One snapshot and one proof read per predecessor, including diamond graphs.
+  // Selecting a target and checking its bytes still happens at draft time.
+  assess(plan:StagePlan) {
+    const records = this.plans.records(plan);
+    const graph = inputResolver(plan,records,this.readers);
+    const states = plan.bindings.map(({stageId,draftId}) => {
+      const record = records.find(row => row.draftId === draftId);
+      try {
+        const inputs = graph.resolve(stageId);
+        if (record && record.inputDigest === inputs.inputDigest) {
+          graph.verify(inputs,record);
+          return {stageId,draftId,inputDigest:inputs.inputDigest,record,issue:null};
+        }
+        return {stageId,draftId,inputDigest:inputs.inputDigest,record:null,issue:null};
+      } catch (error) {
+        return {stageId,draftId,inputDigest:null,record:null,
+          issue:error instanceof AdmissionError ? error.code : "STAGE_HANDOFF_UNAVAILABLE"};
+      }
+    });
+    if (operationDigest(this.plans.get(plan.id)) !== operationDigest(plan) ||
+        operationDigest(this.plans.records(plan)) !== operationDigest(records)) return stale();
+    return states;
   }
   record(input:HandoffInput) {
     try {

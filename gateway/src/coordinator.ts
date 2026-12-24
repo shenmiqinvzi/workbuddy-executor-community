@@ -20,7 +20,7 @@ import { validateSupportedTaskContract, contractExecution, validateTaskScope, ty
 import { AdmissionError, defaultModelPolicy, enforceModelPolicy, type ModelObservation } from "./collaboration.js";
 import { admitCommandSpecs, admitContractCommandChecks, commandSpecAdmissionMessage } from "./command-spec.js";
 
-import type { OperationOptions, OperationRecord } from "./operation-admission.js";
+import type { OperationOptions, OperationRecord, SendReservation } from "./operation-admission.js";
 import type { WorkspaceDispatchGuard } from "./workspace-protection.js";
 
 /**
@@ -87,7 +87,7 @@ export class TaskCoordinator {
   private requireDesktop(): void {
     if (!["desktop-acp", "desktop-queue"].includes(this.config.backend)) throw new Error("Desktop supervision requires WORKBUDDY_BACKEND=desktop-queue or desktop-acp. CLI and hidden gateway execution do not prove execution in your WorkBuddy desktop conversation.");
   }
-  async send(input: SendTaskInput, recheck?: () => void) {
+  async send(input: SendTaskInput, recheck?: () => void, onReserved?: SendReservation) {
     this.requireDesktop();
     input = structuredClone(input);
     const contractId = (input.contract as { taskId?: string } | undefined)?.taskId;
@@ -100,7 +100,7 @@ export class TaskCoordinator {
     const original = this.store.operations.originalBinding(taskId) as { timeoutSeconds?: number } | null;
     const parameters = { ...terms, taskId, workspace: input.workspace ? path.resolve(input.workspace) : undefined, sessionMode: input.sessionMode ?? "existing", timeoutSeconds: input.timeoutSeconds ?? original?.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 };
     return this.store.operations.run("send", taskId, "workbuddy", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { backend: this.config.backend, sessionId: input.sessionId ?? null, contract: input.contract ?? null, model: input.model ?? null, maxAttempts: this.config.maxTaskAttempts ?? 3, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 }, operation => this.sendAdmitted({ ...input, taskId }, operation, recheck));
+      { backend: this.config.backend, sessionId: input.sessionId ?? null, contract: input.contract ?? null, model: input.model ?? null, maxAttempts: this.config.maxTaskAttempts ?? 3, timeoutSeconds: input.timeoutSeconds ?? this.config.taskTimeoutSeconds ?? 1800 }, operation => this.sendAdmitted({ ...input, taskId }, operation, recheck), onReserved);
   }
   private async prepareWorkspace(operation: OperationRecord | undefined, input: { workspace: string; sessionId?: string; title?: string; model: string; workerKey?: string }, scopeGuard: WorkspaceDispatchGuard) {
     if (!operation) throw new AdmissionError("OPERATION_REQUIRED", "Only the admitted send operation may prepare its native route.");

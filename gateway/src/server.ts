@@ -18,6 +18,7 @@ import { registerTaskProjectionTool } from "./task-view-reader.js";
 import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 import { StagePlans } from "./stage-plans.js";
+import { StageQueue } from "./stage-queue.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -151,8 +152,19 @@ server.tool("workbuddy_finish_worktree", "Only after the user explicitly chooses
   taskId, decision: z.enum(["adopt", "discard"]), previewId: z.string().regex(/^[0-9a-f]{64}$/),
 }, ({ taskId, decision, previewId }) => guard(async () => ({ ok: true, receipt: store.worktrees.finish(taskId, decision, previewId) })));
 
+const selectedCatalog = (preferred:string[]) => desktopModelCatalog(config,process.env,readOnlyCatalogReaders(),preferred);
 const inspectRequest = (input: Parameters<typeof inspectGatewayRequest>[0]) =>
-  inspectGatewayRequest(input, store, config.dbFile, preferred => desktopModelCatalog(config, process.env, readOnlyCatalogReaders(), preferred));
+  inspectGatewayRequest(input,store,config.dbFile,selectedCatalog);
+const stageQueue = new StageQueue(store,tasks,stagePlans,runsDirectory(config),selectedCatalog);
+server.tool("workbuddy_get_stage_queue","Read current dependency, task and confirmation status. Does not synchronize or start tasks.",
+  {id:planKey,revision:version.optional()},({id,revision}) => guard(async()=>({ok:true,queue:stageQueue.view(id,revision)})));
+const stageStart = {reference:stageReceipt,taskId,operationId:z.string().min(1).max(512),
+  workspace:z.string().min(1),sessionId:z.string().min(1).optional(),contract:z.unknown()};
+server.tool("workbuddy_preview_stage_start","Recheck the next eligible task against its authorized manual agreement, live catalog, rate, session and target. A preview does not issue a confirmation.",
+  stageStart,input=>guard(async()=>({ok:true,review:await stageQueue.review(input)})));
+server.tool("workbuddy_start_stage","Submit only one reviewed queue stage. Requires the exact task's one-time confirmation from the trusted application. On interruption recover the original operation instead of starting again.",
+  {...stageStart,confirmationId:z.string().min(1).max(128),detail},
+  ({confirmationId,detail,...input})=>guard(()=>stageQueue.start(input,confirmationId),detail));
 server.tool("workbuddy_preflight", "Read-only check of a project-routed WorkBuddy model or unified contract, session, scope and command inputs. Supply the same target fields to send_task with preflightFingerprint. Never prepares a model, runs a check or grants permission.",
   gatewayPreflightFields, input => guard(() => inspectRequest(input)));
 

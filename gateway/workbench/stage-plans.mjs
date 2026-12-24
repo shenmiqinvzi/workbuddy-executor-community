@@ -3,6 +3,12 @@ import { formatTime } from './model.mjs';
 
 const requirements = {report: '只需报告', accepted: '需已验收成果', adopted: '需写回原项目'};
 const handoffLevels = {report:'仅核对报告', accepted:'已验收', adopted:'已采纳至原项目'};
+const queueStatuses = {
+    waiting_dependency:['等待前置阶段','neutral'], waiting_confirmation:['待确认','warning'],
+    ready:['已就绪','active'], running:['执行中','active'], needs_review:['待验收','warning'],
+    waiting_handoff:['待交接','warning'], waiting_adoption:['待采纳','warning'], completed:['已完成','positive'],
+    blocked:['已阻塞','negative'], cancelled:['已取消','neutral'], paused:['已暂停','warning'], reconcile:['待对账','warning']
+};
 const fieldLabels = {id:'编号', title:'计划名称', objective:'目标', workspace:'项目目录', expectedRevision:'计划版本',
     role:'角色', dependencies:'前置阶段', requirement:'前置条件', inputRefs:'输入引用', allowedChanges:'允许修改',
     permittedMetadata:'元数据范围', deliverables:'预期产物', deliveryConditions:'交付条件', requiredChecks:'必需检查',
@@ -118,18 +124,59 @@ function handoffDetail(entry) {
         hint('记录仅反映当时的核对结果。执行前仍需核对当前输入和前置条件。'));
 }
 
-function detail(plan, handoffs) {
+const queueId = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cs}]/u.test(value);
+function matchedQueue(plan, queue) {
+    if (queue?.revision !== plan.revision || !Array.isArray(queue.stages) || queue.stages.length > limit) return;
+    const rows = new Map();
+    for (const row of queue.stages) {
+        const binding = plan.bindings?.find(item => item.stageId === row?.stageId);
+        if (!binding || !binding.draftId || binding.draftId !== row.draftId ||
+            typeof row.status !== 'string' || !Object.hasOwn(queueStatuses,row.status) ||
+            (row.reason !== null && typeof row.reason !== 'string') ||
+            (row.taskId !== null && !queueId(row.taskId))) continue;
+        if (rows.has(row.stageId)) return;
+        rows.set(row.stageId,row);
+    }
+    if (!rows.size) return;
+    const next = rows.get(queue.nextStageId);
+    const nextIndex = next?.status === 'waiting_confirmation' ? plan.stages.findIndex(stage => stage.id===next.stageId) : -1;
+    return {rows,nextIndex};
+}
+
+function queueSummary(plan, {rows,nextIndex}) {
+    const complete = plan.stages.every(stage => rows.has(stage.id));
+    const count = (...statuses) => [...rows.values()].filter(row => statuses.includes(row.status)).length;
+    const next = plan.stages[nextIndex];
+    return el('section',{class:'stage-queue','aria-label':'串行队列'},
+        el('strong',{},'串行队列'),
+        el('span',{class:'master-muted'},complete
+            ? '已完成 ' + count('completed') + ' / ' + plan.stages.length + ' · 待采纳 ' + count('waiting_adoption') +
+                ' · 阻塞 ' + count('blocked','reconcile') + ' · 已取消 ' + count('cancelled')
+            : '部分阶段状态缺失，请刷新计划。'),
+        next ? el('p',{},'下一步待确认 · 第 ' + (nextIndex+1) + ' 阶段 ' + next.role + '（' + next.id + '）') : null);
+}
+
+function detail(plan, handoffs, queue, taskLink) {
     return el('section', {class:'stage-detail'},
         el('article', {class:'master-card'}, el('div', {class:'master-step'}, plan.id + ' · 第 ' + plan.revision + ' 版 · ' + plan.stages.length + ' 个阶段'),
             el('h2', {}, plan.title), el('p', {class:'master-text'}, plan.objective),
-            hint('项目目录 ' + plan.workspace), hint('项目编号 ' + plan.projectId + (plan.updatedAt ? ' · 更新于 ' + formatTime(plan.updatedAt) : ''))),
+            hint('项目目录 ' + plan.workspace), hint('项目编号 ' + plan.projectId + (plan.updatedAt ? ' · 更新于 ' + formatTime(plan.updatedAt) : '')),
+            queue ? queueSummary(plan,queue) : null),
         plan.stages.map((stage,index) => {
             const binding = plan.bindings?.find(item => item.stageId === stage.id);
             const entry = handoffFor(plan,binding,handoffs);
+            const row = queue?.rows.get(stage.id);
+            const [status,tone] = row ? queueStatuses[row.status] : [];
+            const reconcile = row?.status==='reconcile' && queueId(row.operationId);
             return el('details', {class:'master-card stage-detail-row'},
-                el('summary', {}, (index+1) + ' · ' + stage.role + '（' + stage.id + '）',
+                el('summary', {'aria-current':queue?.nextIndex===index ? 'step' : null}, (index+1) + ' · ' + stage.role + '（' + stage.id + '）',
+                    row ? el('span', {class:'master-status stage-queue-status '+tone},status) : null,
                     el('span', {class:'master-muted'}, stage.dependencies.length + ' 个前置 · ' + stage.requiredChecks.length + ' 项检查'),
                     entry ? el('span', {class:'master-status'}, '第 ' + entry.revision + ' 版交接 · ' + handoffLevels[entry.level]) : null),
+                row?.reason || row?.taskId || reconcile ? el('div',{class:'stage-queue-note'},
+                    row.reason ? el('span',{},row.reason) : null,
+                    reconcile ? el('span',{},'操作编号 '+row.operationId) : null,
+                    row.taskId ? taskLink(row.taskId,'查看原任务 · '+row.taskId+' →') : null) : null,
                 el('p', {class:'master-text'}, stage.objective),
                 entry ? handoffDetail(entry) : null,
                 el('dl', {class:'stage-facts'},
@@ -139,7 +186,7 @@ function detail(plan, handoffs) {
                     pair('交付条件',textList(stage.deliveryConditions)), pair('必需检查',textList(stage.requiredChecks.map(checkDescription))),
                     pair('预算',stage.timeoutSeconds + ' 秒 · 最多 ' + stage.maxAttempts + ' 轮'),
                     binding ? pair('草稿编号',binding.draftId) : null,
-                    binding && (!entry || binding.taskId && binding.taskId !== entry.taskId)
+                    binding && !row?.taskId && (!entry || binding.taskId && binding.taskId !== entry.taskId)
                         ? pair('实际任务',binding.taskId || '尚未关联') : null));
         }));
 }
@@ -243,7 +290,7 @@ function stageEditor(draft,index,select) {
     return el('div', {class:'stage-layout'},nav,form);
 }
 
-export function createStagePlans({fetcher, request, canEditPlans, visible}) {
+export function createStagePlans({fetcher, request, canEditPlans, visible, taskLink}) {
     const body=el('div');
     const notice=el('div', {class:'master-notice',role:'status',tabindex:-1});
     const host=el('section', {class:'master-body stage-plans','aria-label':'阶段计划'},
@@ -280,14 +327,14 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
                 plans=result.plans;
                 id=plans.find(row=>row.id===selected.plan?.id)?.id || plans[0]?.id;
             }
-            const {plan, handoffs}=id ? await get(id) : {plan:null};
+            const {plan, handoffs, queue, queueUnavailable}=id ? await get(id) : {plan:null};
             if (!current(token)) return;
             if (id && (plan?.id!==id || !Number.isInteger(plan.revision) || plan.revision<1))
                 throw Error('计划编号或版本不符。');
             if (plan) editCopy(plan,true);
-            selected={plan,handoffs};
-            finish();
-            browse();
+            selected={plan,handoffs,queue:plan && matchedQueue(plan,queue)};
+            finish(queueUnavailable ? '无法核对串行队列。已保留阶段计划，请查原任务。' : '');
+            browse(selected.queue);
         } catch(error) {
             if (!current(token)) return;
             finish('无法读取阶段计划。'+error.message+(selected.plan?' 已保留上次读取的版本。':''));
@@ -317,7 +364,7 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
             if (current(token)) finish(error instanceof SyntaxError?'请使用有效的 JSON 提案文件。':error.message);
         }
     }
-    function browse() {
+    function browse(queue) {
         const {plan,handoffs}=selected;
         const chooser=plans.length ? selection('选择阶段计划',plans.map(row=>[row.id,
             row.title+' · 第 '+row.revision+' 版 · '+row.stageCount+' 阶段']),plan?.id||'',id=>void load(id)) : null;
@@ -329,7 +376,7 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
                 file,action('导入本机提案',()=>file.click()));
             if (plan) tools.append(action('编辑计划',()=>begin(editCopy(plan,true))));
         }
-        body.replaceChildren(tools,plan?detail(plan,handoffs):hint('尚无阶段计划。'));
+        body.replaceChildren(tools,plan?detail(plan,handoffs,queue,taskLink):hint('尚无阶段计划。'));
     }
     function edit(focus = true) {
         const fixed=draft.expectedRevision!==null;
@@ -349,7 +396,12 @@ export function createStagePlans({fetcher, request, canEditPlans, visible}) {
             field('项目绝对路径','workspace',draft.workspace,v=>{draft.workspace=v;},{readonly:fixed}),
             field('总目标','objective',draft.objective,v=>{draft.objective=v;},{rows:2}));
         const tools=bar(action('预览计划',()=>void submit(false),{class:'master-button stage-primary'}),
-            action('放弃编辑',()=>{if(!busy){draft=null;preview=null;finish();browse();}}),
+            action('放弃编辑',()=>{
+                if (busy) return;
+                draft=null; preview=null; finish();
+                if (selected.queue) void load(selected.plan.id);
+                else browse();
+            }),
             hint('编号以字母或数字开头，最多 64 位，可含点、横线和下划线。'));
         area.append(stageEditor(draft,index,select));
         body.replaceChildren(plan,tools,area);

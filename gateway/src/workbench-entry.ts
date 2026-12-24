@@ -1,5 +1,5 @@
 import { masterFile, listMasters } from "./master-tasks.js";
-import { StagePlans } from "./stage-plans.js";
+import { workbenchStagePlans } from "./stage-queue-view.js";
 /**
  * Composition root for stage-2 task reads and optional quota observations.
  *
@@ -131,7 +131,7 @@ async function serveFull(config: Config): Promise<void> {
   const server = new WorkbenchHttpServer({
     service,
     masterTasks: { list: () => listMasters(masterFile(config.dbFile)) },
-    stagePlans: new StagePlans(config.dbFile, config.maxTaskAttempts ?? 3),
+    stagePlans: workbenchStagePlans(store,runsDirectory(config),config.maxTaskAttempts ?? 3),
     statistics,
     productivity: productivity.sources,
     // L07: the saved automation policy, its revisions, recorded decisions and the

@@ -1,6 +1,6 @@
 import type { TaskCoordinator, SendTaskInput } from "./coordinator.js";
 import type { DshTaskCoordinator } from "./dsh-coordinator.js";
-import type { OperationOptions } from "./operation-admission.js";
+import type { OperationOptions, SendReservation } from "./operation-admission.js";
 import type { RecoveryInput } from "./operation-recovery.js";
 import type { ReviewOptions, ReviewInput } from "./task-reviews.js";
 import { AdmissionError, defaultModelPolicy } from "./collaboration.js";
@@ -408,7 +408,7 @@ export class TaskApplicationService {
 
   // Keep the caller's live checks out of the serializable submission and
   // operation digest. Only an executor admitting a fresh send may call them.
-  async send(input: SendTaskInput, recheck?: () => void) {
+  async send(input: SendTaskInput, recheck?: () => void, onReserved?: SendReservation) {
     const executor = (input.contract as { execution?: { executorId?: unknown } } | undefined)?.execution?.executorId === "dsh" ? "dsh" : "workbuddy";
     const prior = input.operationId ? this.coordinator.store.operations.get(input.operationId) : null;
     if (prior && prior.executor !== executor) throw new AdmissionError("OPERATION_CONFLICT", "The original operation selected a different executor.");
@@ -423,9 +423,9 @@ export class TaskApplicationService {
     if ((input.contract as { execution?: { executorId?: unknown } } | undefined)?.execution?.executorId === "dsh") {
       if (!this.dsh) throw new AdmissionError("EXECUTOR_UNAVAILABLE", "The original DSH adapter is unavailable; WorkBuddy cannot take over its task");
       if (!input.sessionId || input.constraints !== undefined || input.acceptanceCommands !== undefined || input.scope !== undefined || input.model !== undefined || input.timeoutSeconds !== undefined || input.sessionMode === "new") throw new AdmissionError("TASK_CONFLICT", "DSH requires an explicit original session and immutable contract terms");
-      return this.dsh.send({ contract: input.contract, objective: input.objective, sessionId: input.sessionId, taskId: input.taskId, workspace: input.workspace, operationId: input.operationId, expectedRevision: input.expectedRevision, expectedAttemptId: input.expectedAttemptId }, recheck);
+      return this.dsh.send({ contract: input.contract, objective: input.objective, sessionId: input.sessionId, taskId: input.taskId, workspace: input.workspace, operationId: input.operationId, expectedRevision: input.expectedRevision, expectedAttemptId: input.expectedAttemptId }, recheck, onReserved);
     }
-    return this.coordinator.send(input, recheck);
+    return this.coordinator.send(input, recheck, onReserved);
   }
   private dshFor(taskId: string) {
     if (!this.coordinator.store.dshBindings.forTask(taskId)) return undefined;

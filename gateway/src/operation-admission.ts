@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
+import { types } from "node:util";
 import { AdmissionError } from "./collaboration.js";
 import type { StoredTask, TaskStore } from "./task-store.js";
 
@@ -34,6 +35,22 @@ export interface OperationRecord {
   preparationObservation?: PreparationObservation;
   createdAt: string; updatedAt: string; result?: unknown; error?: { code: string; message: string; detail?: string };
 }
+export type SendReservation = (operation: OperationRecord) => void;
+
+// The callback may write to this store inside admission's synchronous
+// transaction. It must never resume after the transaction has ended.
+function reserveSend(onReserved: SendReservation, record: OperationRecord) {
+  const invalid = () => new AdmissionError("INVALID_OPERATION", "派工预留必须同步完成，请重新核对队列。");
+  if (types.isAsyncFunction(onReserved)) throw invalid();
+  const result: unknown = onReserved(structuredClone(record));
+  if (types.isPromise(result)) {
+    // A rejected promise must not become an unhandled process-level failure.
+    void result.catch(() => undefined);
+    throw invalid();
+  }
+  if (typeof (result as { then?: unknown } | null)?.then === "function") throw invalid();
+}
+
 export class OperationOutcomeError extends AdmissionError {
   constructor(readonly operationId: string, readonly operationState: OperationState) {
     super("OUTCOME_UNKNOWN", "Observe the original operation and task; execution will not be retried automatically.");
@@ -363,7 +380,7 @@ export class OperationAdmission {
       if (owner?.taskId === taskId) this.db.prepare("DELETE FROM workflow_capacity WHERE slot=1").run();
     });
   }
-  private admit(kind: string, taskId: string, executor: string, parameters: unknown, options: OperationOptions, binding: unknown, capacity: boolean): { record: OperationRecord; fresh: boolean } {
+  private admit(kind: string, taskId: string, executor: string, parameters: unknown, options: OperationOptions, binding: unknown, capacity: boolean, onReserved?: SendReservation): { record: OperationRecord; fresh: boolean } {
     const legacy = options.operationId === undefined;
     const operationId = options.operationId ?? `compat:${kind}:${taskId}:${operationDigest(parameters)}`;
     if (typeof operationId !== "string" || !operationId.trim() || operationId.length > 512) throw new AdmissionError("INVALID_OPERATION", "Use a stable bounded operationId.");
@@ -392,6 +409,9 @@ export class OperationAdmission {
         expectedAttemptId: legacy ? task?.attemptId ?? null : options.expectedAttemptId ?? null,
         executor, binding, state: "reserved", createdAt: now, updatedAt: now };
       this.db.prepare("INSERT INTO task_operations VALUES (?,?,?,?,?)").run(operationId, taskId, kind, record.state, JSON.stringify(record));
+      // A new operationId can still be a read of a previously created task.
+      // Only its original send can reserve a queue entry with the shared slot.
+      if (capacity && kind === "send" && !task && onReserved) reserveSend(onReserved, record);
       return { record, fresh: true };
     });
   }
@@ -439,8 +459,8 @@ export class OperationAdmission {
     if (record.state === "rejected") throw new AdmissionError(record.error?.code ?? "OPERATION_REJECTED", record.error?.message ?? "The original operation was rejected.");
     throw new OperationOutcomeError(record.operationId, record.state);
   }
-  run<T extends object>(kind: string, taskId: string, executor: string, parameters: unknown, options: OperationOptions, binding: unknown, action: (operation: OperationRecord) => Promise<T>): Promise<T & OperationReceipt> {
-    const { record, fresh } = this.admit(kind, taskId, executor, parameters, options, binding, true);
+  run<T extends object>(kind: string, taskId: string, executor: string, parameters: unknown, options: OperationOptions, binding: unknown, action: (operation: OperationRecord) => Promise<T>, onReserved?: SendReservation): Promise<T & OperationReceipt> {
+    const { record, fresh } = this.admit(kind, taskId, executor, parameters, options, binding, true, onReserved);
     if (!fresh) {
       if (record.state !== "succeeded") this.assertUnresolved(record);
       const pending = this.pending.get(record.operationId);

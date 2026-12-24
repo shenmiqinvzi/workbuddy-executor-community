@@ -24,12 +24,12 @@ function proposal() {
 const savedPlan = () => ({...proposal(),id:'station',workspace,projectId:'project-1',revision:1,
     bindings:[{stageId:'backend',draftId:'draft-server',taskId:null}]});
 
-async function open({saved=savedPlan(),desktop=true,override,otherPlans=[],getDetail}={}) {
+async function open({saved=savedPlan(),desktop=true,override,otherPlans=[],getDetail,onTask}={}) {
     installMiniDom();
     document.documentElement={style:{overflow:''}};
     const reads=[],requests=[];
     let pending, available=desktop, timer;
-    const view=mountMasterView({interval:callback=>{timer=callback;},canEditPlans:()=>available,
+    const view=mountMasterView({onTask,interval:callback=>{timer=callback;},canEditPlans:()=>available,
         fetcher:async url=>{
             reads.push(url);
             if(url.endsWith('/master-tasks')) return Response.json({masterTasks:[{id:'legacy',title:'旧主任务',subtasks:[]}]});
@@ -132,19 +132,22 @@ test('U8.3 rejects mismatched drafts, invalid versions and malformed handoff fie
     }
 });
 
-test('U8.3 changing plans clears prior handoffs immediately and tolerates a legacy detail response',async()=>{
-    const plan=savedPlan(), other={...savedPlan(),id:'other',title:'新计划'};
+test('U8.3/U9.1 changing plans clears handoffs and the queue immediately and tolerates a legacy detail response',async()=>{
+    const {plan,queue}=queued(), other={...plan,id:'other',title:'新计划'};
     let resolveOther;
     const next=new Promise(resolve=>{resolveOther=resolve;});
     const {panel,change,requests}=await open({saved:plan,otherPlans:[other],getDetail:id=>id===plan.id
-        ? Response.json({plan,handoffs:[handoff()]}) : next});
+        ? Response.json({plan,handoffs:[handoff()],queue}) : next});
     assert.match(panel.textContent,/后端接口已核对/);
+    assert.ok(panel.querySelector('.stage-queue'));
     change(panel.querySelector('.stage-plans').querySelector('select'),'other');
     assert.doesNotMatch(panel.textContent,/后端接口已核对/);
+    assert.equal(panel.querySelector('.stage-queue'),null);
     resolveOther(Response.json({plan:other}));
     await tick();
     assert.match(panel.querySelector('.stage-detail').textContent,/新计划/);
     assert.equal(panel.querySelector('.stage-handoff'),null);
+    assert.equal(panel.querySelector('.stage-queue'),null);
     assert.deepEqual(requests,[]);
 });
 
@@ -165,6 +168,90 @@ test('U8.3 plan edits and previews do not relay or reuse handoffs even when bind
     assert.equal(panel.querySelector('.stage-handoff'),null);
     assert.deepEqual(requests.map(item=>item.action),['stages_preview','stages_save']);
     assert.doesNotMatch(JSON.stringify(requests),/handoffs|task-server|后端接口已核对/);
+});
+
+function queued(statuses=['completed','waiting_adoption','waiting_confirmation','waiting_dependency','blocked','cancelled']) {
+    const plan=savedPlan();
+    plan.bindings=stageNames.map(stageId=>({stageId,draftId:stageId==='backend'?'draft-server':'draft-'+stageId,taskId:null}));
+    const stages=plan.bindings.map((binding,index)=>({...binding,status:statuses[index],reason:null}));
+    return {plan,queue:{revision:plan.revision,nextStageId:stages.find(row=>row.status==='waiting_confirmation')?.stageId??null,stages}};
+}
+
+test('U9.1 read-only queue counts deliveries and highlights only the next stage selected by the gateway',async()=>{
+    const {plan,queue}=queued();
+    queue.stages[2].reason='请核对本阶段的目录、范围与费用。';
+    queue.stages.reverse();
+    const {panel,requests,reads,click}=await open({saved:plan,desktop:false,getDetail:()=>Response.json({plan,queue})});
+    const summary=panel.querySelector('.stage-queue');
+    assert.match(summary.textContent,/已完成 1 \/ 6 · 待采纳 1 · 阻塞 1 · 已取消 1/);
+    assert.match(summary.textContent,/下一步待确认 · 第 3 阶段 后端实现（backend）/);
+    assert.deepEqual(panel.querySelectorAll('.stage-queue-status').map(node=>node.textContent),
+        ['已完成','待采纳','待确认','等待前置阶段','已阻塞','已取消']);
+    const row=panel.querySelectorAll('.stage-detail-row')[2];
+    assert.equal(row.querySelector('summary').getAttribute('aria-current'),'step');
+    assert.match(row.textContent,/目录、范围与费用/);
+    assert.equal(panel.querySelector('.stage-detail').querySelector('button'),null);
+    assert.equal(reads.length,3);
+    queue.nextStageId=null;
+    await click('刷新计划');
+    assert.doesNotMatch(panel.querySelector('.stage-queue').textContent,/下一步待确认/);
+    assert.deepEqual(requests,[]);
+});
+
+test('U9.1 distinguishes queue state from prior handoffs and opens the exact original task with no dispatch',async()=>{
+    const {plan,queue}=queued(['ready','running','needs_review','waiting_handoff','paused','reconcile']);
+    const taskId='任务/x?#&2';
+    Object.assign(queue.stages[2],{taskId,reason:'<img src=x>请独立核对。',rawReport:'hidden report'});
+    Object.assign(queue.stages[5],{reason:'请核对原操作。',operationId:'op-6'});
+    let opened;
+    const {panel,requests}=await open({saved:plan,desktop:false,onTask:id=>{opened=id;},
+        getDetail:()=>Response.json({plan,queue,handoffs:[handoff()]})});
+    assert.deepEqual(panel.querySelectorAll('.stage-queue-status').map(node=>node.textContent),
+        ['已就绪','执行中','待验收','待交接','已暂停','待对账']);
+    assert.match(panel.querySelector('.stage-queue').textContent,/已完成 0 \/ 6 · 待采纳 0 · 阻塞 1/);
+    assert.match(panel.textContent,/操作编号 op-6/);
+    const row=panel.querySelectorAll('.stage-detail-row')[2];
+    assert.match(row.textContent,/待验收.*第 1 版交接 · 已验收.*<img src=x>请独立核对/s);
+    assert.equal(row.querySelector('img'),null);
+    assert.doesNotMatch(row.textContent,/hidden report|尚未关联/);
+    const link=row.querySelector('.master-link');
+    assert.equal(link.href,'#taskId='+encodeURIComponent(taskId));
+    link.onclick({preventDefault(){}});
+    assert.equal(opened,taskId);
+    assert.equal(panel.open,false);
+    assert.deepEqual(requests,[]);
+});
+
+test('U9.1 mismatched versions, drafts, unknown states, malformed identifiers and duplicate rows do not offer a next step',async()=>{
+    const {plan,queue}=queued();
+    const row={...queue.stages[2],taskId:'obsolete',reason:'旧状态'};
+    for (const data of [{...queue,revision:2,stages:[row]}, {...queue,stages:[row,row]},
+        ...[{draftId:'old'},{status:'unknown'},{taskId:{}},{reason:{}}].map(change=>({...queue,stages:[{...row,...change}]}))]) {
+        const {panel}=await open({saved:plan,getDetail:()=>Response.json({plan,queue:data})});
+        assert.equal(panel.querySelector('.stage-queue'),null);
+        assert.doesNotMatch(panel.textContent,/obsolete|旧状态|下一步待确认/);
+        assert.equal(panel.querySelectorAll('.stage-detail-row').length,6);
+    }
+});
+
+test('U9.1 discarding edits refreshes queue data, previews and saved responses never reuse it',async()=>{
+    const {plan,queue}=queued();
+    const {panel,click,requests}=await open({saved:plan,getDetail:()=>Response.json({plan,queue}),
+        override:()=>({ok:true,plan:{...plan,revision:2},queue:{...queue,revision:2},requestId:'review',digest:'terms'})});
+    const summary=()=>panel.querySelector('.stage-queue');
+    assert.match(summary().textContent,/下一步待确认/);
+    await click('编辑计划');
+    assert.equal(summary(),null);
+    queue.nextStageId=null;
+    await click('放弃编辑');
+    assert.doesNotMatch(summary().textContent,/下一步待确认/);
+    await click('编辑计划');
+    await click('预览计划');
+    assert.equal(summary(),null);
+    await click('确认保存');
+    assert.equal(summary(),null);
+    assert.deepEqual(requests.map(item=>item.action),['stages_preview','stages_save']);
+    assert.doesNotMatch(JSON.stringify(requests),/queue|nextStageId|waiting_confirmation/);
 });
 
 test('U8.1 import six stages, review, save once, reopen, edit and reread without any execution actions',async()=>{

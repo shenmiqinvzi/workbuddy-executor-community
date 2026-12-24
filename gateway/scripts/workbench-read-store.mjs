@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../dist/task-store.js';
+import { CollaborationRegistry } from '../dist/collaboration.js';
+import { DshBindingStore } from '../dist/dsh-bindings.js';
 import { OperationAdmission, operationDigest, readCapacityOccupant } from '../dist/operation-admission.js';
 import { RecoveryStore } from '../dist/operation-recovery.js';
 import { TaskWorktrees } from '../dist/task-worktrees.js';
@@ -26,6 +28,15 @@ function describeDispatch(row) {
     }, { now: Date.now(), alive: aliveCheck });
     return { requestId: String(row.request_id), state: String(row.state), code: text(row.code), message: text(row.message), updatedAt: String(row.updated_at), settlement: lease.settlement, settlementReason: lease.reason, heartbeatAgeMs: lease.heartbeatAgeMs, ownerAlive: lease.ownerAlive };
 }
+// Keep the queue's internal evidence queries separate from the public panel
+// surface. Closing the original reader closes the only database connection.
+const stageReaders = new WeakMap();
+export function workbenchStageReadStore(store) {
+    const open = stageReaders.get(store);
+    if (!open) throw new Error('Stage queries require the original workbench reader.');
+    return open();
+}
+
 /** A narrow query facade over a genuinely read-only SQLite connection. Reuse
  * the existing public pure-query implementations, never their migrating store
  * constructor or any native/execution object. SQLite rejects unexpected writes.
@@ -271,5 +282,44 @@ export function openWorkbenchReadStore(file, options = {}) {
             declaration,
         };
     };
+    stageReaders.set(store, () => {
+        const operations = reader(OperationAdmission, { store: { recoveries } });
+        const collaboration = reader(CollaborationRegistry);
+        const dsh = reader(DshBindingStore);
+        const protection = reader(WorkspaceProtection);
+        // The shared queue, worktree and check ledgers use SELECT via prepare.
+        // Never expose the connection, a writable statement or an atomic API.
+        const database = Object.freeze({
+            prepare(sql) {
+                if (typeof sql !== 'string' || !/^\s*SELECT\b/i.test(sql)) throw new Error('Read-only stage query required.');
+                const query = db.prepare(sql);
+                return Object.freeze({ get: (...args) => query.get(...args), all: (...args) => query.all(...args) });
+            },
+        });
+        const stage = {
+            file, database, get: store.get, getContract: store.getContract, listAttempts: store.listAttempts,
+            operations: Object.freeze({
+                get: id => operations.get(id),
+                isClosed: task => operations.isClosed(task),
+            }),
+            collaboration: Object.freeze({
+                getTaskAdmission: id => collaboration.getTaskAdmission(id),
+                getAttempt: id => collaboration.getAttempt(id),
+            }),
+            dshBindings: Object.freeze({ forTask: id => dsh.forTask(id) }),
+            worktrees: Object.freeze({ status: id => trees.status(id) }),
+            workspaceProtection: Object.freeze({
+                readView: (id, attempt) => protection.readView(id, attempt),
+                latest: (id, attempt) => protection.latest(id, attempt),
+            }),
+        };
+        const reviews = reader(TaskReviews, { store: stage });
+        stage.reviews = Object.freeze({
+            get: (taskId, reviewId) => reviews.get(taskId, reviewId),
+            list: id => reviews.list(id),
+            evidenceBinding: (task, runsDir) => reviews.evidenceBinding(task, runsDir),
+        });
+        return Object.freeze(stage);
+    });
     return Object.freeze(store);
 }

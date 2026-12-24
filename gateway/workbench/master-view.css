@@ -73,6 +73,13 @@
 .stage-plans .stage-detail-row { padding:0 16px; margin-top:8px }
 .stage-detail-row summary { cursor:pointer; padding:12px 0; font-weight:600 }
 .stage-detail-row summary span { display:inline-block; font-weight:400; margin-left:12px }
+.stage-queue { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; padding-top:10px; border-top:1px solid #dce6df }
+.stage-queue p { flex-basis:100%; margin:0; color:#205f48; font-weight:600 }
+.stage-detail-row summary[aria-current="step"] { color:#205f48 }
+.stage-detail-row summary .stage-queue-status { font-weight:600 }
+.stage-queue-note { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; margin-bottom:10px; padding:8px 12px;
+    background:#f2f6f8; border-radius:6px; font-size:13px }
+.stage-queue-note .master-link { margin:0 }
 .stage-handoff { padding:10px 12px; margin-top:12px; background:#f4f8f6; border-left:3px solid #97b7a9; border-radius:4px }
 .stage-handoff h3 { font-size:14px; margin:0 }
 .stage-handoff .stage-facts { margin:8px 0 }
@@ -99,6 +106,7 @@
     .stage-index { position:static; max-height:180px }
     .stage-plans .master-card { padding:12px }
     .stage-detail-row summary span { display:block; margin:4px 0 0 16px }
+    .stage-detail-row summary .master-status { width:fit-content; max-width:calc(100% - 16px); box-sizing:border-box }
 }
 @media (max-width: 650px) {
     .master-grid { grid-template-columns: 1fr; }

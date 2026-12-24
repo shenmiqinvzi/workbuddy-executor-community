@@ -16,7 +16,7 @@ import { recordRequestObservation } from "./usage-attribution.js";
 import { harnessEventLikes, recordHarnessToolCalls, type HarnessEventLike } from "./statistics-harness-calls.js";
 import { readTaskProjection } from "./task-view-reader.js";
 
-import type { OperationOptions, OperationRecord } from "./operation-admission.js";
+import type { OperationOptions, OperationRecord, SendReservation } from "./operation-admission.js";
 import type { WorkspaceDispatchGuard } from "./workspace-protection.js";
 
 type ModelRate = { credits: string | null; observedAt: string };
@@ -83,14 +83,14 @@ export class DshTaskCoordinator {
     if (requireFree && (typeof rate.credits !== "string" || !/^x0(?:\.0+)?(?: credits)?$/i.test(rate.credits.trim()))) return fail("MODEL_UNVERIFIED", "The optional free-only policy requires a recent verified zero rate.");
     return { credits: rate.credits, observedAt: new Date().toISOString(), sessionId, modelId: execution.modelId, selectedModel: execution.modelId, providerId: execution.providerId, connectionId: execution.connectionId, reasoningEffort: execution.reasoningEffort, level: "selected" };
   }
-  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions, recheck?: () => void) {
+  async send(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string } & OperationOptions, recheck?: () => void, onReserved?: SendReservation) {
     input = structuredClone(input);
     const taskId = input.taskId ?? (input.contract as { taskId?: string })?.taskId;
     if (!taskId) return fail("INVALID_CONTRACT", "A stable contract taskId is required.");
     if (!input.operationId && this.store.get(taskId) && !this.store.operations.originalBinding(taskId)) return this.sendAdmitted(input);
     const { operationId, expectedRevision, expectedAttemptId, ...parameters } = input;
     return this.store.operations.run("send", taskId, "dsh", parameters, { operationId, expectedRevision, expectedAttemptId },
-      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, () => this.sendAdmitted(input, recheck));
+      { sessionId: input.sessionId, hostId: input.hostId ?? null, contract: input.contract }, () => this.sendAdmitted(input, recheck), onReserved);
   }
   private async sendAdmitted(input: { contract: unknown; sessionId: string; objective: string; hostId?: string; taskId?: string; workspace?: string }, recheck?: () => void) {
     if (typeof input.sessionId !== "string" || !input.sessionId.trim() || input.sessionId.length > 512) return fail("SESSION_REQUIRED", "Select an explicit original DSH session.");

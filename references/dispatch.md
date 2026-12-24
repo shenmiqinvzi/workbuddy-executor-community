@@ -326,3 +326,11 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 4. 用 `workbuddy_list_stage_plans` 查看目录，`workbuddy_get_stage_plan` 按 `id` 和可选 `revision` 读回计划与当时的 `handoffs`。后者是历史记录，准备派工时仍要复核。用 `workbuddy_get_stage_draft` 传最新 `id`、`revision` 和 `stageId`。需要隔离时另传已准备好的 `isolationId`，它也是本次任务编号。`STAGE_WAITING` 表示缺少足够的前置依据，`STAGE_BASELINE_PENDING` 表示要先请用户准备含所需文件的提交并重新建树。不要自动提交、手工复制补齐或切换为直接写入。
 5. 逐任务确认选择、费用、范围和检查并完成实时预检。用草稿的 `projectId`、`workspace`、标题、目标、范围、检查、超时和轮次上限构造完整任务约定。统一网关 `workbuddy_send_task` 同时传 `workspace`、`contract` 和原样的 `stageReference`（草稿响应的 `reference`）。使用固定的 `operationId`。草稿不授予执行许可。若输入过期，先按原操作和任务编号查明是否已派出，再重新取稿、核对，不能直接重发。
 6. 已取得真实报告和停止证据后，按需要完成独立验收及用户采纳。用 `workbuddy_record_stage_handoff` 提交 `id`、`revision`、`stageId`、`draftId`、`inputDigest`、真实 `taskId`、`level`、`summary`、`files` 和 `unresolved`。首次 `previousId` 为 `null`，更正时传当前 `handoffId`。只记录已核对的单行事实、已验证的项目相对文件名和遗留问题，不粘贴会话原文、命令、日志或凭据。`report` 只证明报告，`accepted` 还要求独立验收，`adopted` 还要求采纳回执和完整改动清单。任何交接更新后都要重新读取下游草稿。旧任务不能移作新输入的执行证据。
+
+## 串行阶段队列
+
+需要按计划顺序提交时，先用 `workbuddy_get_stage_queue` 传 `id` 和当前 `revision`。只核对 `nextStageId` 对应的阶段。若 `active` 有值，从其 `taskId` 和 `operationId` 查原执行和占用。查看队列或重开工作台不会自动派工。阶段状态以当前草稿为准，工作台可直接查看原任务。
+
+1. 取得当前阶段的 `reference`，保留本次 `taskId`、`operationId`、`workspace` 和用户实际选择的完整 vnext-2 `contract`。DSH 另需对应的 `sessionId`。由可信应用完成该任务的手动协作计划授权。用 `workbuddy_preview_stage_start` 复核这些字段、来源、会话、检查和费率。未知费率须说明可能计费。
+2. 可信应用在本次实际确认后签发与本次预览绑定的一次性 `confirmationId`，不能从网页或 MCP 获取授权。用 `workbuddy_start_stage` 传原样字段和本次确认，仅提交队首一项。不能用其他阶段的确认、已有摘要或单任务入口绕开队列。禁止把一次性确认写入文档、交接或日志。
+3. 如返回 `OUTCOME_UNKNOWN` 或进程中断，先查原操作、任务和原生轮次。不要换编号重发。任务结束仍需独立验收和交接，需采纳的改动须另核对差异及用户决定。未完成的前置不计入完成数。

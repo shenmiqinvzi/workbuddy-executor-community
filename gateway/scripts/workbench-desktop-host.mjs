@@ -7,12 +7,12 @@
 import fs from 'node:fs';
 import { loadConfig } from '../dist/config.js';
 import { TaskApplicationService } from '../dist/task-application-service.js';
-import { openWorkbenchReadStore } from './workbench-read-store.mjs';
+import { openWorkbenchReadStore, workbenchStageReadStore } from './workbench-read-store.mjs';
 import { TaskStore } from '../dist/task-store.js';
 import { readRunSnapshot } from '../dist/native-stop-declaration.js';
 import { WorkbenchHttpServer, workbenchHealth } from '../dist/workbench-http.js';
 import { masterFile, listMasters } from '../dist/master-tasks.js';
-import { StagePlans } from '../dist/stage-plans.js';
+import { workbenchStagePlans } from '../dist/stage-queue-view.js';
 import { runtimeVersion } from '../dist/runtime-version.js';
 // The window is the place where "why is nothing dispatchable" gets asked, so the same
 // read-only five-layer diagnosis the CLI prints has to answer here too. It only reads.
@@ -75,7 +75,7 @@ const productivity = openProductivityRuntime({
 const server = new WorkbenchHttpServer({
     service,
     masterTasks: { list: () => listMasters(masterFile(config.dbFile)) },
-    stagePlans: new StagePlans(config.dbFile, config.maxTaskAttempts ?? 3),
+    stagePlans: workbenchStagePlans(workbenchStageReadStore(store), runsDirectory(config), config.maxTaskAttempts ?? 3),
     health: () => workbenchHealth({ runtime: runtimeVersion }),
     statistics: statisticsSources(store),
     productivity: productivity.sources,

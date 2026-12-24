@@ -102,3 +102,5 @@
 本批只派出调查和后端实现两项真实任务，第 4 阶段停在提交前核对，未创建新任务、授权或执行操作。没有实际派给 WorkBuddy 原生会话。工作台是浏览器只读核对，未人工点击桌面确认。技能源和仓库内打包副本一致，本机已安装的 WorkBuddy 与 DeepSeek 技能仍有差异，未覆盖。
 
 本机回归包含阶段及相关后端 90 项、提交凭证 2 项、操作准入及 DSH 适配 71 项、技能和打包 23 项、工作台 238 项。构建、类型检查、53 个场景的验收矩阵和 600 份文件的快照核对通过。[提交凭证](../gateway/test/stage-submission.test.ts)和[等待期间失效](../gateway/test/t4a-operation-admission.test.ts)覆盖非本人操作、缺失或篡改的目标记录、原生宿主准备期间修改输入及原操作回读。
+
+提交 `38c05b0` 的[远端完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51512675241)和[打包一致性](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51512675331)均通过。后端 1,973 项通过、14 项跳过、0 项失败。工作台 238 项、桌面策略 591 项通过。新树的第 4 阶段随后在 [U9.1 两个窗口并发启动实测](U9_STAGE_QUEUE.md#u91-真实验收)中完成真实执行。

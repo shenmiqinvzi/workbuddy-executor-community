@@ -40,7 +40,18 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
     plansButton.setAttribute('aria-pressed', 'false');
     modes.append(mastersButton, plansButton);
     let showingPlans = false;
-    const plans = createStagePlans({ fetcher, request, canEditPlans, visible: () => panel.open && showingPlans });
+    function taskLink(taskId, label = '查看原任务记录 →') {
+        const link = node('a', 'master-link', label);
+        link.href = '#taskId=' + encodeURIComponent(taskId);
+        link.dataset.taskId = taskId;
+        link.onclick = event => {
+            event.preventDefault();
+            panel.close();
+            onTask?.(taskId);
+        };
+        return link;
+    }
+    const plans = createStagePlans({ fetcher, request, canEditPlans, taskLink, visible: () => panel.open && showingPlans });
     plans.host.hidden = true;
     function switchMode(next) {
         if (showingPlans === next || !panel.open) return;
@@ -135,15 +146,7 @@ export function mountMasterView({ onTask, fetcher = globalThis.fetch.bind(global
                 cardHeader.append(node('div', 'master-status ' + tone, info?.label || (result?.failed ? '原任务读取失败' : '正在读取状态…')));
                 card.append(node('p', 'master-task-name', sub.role || sub.taskId));
                 if (sub.resultExcerpt) card.append(node('p', 'master-excerpt', '结果（Codex 核对）：' + sub.resultExcerpt));
-                const link = node('a', 'master-link', '查看原任务记录 →');
-                link.href = '#taskId=' + encodeURIComponent(sub.taskId);
-                link.dataset.taskId = sub.taskId;
-                link.onclick = event => {
-                    event.preventDefault();
-                    panel.close();
-                    onTask?.(sub.taskId);
-                };
-                card.append(link);
+                card.append(taskLink(sub.taskId));
             }
             grid.append(card);
         }
