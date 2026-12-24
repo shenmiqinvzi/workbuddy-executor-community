@@ -135,11 +135,29 @@ export class StageQueueStore {
     });
   }
 
+  // A matching root objective alone cannot transfer queue evidence between
+  // tasks or revisions. Old, independent U8 handoffs have neither association.
+  assertSource(planId: string, draftId: string, inputDigest: string, taskId: string) {
+    if (!this.present()) return;
+    const rows = this.store.database.prepare(`SELECT i.confirmation_hash,i.body,i.digest,t.ticket_digest,t.consumed_at
+      FROM stage_queue_intents i LEFT JOIN stage_queue_tickets t USING(confirmation_hash)
+      WHERE i.task_id=? OR (i.plan_id=? AND i.draft_id=? AND i.input_digest=?)`)
+      .all(taskId, planId, draftId, inputDigest);
+    for (const intent of this.decode(planId, rows)) {
+      if (intent.taskId !== taskId || intent.reference.draftId !== draftId ||
+          intent.reference.inputDigest !== inputDigest) return conflict();
+    }
+  }
+
   intents(planId: string): StageIntent[] {
     if (!this.present()) return [];
     const rows = this.store.database.prepare(`SELECT i.confirmation_hash,i.body,i.digest,t.ticket_digest,t.consumed_at
       FROM stage_queue_intents i LEFT JOIN stage_queue_tickets t USING(confirmation_hash)
       WHERE i.plan_id=? ORDER BY i.rowid`).all(planId);
+    return this.decode(planId, rows);
+  }
+
+  private decode(planId: string, rows: Record<string, unknown>[]): StageIntent[] {
     return rows.map(row => {
       try {
         const key = row.confirmation_hash;

@@ -97,6 +97,20 @@ test("U9.1 reading an empty queue never initializes it, and confirmation survive
   }
 });
 
+test("U9.3 an original queue task can attest only to the matching handoff and vice versa", async t => {
+  const db = fixture(t).open(), c = candidate();
+  const { taskId, reference: { id, draftId, inputDigest } } = c.ticket;
+  const check = (task: string, draft = draftId, digest = inputDigest) => db.queue.assertSource(id, draft, digest, task);
+  check("legacy");
+  await reserve(db, c, db.queue.issue(c.ticket));
+  db.store.database.exec("PRAGMA query_only=ON");
+  check(taskId);
+  check("independent", "other");
+  assert.throws(() => check("substitute"), conflict);
+  assert.throws(() => check(taskId, "other"), conflict);
+  assert.throws(() => check(taskId, draftId, operationDigest("revised")), conflict);
+});
+
 test("U9.1 wrong confirmation, changed terms, expired tickets and unreserved sends produce no intent", t => {
   const { open, advance } = fixture(t);
   const a = open(), { queue, store } = a, c = candidate(), { ticket } = c;

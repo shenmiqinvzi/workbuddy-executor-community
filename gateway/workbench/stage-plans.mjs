@@ -124,7 +124,7 @@ function handoffDetail(entry) {
         hint('记录仅反映当时的核对结果。执行前仍需核对当前输入和前置条件。'));
 }
 
-const queueId = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cs}]/u.test(value);
+const queueId = value => typeof value === 'string' && value.length<=512 && value.trim() && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value);
 function matchedQueue(plan, queue) {
     if (queue?.revision !== plan.revision || !Array.isArray(queue.stages) || queue.stages.length > limit) return;
     const {control,active} = queue;
@@ -179,6 +179,38 @@ function queueSummary(plan, queue, taskLink) {
         next ? el('p',{},'下一步待确认 · 第 ' + (nextIndex+1) + ' 阶段 ' + next.role + '（' + next.id + '）') : null);
 }
 
+function previousTask(plan, queue, row, taskLink) {
+    const prior = row?.previous;
+    if (!prior || prior.stageId!==row.stageId || !Number.isSafeInteger(prior.revision) ||
+        prior.revision<1 || prior.revision>=plan.revision || !['blocked','cancelled'].includes(prior.status) ||
+        !queueId(prior.taskId) || !queueId(prior.operationId)) return null;
+    const inUse = item => item?.taskId===prior.taskId || item?.operationId===prior.operationId;
+    if (inUse(queue.active) || [...queue.rows.values()].some(inUse)) return null;
+    return el('div',{class:'stage-queue-note stage-previous'},
+        el('strong',{},'第 '+prior.revision+' 版原任务已关闭'),
+        el('span',{},'关闭前状态 · '+queueStatuses[prior.status][0]),
+        taskLink(prior.taskId,'查看原任务 · '+prior.taskId+' →'),
+        el('span',{},'操作编号 '+prior.operationId));
+}
+
+function blockedSources(plan, queue, row) {
+    if (!['blocked','waiting_dependency'].includes(row?.status) || !Array.isArray(row.blockedBy) ||
+        !row.blockedBy.length || row.blockedBy.length>limit) return null;
+    const ancestors = new Set();
+    function visit(id) {
+        if (ancestors.has(id)) return;
+        ancestors.add(id);
+        const stage = plan.stages.find(item=>item.id===id);
+        for (const edge of stage?.dependencies ?? []) visit(edge.stageId);
+    }
+    visit(row.stageId);
+    ancestors.delete(row.stageId);
+    const sources = plan.stages.filter(stage=>ancestors.has(stage.id) && row.blockedBy.includes(stage.id) &&
+        ['blocked','cancelled','reconcile'].includes(queue.rows.get(stage.id)?.status));
+    return sources.length ? el('div',{class:'stage-blockers'},el('strong',{},'阻塞来源'),
+        sources.map(stage=>el('span',{},stage.role+'（'+stage.id+'）'))) : null;
+}
+
 function detail(plan, handoffs, queue, taskLink) {
     return el('section', {class:'stage-detail'},
         el('article', {class:'master-card'}, el('div', {class:'master-step'}, plan.id + ' · 第 ' + plan.revision + ' 版 · ' + plan.stages.length + ' 个阶段'),
@@ -191,15 +223,18 @@ function detail(plan, handoffs, queue, taskLink) {
             const row = queue?.rows.get(stage.id);
             const [status,tone] = row ? queueStatuses[row.status] : [];
             const reconcile = row?.status==='reconcile' && queueId(row.operationId);
+            const blockers = blockedSources(plan,queue,row);
+            const previous = previousTask(plan,queue,row,taskLink);
             return el('details', {class:'master-card stage-detail-row'},
                 el('summary', {'aria-current':queue?.nextIndex===index ? 'step' : null}, (index+1) + ' · ' + stage.role + '（' + stage.id + '）',
                     row ? el('span', {class:'master-status stage-queue-status '+tone},status) : null,
                     el('span', {class:'master-muted'}, stage.dependencies.length + ' 个前置 · ' + stage.requiredChecks.length + ' 项检查'),
                     entry ? el('span', {class:'master-status'}, '第 ' + entry.revision + ' 版交接 · ' + handoffLevels[entry.level]) : null),
-                row?.reason || row?.taskId || reconcile ? el('div',{class:'stage-queue-note'},
+                row?.reason || row?.taskId || reconcile || blockers ? el('div',{class:'stage-queue-note'},
                     row.reason ? el('span',{},row.reason) : null,
                     reconcile ? el('span',{},'操作编号 '+row.operationId) : null,
-                    row.taskId ? taskLink(row.taskId,'查看原任务 · '+row.taskId+' →') : null) : null,
+                    row.taskId ? taskLink(row.taskId,'查看原任务 · '+row.taskId+' →') : null, blockers) : null,
+                previous,
                 el('p', {class:'master-text'}, stage.objective),
                 entry ? handoffDetail(entry) : null,
                 el('dl', {class:'stage-facts'},
@@ -210,7 +245,7 @@ function detail(plan, handoffs, queue, taskLink) {
                     pair('预算',stage.timeoutSeconds + ' 秒 · 最多 ' + stage.maxAttempts + ' 轮'),
                     binding ? pair('草稿编号',binding.draftId) : null,
                     binding && !row?.taskId && (!entry || binding.taskId && binding.taskId !== entry.taskId)
-                        ? pair('实际任务',binding.taskId || '尚未关联') : null));
+                        ? pair(previous ? '当前草稿任务' : '实际任务',binding.taskId || '尚未关联') : null));
         }));
 }
 

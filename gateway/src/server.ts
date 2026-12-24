@@ -19,7 +19,7 @@ import { COMMAND_SPEC_EXAMPLE } from "./command-spec.js";
 import { listMasters, masterFile, saveMaster } from "./master-tasks.js";
 import { StagePlans } from "./stage-plans.js";
 import { StageQueue } from "./stage-queue.js";
-import { StageQueueControl } from "./stage-queue-control.js";
+import { manualStageAdmission } from "./stage-manual-admission.js";
 import { stageHandoffs, stageSubmission } from "./stage-handoffs.js";
 
 // The MCP schema stays a string array (a JSON CommandSpec is transported as
@@ -177,7 +177,7 @@ server.tool("workbuddy_preflight", "Read-only check of a project-routed WorkBudd
   gatewayPreflightFields, input => guard(() => inspectRequest(input)));
 
 server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified WorkBuddy desktop conversation. Repeated taskId never dispatches twice. Keep polling with workbuddy_wait, independently inspect the result, then continue or accept.", {
-  stageReference:stageReceipt.optional().describe("For a reviewed stage: unchanged reference returned by workbuddy_get_stage_draft. Provide the corresponding full task contract and separately authorized execution selection."),
+  stageReference:stageReceipt.optional().describe("For a reviewed stage outside a serial queue, supply the unchanged workbuddy_get_stage_draft reference, matching contract and separately authorized execution selection. Once a queue starts, use workbuddy_start_stage for that plan."),
   preflightFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("From workbuddy_preflight. Recheck the same target before a new operation."),
   ...operation, taskId: taskId.optional(), objective: z.string().min(1), workspace: z.string().optional().describe("Existing absolute project directory; automatically create or reuse its native WorkBuddy worker when sessionId is omitted."),
   sessionId: z.string().min(1).optional().describe("Real WorkBuddy desktop session ID. Required when several live sessions exist."),
@@ -189,19 +189,20 @@ server.tool("workbuddy_send_task", "Reserve and dispatch a task to a verified Wo
   detail,
 }, ({ detail, preflightFingerprint, stageReference, ...input }) => guard(async () => {
   if (!input.contract && !input.model && (!input.taskId || !store.get(input.taskId))) throw new AdmissionError("MODEL_SELECTION_REQUIRED", "Ask the user to choose an exact model before dispatch.");
-  if (preflightFingerprint && !(input.operationId && tasks.getOperation(input.operationId)) && !(input.taskId && store.get(input.taskId))) {
+  // Historical operation replay still checks the original executor and parameters.
+  if ((stageReference || preflightFingerprint) && input.operationId && tasks.getOperation(input.operationId))
+    return tasks.send(input);
+  const onReserved = stageReference ? manualStageAdmission(store,stagePlans,stageReference) : undefined;
+  if (preflightFingerprint && !(input.taskId && store.get(input.taskId))) {
     if (!input.workspace) throw new AdmissionError("PREFLIGHT_STALE", "请使用原预检的工作目录。");
     const report = await inspectRequest({ ...input, workspace: input.workspace });
     if (report.preflightFingerprint !== preflightFingerprint)
       throw new AdmissionError("PREFLIGHT_STALE", "派工条件发生变化，请重新预检并核对选择。");
   }
-  // Existing operation receipts must remain recoverable after a plan edit.
-  if (stageReference && !(input.operationId && tasks.getOperation(input.operationId)) &&
-      new StageQueueControl(store,stagePlans).view(stageReference.id).paused)
-    throw new AdmissionError("STAGE_PAUSED","本计划已暂停，请先核对原任务。");
+  // Another window may have committed the original operation during preflight.
   const recheck = stageReference && !(input.operationId && tasks.getOperation(input.operationId))
     ? stageSubmission(store,stageTransfers,stageReference,input) : undefined;
-  return tasks.send(input,recheck);
+  return tasks.send(input,recheck,onReserved);
 }, detail));
 
 server.tool("workbuddy_get_operation", "Read the original durable operation receipt. Unfinished operations never trigger a resend.", { operationId: z.string().min(1).max(512) }, ({ operationId }) => guard(async () => ({ ok: true, operation: tasks.getOperation(operationId) })));

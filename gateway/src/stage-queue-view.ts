@@ -19,7 +19,9 @@ const messages = {
   reconcile:"请先按原任务与操作编号对账，勿重新派工。",
 };
 export type QueueStatus = keyof typeof messages;
-type QueueRow = {stageId:string;draftId:string;status:QueueStatus;reason:string;taskId:string|null;operationId:string|null};
+type Previous = {revision:number;stageId:string;taskId:string;operationId:string;status:"blocked"|"cancelled"};
+type QueueRow = {stageId:string;draftId:string;status:QueueStatus;reason:string;taskId:string|null;operationId:string|null;
+  previous?:Previous;blockedBy?:string[]};
 
 function original(store:TaskStore,intent:StageIntent) {
   const {taskId,operationId} = intent;
@@ -47,6 +49,33 @@ function original(store:TaskStore,intent:StageIntent) {
   return {status,open};
 }
 
+// Plan order is a tie-breaker for dispatch, not a topological sort. Only
+// propagate actual blockers, including every distinct root of a diamond.
+function markDependents(plan:StagePlan,rows:QueueRow[]) {
+  const byId = new Map(rows.map(row => [row.stageId,row]));
+  const parents = new Map(plan.stages.map(stage => [stage.id,stage.dependencies]));
+  const causes = new Map<string,string[]>();
+  const visit = (id:string):string[] => {
+    const cached = causes.get(id);
+    if (cached) return cached;
+    const row = byId.get(id)!;
+    const roots = [...new Set(parents.get(id)!.flatMap(edge => visit(edge.stageId)))];
+    // Never hide a separate cancellation or an in-progress task behind a
+    // changed ancestor. The original operation may still need reconciliation.
+    if (roots.length && row.status !== "cancelled" && row.status !== "reconcile" &&
+        row.status !== "running" && row.status !== "needs_review") {
+      row.status = "blocked";
+      row.reason = "前置阶段受阻，请先核对原任务并修正交接。";
+      row.blockedBy = roots;
+    }
+    const result = roots.length ? roots :
+      (row.status === "blocked" || row.status === "cancelled" || row.status === "reconcile") ? [id] : [];
+    causes.set(id,result);
+    return result;
+  };
+  for (const row of rows) visit(row.stageId);
+}
+
 // This view never synchronizes a task, creates a worktree or claims capacity.
 // Pending operations from superseded plan versions still occupy the same slot.
 export function stageQueueView(store:TaskStore,flow:StageHandoffs,plan:StagePlan,plans:StagePlans) {
@@ -54,6 +83,17 @@ export function stageQueueView(store:TaskStore,flow:StageHandoffs,plan:StagePlan
   const intents = new StageQueueStore(store).intents(plan.id);
   const history = intents.map(intent => ({intent,...original(store,intent)}));
   const occupied = history.find(row => row.open)?.intent;
+  const newest = [...history].reverse();
+  const previous = (stageId:string,draftId:string):Previous|undefined => {
+    const origin = newest.find(({intent:{reference:r}}) => r.stageId === stageId && r.draftId !== draftId);
+    if (!origin || origin.open || (origin.status !== "blocked" && origin.status !== "cancelled")) return;
+    const {reference,taskId,operationId} = origin.intent;
+    if (reference.revision >= plan.revision) return;
+    const prior = plans.get(plan.id,reference.revision);
+    if (!prior || prior.projectId !== plan.projectId ||
+        !prior.bindings.some(b => b.stageId === stageId && b.draftId === reference.draftId)) return;
+    return {stageId,revision:prior.revision,taskId,operationId,status:origin.status};
+  };
   const states = flow.assess(plan);
   const stages = states.map(({stageId,draftId,inputDigest,record,issue}):QueueRow => {
     const current = history.find(({intent}) => intent.reference.draftId === draftId &&
@@ -61,16 +101,19 @@ export function stageQueueView(store:TaskStore,flow:StageHandoffs,plan:StagePlan
     const taskId = current?.intent.taskId ?? record?.taskId ?? null;
     const operationId = current?.intent.operationId ?? null;
     let status:QueueStatus;
-    if (current && (current.open || !record)) status = current.status;
+    if (current && (current.open || current.status === "cancelled" || current.status === "blocked")) status = current.status;
     else if (issue) status = issue === "STAGE_WAITING" ? "waiting_dependency" : "blocked";
+    else if (current && !record) status = current.status;
     else if (!record) status = control.paused ? "paused" : "waiting_confirmation";
     else if (record.taskId !== taskId) status = "blocked";
     else if (record.level === "report") status = "waiting_handoff";
     else if (record.level !== "adopted" && plan.stages.some(s => s.dependencies.some(
       d => d.stageId === stageId && d.requirement === "adopted"))) status = "waiting_adoption";
     else status = "completed";
-    return {stageId,draftId,taskId,operationId,status,reason:messages[status]};
+    const link = previous(stageId,draftId);
+    return {stageId,draftId,taskId,operationId,status,reason:messages[status],...(link ? {previous:link} : {})};
   });
+  markDependents(plan,stages);
   const nextStageId = occupied ? null : stages.find(s => s.status === "waiting_confirmation")?.stageId ?? null;
   const count = (status:QueueStatus) => stages.filter(s => s.status === status).length;
   return {revision:plan.revision,nextStageId,stages,control,

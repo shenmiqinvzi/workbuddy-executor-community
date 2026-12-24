@@ -83,6 +83,8 @@
 .stage-queue-note { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; margin-bottom:10px; padding:8px 12px;
     background:#f2f6f8; border-radius:6px; font-size:13px }
 .stage-queue-note .master-link { margin:0 }
+.stage-previous { background:#f5f6f4; color:#53675f }
+.stage-blockers { display:flex; flex-wrap:wrap; gap:4px 12px; flex-basis:100%; color:#913b30 }
 .stage-handoff { padding:10px 12px; margin-top:12px; background:#f4f8f6; border-left:3px solid #97b7a9; border-radius:4px }
 .stage-handoff h3 { font-size:14px; margin:0 }
 .stage-handoff .stage-facts { margin:8px 0 }

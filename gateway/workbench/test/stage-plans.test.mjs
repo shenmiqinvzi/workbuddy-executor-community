@@ -329,6 +329,88 @@ test('U9.2 malformed control or owner data never supplies a task link or next st
     }
 });
 
+const previousTask = {stageId:'backend',revision:1,taskId:'旧任务/A?#',operationId:'send:old',status:'blocked'};
+
+test('U9.3 a revised stage links to its closed original without treating it as current work',async()=>{
+    for (const status of ['blocked','cancelled']) {
+        const {plan,queue}=queued(['completed','completed','waiting_confirmation','waiting_dependency','waiting_dependency','waiting_dependency']);
+        plan.revision=queue.revision=2;
+        queue.control={paused:true,version:1};
+        queue.stages[2].previous={...previousTask,status};
+        let opened;
+        const {panel,requests,reads}=await open({saved:plan,desktop:false,onTask:id=>{opened=id;},
+            getDetail:()=>Response.json({plan,queue})});
+        const row=panel.querySelectorAll('.stage-detail-row')[2];
+        const history=row.querySelector('.stage-previous');
+        assert.match(history.textContent,/第 1 版原任务已关闭.*操作编号 send:old/);
+        assert.match(history.textContent,status==='blocked' ? /已阻塞/ : /已取消/);
+        assert.match(row.querySelector('summary').textContent,/已暂停/);
+        assert.match(panel.querySelector('.stage-queue').textContent,/已完成 2 \/ 6 · 待采纳 0 · 阻塞 0 · 已取消 0/);
+        assert.doesNotMatch(panel.textContent,/仍占用执行名额|下一步待确认/);
+        const link=history.querySelector('.master-link');
+        assert.equal(link.href,'#taskId='+encodeURIComponent(previousTask.taskId));
+        link.onclick({preventDefault(){}});
+        assert.equal(opened,previousTask.taskId);
+        assert.equal(panel.open,false);
+        assert.equal(reads.length,3);
+        assert.deepEqual(requests,[]);
+    }
+});
+
+test('U9.3 only closed, earlier same-stage records distinct from the current reservation are shown',async()=>{
+    const {plan,queue}=queued();
+    plan.revision=queue.revision=3;
+    queue.active={stageId:'backend',taskId:'current-task',operationId:'send:current'};
+    const current=queue.stages[2];
+    Object.assign(current,queue.active,{status:'running',previous:previousTask});
+    const {panel,click,requests}=await open({saved:plan,getDetail:()=>Response.json({plan,queue})});
+    const owner=panel.querySelector('.stage-queue-owner');
+    assert.match(owner.textContent,/current-task/);
+    assert.doesNotMatch(owner.textContent,/旧任务|send:old/);
+    assert.ok(panel.querySelector('.stage-previous'));
+    for (const change of [{revision:0},{revision:3},{revision:4},{revision:1.5},{stageId:'frontend'},{status:'running'},
+        {taskId:current.taskId},{operationId:current.operationId},{taskId:{}},{operationId:'\n'},{taskId:'x'.repeat(513)}]) {
+        current.previous={...previousTask,...change};
+        await click('刷新计划');
+        assert.equal(panel.querySelector('.stage-previous'),null);
+        assert.match(panel.querySelector('.stage-queue-owner').textContent,/current-task/);
+    }
+    Object.assign(current,{status:'waiting_confirmation',taskId:null,operationId:null,previous:{...previousTask,taskId:queue.active.taskId}});
+    await click('刷新计划');
+    assert.equal(panel.querySelector('.stage-previous'),null);
+    assert.doesNotMatch(panel.textContent,/下一步待确认|原任务已关闭/);
+    assert.deepEqual(requests,[]);
+});
+
+test('U9.3 blocked stages name distinct failed ancestors across branches, never siblings or unrelated input',async()=>{
+    const {plan,queue}=queued(['completed','completed','blocked','cancelled','blocked','blocked']);
+    plan.stages[3].inputRefs=['survey'];
+    plan.stages[3].dependencies=[{stageId:'survey',requirement:'accepted'}];
+    queue.stages[2].blockedBy=['frontend','review','backend','survey'];
+    queue.stages[4].blockedBy=['backend','frontend'];
+    queue.stages[5].blockedBy=['frontend','backend','backend','<img src=x>',{},null];
+    const {panel,click,requests}=await open({saved:plan,desktop:false,getDetail:()=>Response.json({plan,queue})});
+    const notes=panel.querySelectorAll('.stage-blockers');
+    assert.equal(notes.length,2);
+    for (const note of notes) {
+        assert.match(note.textContent,/阻塞来源.*后端实现（backend）.*前端实现（frontend）/);
+        assert.equal(note.querySelectorAll('span').length,2);
+    }
+    assert.equal(panel.querySelectorAll('.stage-detail-row')[2].querySelector('.stage-blockers'),null);
+    assert.doesNotMatch(panel.textContent,/<img|\[object Object\]/);
+    queue.stages[2].status='reconcile';
+    queue.active={stageId:'backend',taskId:'task-backend',operationId:'send:backend'};
+    Object.assign(queue.stages[2],queue.active);
+    await click('刷新计划');
+    assert.match(panel.querySelector('.stage-queue-owner').textContent,/task-backend/);
+    assert.match(panel.querySelector('.stage-blockers').textContent,/后端实现（backend）/);
+    queue.stages[4].blockedBy=[];
+    queue.stages[5].blockedBy='backend';
+    await click('刷新计划');
+    assert.equal(panel.querySelector('.stage-blockers'),null);
+    assert.deepEqual(requests,[]);
+});
+
 test('U8.1 import six stages, review, save once, reopen, edit and reread without any execution actions',async()=>{
     const {view,panel,importFile,field,change,click,button,requests,saved}=await open({saved:null});
     await importFile({...proposal(),workspace:'C:/untrusted'});

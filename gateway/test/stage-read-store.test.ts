@@ -174,6 +174,9 @@ for (const executor of ["dsh", "workbuddy"] as const) {
       const [command] = f.store.reviews.commands("task");
       fs.appendFileSync(command!.stdoutRef!, "stale");
       assert.equal(panel.current().stages[0]?.status, "blocked");
+      assert.equal(panel.current().stages[1]?.status, "blocked");
+      assert.deepEqual(panel.current().stages[1]?.blockedBy, ["survey"]);
+      assert.equal(panel.current().counts.blocked, 2);
       assert.deepEqual(version(f.store.database), before);
     } finally { panel.close(); }
   });

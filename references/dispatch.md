@@ -340,3 +340,10 @@ OUTCOME_UNKNOWN 保留原操作与名额，调用 `workbuddy_get_operation` 查�
 - 从 `workbuddy_get_stage_queue` 取得 `id` 对应的计划版本 `revision` 和 `control.version`。按暂停决定调用 `workbuddy_pause_stage_queue`，传 `id`、`revision` 和 `expectedVersion=control.version`。这只暂停后续派工，原任务继续执行。需要停止时走原任务停止流程并核对结果。
 - 用户决定恢复后重新查询队列。`workbuddy_resume_stage_queue` 需要当前 `id`、`revision`、`expectedVersion` 和 `expectedActive`。没有占用时传 `null`。有占用时仅传对象 `{taskId, operationId, attemptId}`，前两项来自 `active`，最后一项来自 `currentAttemptId`。不得用新编号替换原任务。
 - 控制版本或原轮次冲突时刷新队列，不自动重试。无法确认原操作时先按 U5 对账。恢复只同步原任务，尚未证实停止的任务仍占用名额。下一阶段重新核对选择、费率和确认，暂停前的确认已失效。
+
+## 失败、取消和分支修正
+
+1. 按 `active` 先核对占用。报告失败或请求取消后仍可能有执行中的原生轮次。停止与关闭未证实前不得另开任务。仍可在原约定内返工时按原任务的检查和返工流程处理。
+2. 已关闭的失败或取消只阻塞它的后继。查看 `blockedBy` 对应的根因阶段。若另有独立阶段被列为 `nextStageId`，按其独立范围和选择确认后再启动。计划一旦有队列派工记录，带 `stageReference` 的单任务入口不再允许新启动，仍可按原操作核对回执。
+3. 修正已关闭的阶段时，在原计划保留阶段编号，修改目标或检查并保存新版本。确认阶段的 `draftId` 已更新，从 `previous` 回查旧版本、任务、操作和关闭状态。重新取稿、核对来源与费用并单独确认。不得把旧任务、旧确认或失败报告当作新证据。
+4. 核对独立阶段的原交接仍有效。汇合阶段只使用当前输入的交接，出现重复提交或结果未知时先查同一原操作。

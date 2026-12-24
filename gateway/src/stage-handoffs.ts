@@ -8,6 +8,7 @@ import { validateStagePlan, type Stage } from "./stage-plan-validation.js";
 import { handoffSnapshot, type HandoffRecord, type Requirement } from "./stage-handoff-store.js";
 import { verifyStageSource, type StageSource } from "./stage-evidence.js";
 import { verifyStageVisibility } from "./stage-visibility.js";
+import { StageQueueStore } from "./stage-queue-store.js";
 import { TASK_CONTRACT_LIMITS, validateSupportedTaskContract } from "./task-contract.js";
 import type { TaskStore } from "./task-store.js";
 
@@ -19,7 +20,7 @@ export type HandoffInput = Request & {
   summary:string;files:string[];unresolved:string[];level:Requirement;
 };
 export interface StageReaders {
-  evidence(input:{taskId:string;workspace:string;projectId:string;stage:Stage;draftId:string;inputDigest:string}):StageSource;
+  evidence(input:{planId:string;taskId:string;workspace:string;projectId:string;stage:Stage;draftId:string;inputDigest:string}):StageSource;
   target(input:{workspace:string;projectId:string;isolationId?:string;activeSendId?:string;files:Record<string,string>}):
     {workspace:string;identity:string;base:string|null};
 }
@@ -75,7 +76,7 @@ function inputResolver(plan:StagePlan, records:HandoffRecord[], readers:StageRea
   function verify(parent:Derived,record:HandoffRecord) {
     if (record.inputDigest !== parent.inputDigest || record.draftId !== parent.draftId) return stale();
     if (inspected.has(parent.draftId)) return;
-    const source = readers.evidence({taskId:record.taskId,workspace:plan.workspace,projectId:plan.projectId,stage:parent.stage,
+    const source = readers.evidence({planId:plan.id,taskId:record.taskId,workspace:plan.workspace,projectId:plan.projectId,stage:parent.stage,
       draftId:parent.draftId,inputDigest:parent.inputDigest});
     const names = Object.keys(record.paths);
     const current = {...record,...receipt(record.level,source,parent.stage,names),paths:proofPaths(names,source)};
@@ -137,15 +138,19 @@ export class StageHandoffs {
     const graph = inputResolver(plan,records,this.readers);
     const states = plan.bindings.map(({stageId,draftId}) => {
       const record = records.find(row => row.draftId === draftId);
+      let inputDigest:string|null = null;
       try {
         const inputs = graph.resolve(stageId);
+        inputDigest = inputs.inputDigest;
         if (record && record.inputDigest === inputs.inputDigest) {
           graph.verify(inputs,record);
           return {stageId,draftId,inputDigest:inputs.inputDigest,record,issue:null};
         }
         return {stageId,draftId,inputDigest:inputs.inputDigest,record:null,issue:null};
       } catch (error) {
-        return {stageId,draftId,inputDigest:null,record:null,
+        // A rejected report can still belong to a cancelled original task.
+        // Retain the resolved input identity, never the unverified record.
+        return {stageId,draftId,inputDigest,record:null,
           issue:error instanceof AdmissionError ? error.code : "STAGE_HANDOFF_UNAVAILABLE"};
       }
     });
@@ -161,7 +166,7 @@ export class StageHandoffs {
           (prior ? operationDigest(prior) : null) !== input.previousId) return stale();
       if (!Array.isArray(input.unresolved) || input.unresolved.length > 20) return unsafe();
       const summary = fact(input.summary), unresolved = input.unresolved.map(fact);
-      const source = this.readers.evidence({taskId:input.taskId,workspace:plan.workspace,projectId:plan.projectId,stage,draftId,inputDigest});
+      const source = this.readers.evidence({planId:plan.id,taskId:input.taskId,workspace:plan.workspace,projectId:plan.projectId,stage,draftId,inputDigest});
       const paths = proofPaths(input.files,source);
       const proof = receipt(input.level,source,stage,input.files);
       const record:HandoffRecord = {planId:plan.id,revision:plan.revision,draftId,stageId:stage.id,previousId:input.previousId,
@@ -231,8 +236,12 @@ export function stageSubmission(store:TaskStore,flow:StageHandoffs,reference:Sta
   };
 }
 export function stageHandoffs(plans:StagePlans,store:TaskStore,runsDir:string) {
+  const queue = new StageQueueStore(store);
   return new StageHandoffs(plans,{
-    evidence:input => verifyStageSource(store,runsDir,input),
+    evidence:input => {
+      queue.assertSource(input.planId,input.draftId,input.inputDigest,input.taskId);
+      return verifyStageSource(store,runsDir,input);
+    },
     target:input => verifyStageVisibility(store,input),
   });
 }
