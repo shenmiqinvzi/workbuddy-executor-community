@@ -1,0 +1,163 @@
+# WorkBuddy Executor 与 DeepSeek Executor 开发交接
+
+**2026-12-24，Windows 本机。长期目标已暂停。** 本次仅收尾并迁移上下文。在用户于新对话明确恢复前，不启动开发、实测、额外测试、安装或发布。
+
+## 先读这里
+
+- 唯一续接工作树是 `E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111`，当前开发分支 `feat/u10-review-readiness`。最后一笔功能提交为 [`96a438700b64`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/96a438700b642c6c851bb58516603ddb6562149c)，父提交 `706db763d3a1`。本交接文档单独提交，紧接功能提交。用 `git log -2 --oneline` 核对两笔，避免从主线或旧工作树重新开始。
+- 原始需求位于 `E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111\docs\DEVELOPMENT_PLAN_V1.md`。先看[路线与每轮完成条件](DEVELOPMENT_PLAN_V1.md#每轮改进的完成条件)、[实测与交付记录](DEVELOPMENT_PLAN_V1.md#实测与交付记录)、[仓库规则](../AGENTS.md)和[派工说明](../references/dispatch.md)。较早的“下一步”保留了当时进度，当前状态以下表和最新记录为准。
+- 计划共 40 条编号标准，38 条已勾选。剩余 **U10.1、U10.3**。U10.2 只验收防护条件。双端串行、真实用户处置以及 v1.0 整体验收尚未完成。各版本号均为规划目标。当前包仍为 `0.9.1`，未合并、未发布、未改用户安装。
+- 最后一组暂停前启动的交叉审查回归已退出，57 项通过，失败、跳过均为 0。两次最新 DSH 审查均有停止和独立验收记录，回读时两个会话的 `busy` 和 `running` 均为 `false`，DSH 列表中运行或忙碌会话为 0。WorkBuddy 持久服务回报 `persistent_service_idle`，未报告本轮在执行的任务。该状态不能证明原生模型目录可用。没有等待客户端继续发送的本轮请求。
+- 本次收尾没有新增功能、派工或测试。仅汇总既有结果、核对当前状态、提交和普通推送。开发分支推送按仓库配置自动产生远端 CI。
+
+## 原始长期目标
+
+按 [DEVELOPMENT_PLAN_V1.md](DEVELOPMENT_PLAN_V1.md) 的优先级、版本和依赖持续改进两个执行器技能，从补齐 v0.9.2 U4 真实任务开始，推进 U5 至 U15。每轮功能改进或修复，都要在对应候选代码上完成至少一项能覆盖改动的真实任务。落实执行器、来源、模型、推理强度、费用与范围的用户确认，独立检查产物，逐项验收并在项目文档中保存脱敏证据。模拟测试不能替代实测。失败后修复并重新实测，缺少授权或环境时记录具体缺口。
+
+达到可独立审查的稳定节点后，核对回归、差异、快照和敏感信息，分批提交并普通推送到 `origin` 的开发分支，核实远端提交，记录 CI、进度和下一步。遵循用户最新指示和仓库规则，不自动合并、发版、改安装或覆盖用户工作。暂停指令优先于上述持续开发安排。
+
+## 功能进度和真实任务证据
+
+“通过”列只统计计划中已勾选的编号项。每行链接是可公开的脱敏记录。构建摘要标识实际执行的代码，Git 提交号见后面的分支表，二者用途不同。
+
+| 版本及功能 | 通过 | 已实现和真实验收情况 | 仍需留意 |
+| --- | --- | --- | --- |
+| v0.9.2 · P0 [U4 派工预检](U4_DISPATCH_PREFLIGHT.md) | 3/3 | 工具能力、会话绑定、目录、输入、费用与模型漂移检查，直接和隔离草稿。独立 DSH 先挡住旧清单和缺输入，修正后订单统计 5/7 → 7/7，额外 27 组通过 | 原生 WorkBuddy 和真实桌面窗口仍待覆盖 |
+| v0.9.2 · P0 [U5 故障恢复](U5_RECOVERY.md) | 4/4 | 故障分类、原操作对账、停止证据和清理重试。DSH 丢回复后重连，双进程核对只有一个请求、一个终态。修正 SQLite 并发后重新实测 | 统一网关模拟与独立 DSH 实测分列。未用原生 WorkBuddy 队列重复这套断线实验 |
+| v0.10.0 · P0 [U6 对照验收与返工](U6_CHECK_COMPARISON.md) | 5/5 | 逐用例对照、人工草稿、可撤销的单任务自动返工、采纳复测。真实 DSH 分步修复 5/8 → 6/8 → 8/8。模拟时区变化能识别环境不可比，原采纳记录保留 | 真实原生窗口点击及 WorkBuddy 执行路径需分别验证 |
+| v0.11.0 · P1 [U7 项目记忆](U7_PROJECT_MEMORY.md) | 3/3 | 只复用经核对的项目知识，支持禁用、撤销、过期和目录改名。两轮真实任务均 5/8 → 8/8，各加 27 组。改配置后旧草稿失效 | 记忆不授予写权限。保留跨项目隔离 |
+| v0.12.0 · P0 [U8 阶段计划](U8_STAGE_PLANS.md) | 4/4 | 六阶段拆解、版本、并发修订、交接、基线和目录可见性。调查 3/3，后端隔离树、采纳后原目录及新树各 11/11，再测 24 种组合 | Windows 目录别名已修正。新隔离树需重新核对已提交基线 |
+| v0.12.0 · P0 [U9 串行队列](U9_STAGE_QUEUE.md) | 3/3 | 双进程只派一次，第四阶段 16/16。运行中暂停并重启后仅同步原任务。失败分支关闭后独立分支继续，再修订汇合，计划 3/3 | 部分原生失败终态用模拟宿主覆盖。取消不计完成 |
+| v0.13.0 · P1 [U10 交叉审查](U10_CROSS_REVIEW.md) | 1/3 | 质量模式、只读材料、跨端草稿、派审、恢复、逐项裁决、修复追溯、调研对照及桌面采纳条件已实现。真实 DSH 分段跑过实现、修复和审查 | 同一补丁的两个真实执行器及用户真实处置仍缺。详见下节 |
+| v0.13.0 · P2 [U11 两候选比较](U11_ISOLATED_CANDIDATES.md) | 3/3 | 同基线、串行、独立证据、互斥决定。真实 A 6/8，关闭后 B 8/8。另两份均 8/8，桌面协议与 MCP 竞选只有一条采纳回执 | 全部放弃、断电及部分冲突用临时夹具验证 |
+| v0.14.0 · P1 [U12 场景证据](U12_SCENARIO_EVIDENCE.md) | 3/3 | 真实页面错误提示 2/3 → 3/3，接口 500 → 200，区分截图超时和结构变化。受控本地预览 3/4 → 4/4，替换证据被拒，原服务保留 | 首版只支持静态单页。采集异常不能计为业务通过 |
+| v1.0.0 · P1 [U13 历史推荐](U13_REVIEWED_HISTORY.md) | 3/3 | 只读推荐不派工。真实任务 3/4 → 4/4，验收后首轮通过 1/1、返工 0/1。十条构造样本为 7/10 和 3/10 | 真实样本量不足以评价排序效果，费用未知 |
+| v1.0.0 · P1 [U14 版本化工作流](U14_WORKFLOWS.md) | 3/3 | 两项目复用、实例化零派工、任务身份独立、版本固定和回退。v1 首阶段真实执行 3/4 → 4/4，v2 修改、v3 回退后原记录仍绑 v1。Windows 8.3 短路径已复验 | 原生确认由测试驱动，未代替用户实际点击 |
+| v1.0.0 · P2 [U15 模板建议](U15_TEMPLATE_FEEDBACK.md) | 3/3 | 构造 3/10 同因命中，v2 真实修复子模块。v1/v2/v3 重跑 4/5、5/5、4/5，回退前后 31 张表不变。短路径修正后独立重验 | 复发观察仅 0/1，尚无长期收益数据 |
+
+## U10 现场、阻塞与下一步
+
+1. **优先补 U10.1。** 用漏判临界时间的实现，在同一补丁上先后运行真实 WorkBuddy 与真实 DSH。当前已有 DSH 实现和用构造实现做输入的真实 DSH 审查。另有一次真实 DSH 修复产生待 WorkBuddy 复审的新补丁。两侧使用同一执行器的不同会话不构成双端验证。需核实文件和复现步骤，独立区分缺陷与误报，并比对业务仓库、实现树前后摘要。
+2. **当前阻塞。** WorkBuddy 上次读取原生模型目录时仍提示等待已有任务结束后再启用持久端口。即使服务空闲，也要在恢复后重新只读查询目录和实际会话。现有用户选择只覆盖独立 DSH 的指定组合。原生 WorkBuddy 端缺少对应确认时保留待审材料。不要替换模型、改端口、重启用户应用或操作其他会话。
+3. **随后补 U10.3。** [同仓关联修复](U10_CROSS_REVIEW.md#同仓关联修复真实验收)真实重建从 388/389 到 389/389。旧任务、另存和旧树处置来自夹具。旧意见只能追溯，新输入不继承旧裁决。[两份只读调研](U10_CROSS_REVIEW.md#只读调研对照真实验收)已验收，720 种排列，写回 0 次。仍需有真实用户选择的另存、处置与新补丁独立复审。未收到决定前保持原树和材料不动。
+4. **U10.2 已核对的边界。** [采纳条件真实验收](U10_CROSS_REVIEW.md#采纳条件真实验收)使用网关 `4e7fb480a492`、工作台 `f669f4339f38`。48 小时和 24 小时样例各独立执行 778 例，全部通过。两份报告均为真实 DSH 只读审查，实现方是夹具。第一次报告的补丁行号误引已在裁决中校正。验收脚本添加再移除标记使目录版本变化，第一份现为 `stale`，切勿手工恢复摘要。第二份重开两次均为 `ready`，核验摘要 `e8faca82549f`，未采纳。越界工具事件仅注入独立库副本。旧阻断裁决可追溯，未登记的旧审查无法自动放行。
+5. **保护用户决定。** 打开质量树详情时核实全部已派审查，当前读取保护上限为八份。`missing`、`pending`、`stale`、`unresolved`、`blocked` 均不允许采纳。`ready` 仍需用户在原生桌面核对完整补丁并单独确认。MCP 拒绝直接采纳，`adoptionAuthorized` 仍为 `false`。自动化临时库的确认、写回和清理不构成真实用户授权。
+6. **最后做版本验收。** 补原生 WorkBuddy 与实际桌面窗口覆盖、旧库副本升级与重复升级及回退。按[版本交付条件](DEVELOPMENT_PLAN_V1.md#版本交付条件)用双模块、含既有改动和未跟踪文件的临时项目跑 v1.0 超时提醒流程，依次验证 U14 草稿、U13 推荐、逐项确认、U5 断线恢复、U6 返工、U10 跨端、U12 页面、用户采纳与回执。启用 U11、U15 时补互斥采纳和模板回退。
+
+## 代码、工作树与远端 CI
+
+`origin` 对应 [shenmiqinvzi/workbuddy-executor-community](https://github.com/shenmiqinvzi/workbuddy-executor-community)。收尾前只读核对 `origin/main` 为 `3f25ee25a3df`。本轮没有合并到主线、创建发布或改写远端历史。
+
+### 交接分支
+
+| 分支 | 稳定功能提交 | 直接父提交 | 推送和 CI |
+| --- | --- | --- | --- |
+| `feat/u10-review-readiness` | `96a438700b642c6c851bb58516603ddb6562149c` | `706db763d3a1` | 功能提交与紧接的本交接文档一次普通推送。CI 由文档所在的分支顶端提交触发。编写时尚无结论，[查看该分支的运行记录](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions?query=branch%3Afeat%2Fu10-review-readiness) |
+
+当前功能提交包含 25 个文件。`cross-review-roster.ts` 保存反向关联，`cross-review-readiness.ts` 汇总并复核每份证据。`task-worktrees.ts`、`desktop-worktrees.ts` 与桌面只读适配器负责预览、单独确认和写回前复查。其余变动包括派审和裁决接入、工作台、测试、文档、仓库技能副本和快照。交接提交只增加 `docs/DEVELOPMENT_HANDOFF.md`。可用 `git log -1 --format=%H -- docs/DEVELOPMENT_HANDOFF.md` 从仓库根目录取文档提交号。按该 SHA 核对 CI，不能沿用父提交结果。
+
+**未提交内容**　本次核对没有遗留未提交的功能代码。`docs/STABILITY_PRIORITIES.md` 是原有的未跟踪稳定性需求与优先级文档，未修改、未暂存、未推送。换机器或重新克隆不会带上它。原位置保留了验收材料、未处置的工作树及本机记录。不得批量清理或执行 `git add .`。
+
+**其他工作树**　同级 `u14-ci-native-20261224` 和 `u15-ci-native-20261224` 分别停留在 U14、U15 的远端分支顶端，核对时没有改动。另有较早的 `workbuddy-backend-integration-20261023` 工作树，未处理。`feat/u10-review-dispatch` 只是本地旧分支，停在 `e85eeb6`，未独立推送，内容已在当前历史内。不要将它当作交接分支。
+
+### 依赖和已推送分支
+
+功能上，U4、U5 支撑 U6，U7 复用 U6 证据，U8、U9 依赖 U5 和 U6。U10、U11 依赖 U6、U9 与隔离工作树。U12 依赖 U6。U13 至 U15 复用 U6、U8、U9 的统计、模板和队列。U10 后半段是在 U15 之后继续开发，恢复时以最新交接分支为准。
+
+下表为收尾时对 `origin` 核对过的 30 个历史分支顶端。每一行均按提交号查询推送事件，两列链接对应独立 CI 记录。父提交栏使用 Git 直接父提交的短号，可能是分支内部的中间提交。
+
+| 节点 | 远端分支名 | 顶端提交 | 直接父提交 | Forward gate | Release pairing |
+| --- | --- | --- | --- | --- | --- |
+| U4 预检 | `feat/u4-dispatch-preflight` | [`cc4a221c4b25`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cc4a221c4b25e4ad23efc44ec610fe8ea15333c5) | `3f25ee2` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51384280265) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51384280261) |
+| U5 断线恢复及并发修正 | `feat/u5-recovery-assistant` | [`478bc0192e11`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/478bc0192e11cf66ab7b4caa8b200599caad99ac) | `c2340df` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51395341181) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51395341606) |
+| U6 检查对照 | `feat/u6-check-comparison` | [`6566a87c8d0f`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/6566a87c8d0f097c5356adee0f76d1bb230e7d3b) | `478bc01` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51452129165) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51452129072) |
+| U6 人工返工草稿 | `feat/u6-rework-draft` | [`f7e604d17ee1`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/f7e604d17ee1c0df4ffae6e3026dbd4f275d7b00) | `5bd7302` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51461285124) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51461285179) |
+| U6 单任务许可 | `feat/u6-rework-permission` | [`a86756ebe124`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/a86756ebe124b2c46d45197f88e1f230212b1a1d) | `f7e604d` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51467456098) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51467455678) |
+| U6 采纳复测 | `feat/u6-adoption-verification` | [`eb3c62c30ce0`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/eb3c62c30ce03c81f986d42ca88e75a4ba719283) | `a86756e` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51468592727) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51468591696) |
+| U7 项目记忆 | `feat/u7-project-memory` | [`00ef0e4bc43a`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/00ef0e4bc43a7a1bd2d6ec46299c0abeda43d1f4) | `eb3c62c` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51476845643) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51476845419) |
+| U8 拆解及路径修正 | `feat/u8-stage-plans` | [`ee8a4105d34c`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/ee8a4105d34c0496badb0ce46c1c49b515299155) | `b4e39a4` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51508914705) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51508914758) |
+| U8 交接 | `feat/u8-stage-handoffs` | [`38c05b0f96cd`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/38c05b0f96cdc0dbb216ddb2902c172afe667083) | `ee8a410` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51512675241) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51512675331) |
+| U9 串行派工 | `feat/u9-serial-stage-queue` | [`6e3b802a128e`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/6e3b802a128e60b7592dc057b4e0bc3264fbdb58) | `38c05b0` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51515530519) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51515530521) |
+| U9 暂停恢复 | `feat/u9-pause-recovery` | [`1f71ce7e6b96`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/1f71ce7e6b9602fae1547ef81bfcecba5a04ed4a) | `6e3b802` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51517989397) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51517989340) |
+| U9 分支恢复 | `feat/u9-branch-recovery` | [`6fcdd8a364f4`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/6fcdd8a364f48ae49a080e7d6641ca8198c2c805) | `1f71ce7` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51521341699) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51521341646) |
+| U10 采纳保护 | `feat/u10-cross-review` | [`ed230ed3ac60`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/ed230ed3ac60d58cd7d0082d5a795a143c8cd131) | `6fcdd8a` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51523185664) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51523185674) |
+| U10 审查材料 | `feat/u10-review-input` | [`777ae0b1b837`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/777ae0b1b837f0a833d2b825c8c5d6a878488565) | `84e5add` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51531390026) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51531390008) |
+| U10 审查草稿 | `feat/u10-review-draft` | [`3970cef67ffe`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/3970cef67ffedd7e2ad7aeaa286e509412648ae2) | `777ae0b` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51534480556) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51534480530) |
+| U11 两候选 | `feat/u11-isolated-candidates` | [`f6f43302198f`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/f6f43302198fbb1139a35b46d379b46d23129297) | `3970cef` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51543206210) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51543206262) |
+| U11 证据对照 | `feat/u11-candidate-evidence` | [`db9306c4131c`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/db9306c4131ca0e80fb0be6a219c617399db8e16) | `f6f4330` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51546621062) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51546620573) |
+| U11 唯一决定 | `feat/u11-exclusive-decision` | [`58fb2f752aec`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/58fb2f752aecf0b7deac767b2711ed8b7fb67469) | `db9306c` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51550089709) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51550089878) |
+| U12 场景证据 | `feat/u12-scenario-evidence` | [`68f9ac268477`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/68f9ac268477053b9a26640e00173fefcb6869d3) | `58fb2f7` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51553969548) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51553969590) |
+| U12 接口与结构变化 | `feat/u12-observations` | [`ca37fd0c92f3`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/ca37fd0c92f34e74cfef8e1de39c4dd3b2c4cc21) | `68f9ac2` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51557880516) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51557880560) |
+| U12 本地预览 | `feat/u12-local-preview` | [`8713cd51fabd`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/8713cd51fabd779c306cbae6e98a84560596c262) | `ca37fd0` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51559299922) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51559300164) |
+| U13 推荐排序 | `feat/u13-reviewed-history` | [`8e9daa9df909`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/8e9daa9df909e561ef6104b35056a70988cbbf22) | `8713cd5` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51571229314) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51571229631) |
+| U14 工作流及独立修正 | `feat/u14-versioned-workflows` | [`d034f9a800f2`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/d034f9a800f276fb63685e0b9314b748c5c06270) | `34d5500` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51579750336) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51579750537) |
+| U15 模板反馈及共用修正 | `feat/u15-template-feedback` | [`b3ca00d22387`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/b3ca00d22387c010b2be09280bfb9c6c496b14ea) | `e85eeb6` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51580200700) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51580200712) |
+| U10 派审与回执 | `feat/u10-review-receipts` | [`fcd195b95eb9`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/fcd195b95eb98e30a10c34c5dfc94afcf2939312) | `b3ca00d` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51582953553) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51582953512) |
+| U10 逐项裁决 | `feat/u10-finding-decisions` | [`7f00546cf664`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/7f00546cf6648bfbdf857a71baeadc18cf2ae394) | `fcd195b` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51586690542) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51586690530) |
+| U10 修复草稿 | `feat/u10-review-repair-drafts` | [`4468e2758ec1`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/4468e2758ec1990a361abe143289ee9c60f29c39) | `7f00546` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51589189883) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51589189897) |
+| U10 调研对照 | `feat/u10-research-comparison` | [`01dc36516817`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/01dc36516817284aedd842462df39f95a99b6bb8) | `4468e27` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51593613970) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51593614065) |
+| U10 受控另存 | `feat/u10-controlled-repair-input` | [`d72c05b1824b`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/d72c05b1824bc121ed40954ec8c65f893c813ee3) | `01dc365` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51595656342) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51595656318) |
+| U10 同仓重建追溯 | `feat/u10-linked-repair-review` | [`706db763d3a1`](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/706db763d3a183f06609ed1fe6d944d44ea6f20c) | `d72c05b` | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51598803610) | [通过](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51598803693) |
+
+**分叉说明**　U14 初始提交 `34d5500` 后分两路。独立 U14 分支追加 `d034f9a`。U15 从 `34d5500` 经 `e85eeb6` 到 `b3ca00d`，后者带有相同的 Windows 临时目录路径测试修正，两支 `gateway/test/workflow-versions.test.ts` 内容一致。当前分支沿 U15 后继续，未将 `d034f9a` 合并为祖先，不要重复挑选该修正。
+
+## 验证记录与本机证据
+
+- **当前候选已完成的自动化**　暂停前启动的交叉审查主体 57/57、状态复核 1/1、索引与桌面工作树 13/13、工作台 296/296、包检查 15/15。编译、TaskView 和定向严格类型检查通过，矩阵核对 53 场景，源码快照 709 个文件一致，三个本地 ZIP 的校验值一致。矩阵命令只查结构。没有在本次收尾启动另一轮全量测试。
+- **远端基线**　父提交 `706db76` 的 [Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51598803610) 后端 2205 项通过、14 项跳过，工作台 293 项、桌面策略 796 项通过。[Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51598803693) 通过。这些数字仅适用于父提交。
+- **实测和页面**　[U10 逐项证据](U10_CROSS_REVIEW.md#采纳条件真实验收)包含两个报告和裁决的脱敏摘要。两个样例使用相同网关构建和不同 DSH 会话。最终工作台对两份真实详情及人为缺少摘要的响应分别验了 1440、390 像素，未触发写回。原生确认成功与失效重放仅在自动化临时仓库中执行。
+- **本机目录**　相对仓库根目录的上一级，U4 至 U8 分散在 `local-acceptance-u4-20261224`、`local-acceptance-u5-20261224*`、`local-acceptance-u6*`、`local-acceptance-u7-20261224`、`local-acceptance-u8-20261224`。U8 后续及 U9 至 U15 的主要记录位于 `local-acceptance-u8-location-20261224`。目录命名沿用较早任务，不能按名字推断只有 U8。
+- **最新文件**　以上最后一个目录中，`u10p-core.log`、`u10p-ready-final.log`、`u10p-desktop-full.log`、`u10p-ui-guard.log`、`u10p-package-tests.log` 是最终通过的结果。早期失败日志仍保留。`u10p-a-*` 对应 48 小时，`u10pui-a-*` 对应 24 小时，`u10pui-checked-*.png` 是最终页面。`u10l-a-*` 和 `u10link-a-*` 保留同仓修复关联，`u10research-comparison.html` 是双报告对照。旧文件中的通过摘要不能替代实时重读。
+- **保密**　项目内仅保留脱敏说明。任务编号映射、会话、连接、本地数据库、原始报告、诊断日志、截图及配置均留本机，禁止整目录上传、贴入新对话或随源码提交。不要重跑旧验收脚本，它们可能创建任务、写入样例或消费一次性确认。
+
+## 新对话的本机操作说明
+
+以下是用户明确恢复后的操作参考。本轮交接不执行下列构建、测试或派工步骤。
+
+### 环境和命令
+
+本机为 Windows，PowerShell 7.7.0、Git 2.54.0.windows.1、Node.js 24.19.0、npm 11.17.0、.NET SDK 10.0.401。网关要求 Node 24 或更新版本，使用内置 SQLite。桌面目标 `net10.0-windows`。浏览器记录曾使用 Edge 和无头 Chromium。DSH 桌面宿主最近一次实测版本 `0.2.1-rc.2`。仓库技能和本机已安装副本存在差异，未更新安装。
+
+**恢复时先只读定位。** 从仓库根目录核实当前 SHA、上游、未提交内容和工作树。若用户已切换分支或远端前进，先核对差异，不能强推、自动重置或替换用户文件。
+
+```powershell
+Set-Location -LiteralPath 'E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111'
+git status --short --branch
+git log -2 --format="%H %s"
+git worktree list
+git ls-remote --heads origin refs/heads/feat/u10-review-readiness
+git rev-list --left-right --count 'HEAD...@{upstream}'
+```
+
+**仅在恢复开发后按改动选择命令。** 以下均在 `gateway` 下执行。已有依赖时无需重新安装。后端整套测试可用 `npm test`，共享配置和 SQLite 的场景优先采用下列与 CI 一致的串行方式，二者不必重复执行。
+
+```powershell
+Set-Location -LiteralPath 'E:\javaproject\workbuddy-forward-20261107\R-executor-plan-20261111\gateway'
+npm run build
+npm run typecheck:task-view
+node --import tsx --test --test-concurrency=1 (Get-ChildItem test/cross-review-*.test.ts).FullName
+npx tsx --test --test-concurrency=1 test/**/*.test.ts
+npm run test:workbench
+npm run desktop:test
+npm run acceptance:check
+npm run skill:check
+node verify-snapshot.mjs
+```
+
+修改源技能说明后，`npm run skill:sync` 只同步仓库内副本。不要据此改本机安装。稳定节点先明确暂存新增源码和测试，再在 `gateway` 中用 `node scripts/generate-snapshot-manifest.mjs` 更新清单并核对。按需执行仓库打包流程，将产物置于源码树之外。提交前检查 `git diff --cached --check` 和暂存文件清单，普通推送后按 SHA 对照远端与两项 CI。
+
+### 执行选择和真实任务方法
+
+**用户已确认**　独立 DSH 桌面端，来源 `wb-proxy`，模型 `deepseek-v4.1-flash`，推理强度 `max`。费用未知，可能计费。用户明确提出不要重复询问相同选择。保留这一选择，不擅自换档、换来源或改用原生 WorkBuddy 队列。此处记录既有选择，当前暂停期间禁止派工。
+
+恢复后结合[仓库规则](../AGENTS.md)核实授权适用的任务。展示实时可选项、价格、精确范围、工作区和验收方式，核对用户已经明确授权的内容。同一任务沿用有效确认，不重复询问。未覆盖的新任务、不同执行器或扩大范围不得自行授权。推荐、上一阶段或重启均不能代替本任务确认。真实采纳、另存、放弃、安装和发版各自需要明确决定。
+
+1. **验证正在使用的代码。** 核对仓库、构建摘要、工具清单与宿主。候选入口分别是 `gateway/dist/deepseek-server.js` 和 `gateway/dist/server.js`。实测仅使用独立临时项目、专用任务库及运行目录，避免使用日常业务库或让旧安装代替候选。不得复制连接凭据到仓库。统一网关共享容量为 1。
+2. **独立 DSH。** 依次使用 `deepseek_health`、`deepseek_list_sessions`、`deepseek_list_models`。工作区必须精确匹配且会话空闲，需要时用 `deepseek_create_session` 建专用会话。按实时接口用 `deepseek_preflight` 只读核对 `expectedSelection`、工作区、会话、范围及费用。确认后用 `deepseek_send_task` 绑定原预检摘要、唯一任务编号、目标、限制和验收命令。用 `deepseek_wait` 与 `deepseek_get_task` 读取同一任务，核实原生停止、模型和实际文件后，独立通过才调用 `deepseek_accept_task`。客户端超时不表示任务结束。
+3. **统一网关。** 先看 `workbuddy_health`、`workbuddy_list_models` 和会话状态。按[派工说明](../references/dispatch.md)登记独立工作区、核对约定和授权，运行 `workbuddy_preflight` 后再用 `workbuddy_send_task`。用 `workbuddy_wait`、`workbuddy_get_task` 回读。同一操作结果不明时按 U5 查原任务、操作和轮次，禁止换号重发。按 U6 核对来源、范围和机器检查，独立记录检查、审查和验收。已验收不代表已采纳。
+4. **U10 专用流程。** 只对新隔离任务明确选择 `crossReview: true`。先验收关闭实现，保留工作树。依次用 `workbuddy_preview_review_input`、`workbuddy_prepare_review_input`、`workbuddy_get_review_input` 核实正式需求与清单。再用 `workbuddy_draft_cross_review` 核对必需的另一执行器。取得独立确认后用 `workbuddy_preflight_cross_review`、`workbuddy_start_cross_review`，以 `workbuddy_get_cross_review` 回读。原任务恢复、验收和逐项复现后，先 `workbuddy_preview_review_decision`，按说明由本机协调者通过 `node dist/cross-review-decision-cli.js` 的标准输入记录裁决，最后 `workbuddy_get_review_decision` 和 `workbuddy_preview_worktree` 复读。不要对旧样例自动执行保存、放弃、写回或清理。
+5. **记录和停止条件。** 只把脱敏结果追加到对应专题和计划。缺环境、授权或证据时记录缺口，不以另一模型、模拟结果或历史回执补齐。缺少原生停止证据时保留占用。没有新的明确指令时，保持暂停。
+
+## 新对话首条消息建议
+
+> 请先阅读项目的 `docs/DEVELOPMENT_HANDOFF.md`、`docs/DEVELOPMENT_PLAN_V1.md` 和 `AGENTS.md`，只读核对交接分支、远端 CI、原任务停止证据与未处置材料。保留我已确认的独立 DSH 选择和其他本地文件。先说明 U10.1、U10.3 还缺哪些条件，等我明确恢复后再开发或派工。
