@@ -695,8 +695,8 @@
     },
     {
       "path": "skills/workbuddy-executor/references/dispatch.md",
-      "sha256": "1f06b9c3005136de937df72416bb081a9ad83fdd6d48ce8e1a855a12a88c4148",
-      "bytes": 67572
+      "sha256": "6152faedc092bc54fdbc61a3afa793b6cec41663d2369e89296b073b08236769",
+      "bytes": 67745
     },
     {
       "path": "skills/workbuddy-executor/references/execution.md",
@@ -845,8 +845,8 @@
     },
     {
       "path": "src/config.ts",
-      "sha256": "7c54083769a1c511f09564300af75ed93b065d51b4f3c85b97819371eb27d455",
-      "bytes": 6616
+      "sha256": "adf88833d699d614f40f7a56cdc1afda9b14a795c3d8eb1c1c668c4e3ac88676",
+      "bytes": 6816
     },
     {
       "path": "src/coordinator.ts",
@@ -875,8 +875,8 @@
     },
     {
       "path": "src/cross-review-dispatch.ts",
-      "sha256": "4febf3e459e13869d174c2ade263317c42f20c42b1942645b1e0c1e120cfffab",
-      "bytes": 8927
+      "sha256": "e3659bbd1fdd34dca42d0f0f440c7be07f9cdbdf5ea61336fe00ced2a739c8ce",
+      "bytes": 9404
     },
     {
       "path": "src/cross-review-drafts.ts",
@@ -920,8 +920,8 @@
     },
     {
       "path": "src/cross-review-report.ts",
-      "sha256": "32580579593448e0bbfcad82adf625d63b81b0f63c3cba0734961506af1b0fc4",
-      "bytes": 13894
+      "sha256": "17b2369fba7b8949dc2592b010f12f74030f9c757d428d9e76f3e7a5f94402d1",
+      "bytes": 14609
     },
     {
       "path": "src/cross-review-restart.ts",
@@ -935,8 +935,8 @@
     },
     {
       "path": "src/cross-review-source.ts",
-      "sha256": "75d3e918f2a3f35d5f1c7d017da21e82ec5470c9b7c67ebbdc6aeba9b903fa24",
-      "bytes": 15887
+      "sha256": "baa774e768a3b09b6e05f87f1fac2b3500951fba6ad8643ff9ca1cb41006b26d",
+      "bytes": 17769
     },
     {
       "path": "src/deepseek-client.ts",
@@ -1515,8 +1515,8 @@
     },
     {
       "path": "src/server.ts",
-      "sha256": "7d21ee67cf7d8d64b0535ca9f76874f15eeb85c863f933371f019e3b83efcb5e",
-      "bytes": 45890
+      "sha256": "5b1d326525adee5db946b2ff58dfe06d5b8425b02740d09b2769fea2ff456378",
+      "bytes": 45962
     },
     {
       "path": "src/service-cli.ts",
@@ -1755,8 +1755,8 @@
     },
     {
       "path": "src/workspace-manager.ts",
-      "sha256": "999fd49dfc5d1ce6cd4768f21f7a55b380995975ff86222a0f12353d260b9352",
-      "bytes": 10676
+      "sha256": "f09a6263ec173883eeece389bf13b5438ae744e89f29afaf4025bc4cc42c6a2c",
+      "bytes": 11233
     },
     {
       "path": "src/workspace-protection.ts",
@@ -1985,8 +1985,8 @@
     },
     {
       "path": "test/cross-review-dispatch.test.ts",
-      "sha256": "7bf346a3b1260ee03409c2ac7f3a4428d9d0f3b1f0ef7060b1c9bf21aa651867",
-      "bytes": 8929
+      "sha256": "1dec9fa4d1fc496084f7ad904ab43a5646cee7ea09158c68cc4e64e162e05e8c",
+      "bytes": 17630
     },
     {
       "path": "test/cross-review-drafts.test.ts",
@@ -3152,6 +3152,11 @@
       "path": "test/workspace-autostart.test.ts",
       "sha256": "d0819b7bf85e2343575c5f1c825c11476a0af4b7139f078f62c1036a06e73e5e",
       "bytes": 1683
+    },
+    {
+      "path": "test/workspace-no-install.test.ts",
+      "sha256": "cf21124f87b330c97ba988f115394c6aec96aaafd4d671faab17036c33aefbf9",
+      "bytes": 6116
     },
     {
       "path": "test/workspace-protection.test.ts",

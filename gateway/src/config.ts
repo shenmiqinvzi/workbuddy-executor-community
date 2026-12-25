@@ -37,6 +37,9 @@ export interface Config {
   claimTimeoutSeconds?: number;
   maxTaskAttempts?: number;
   serviceConfigFile?: string;
+  /** Programmatic callers supervising their own queue can require an online
+   * desktop and skip service installation. Never inferred from the environment. */
+  nativeServiceMode?: "in-process";
 }
 
 /**

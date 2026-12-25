@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError } from "./collaboration.js";
+import { preparedReviewWorker } from "./cross-review-source.js";
 import { operationDigest, type OperationRecord } from "./operation-admission.js";
 import { RunJournal } from "./run-journal.js";
 import { STATISTICS_EVENT_PAGE_CAP, STATISTICS_EVENT_PAGE_LIMIT } from "./statistics-service.js";
@@ -12,7 +13,7 @@ import type { StoredTaskEvent, TaskStore } from "./task-store.js";
 import { resolveWorkspaceRead } from "./workspace-protection.js";
 
 type Expected = {
-  taskId: string; operationId: string; contractHash: string; sessionId: string;
+  taskId: string; operationId: string; contractHash: string; sessionId: string | null;
   workspace: string; planId: string; executorId: "workbuddy" | "dsh";
 };
 
@@ -95,27 +96,32 @@ function reconciled(store: TaskStore, op: OperationRecord) {
 }
 
 function inspect(store: TaskStore, runs: string, expected: Expected, checkId: ReportCheck) {
-  const { taskId, operationId, sessionId, workspace, contractHash, planId, executorId } = expected;
+  const { taskId, operationId, workspace, contractHash, planId, executorId } = expected;
   const task = store.get(taskId);
   ready(task?.state === "accepted" && !task.cancelNote && task.attemptId && task.revision &&
     task.report?.rawText.trim() && store.operations.isClosed(task) &&
     !store.recoveries.closure(taskId) && !store.operations.pendingForWorktree(taskId));
-  const { attemptId } = task;
+  const { attemptId, sessionId } = task;
+  const automatic = expected.sessionId === null;
+  verify(sessionId?.trim() && (automatic
+    ? executorId === "workbuddy" && checkId === "findings"
+    : expected.sessionId === sessionId));
   const report = task.report!.rawText;
   const attempts = store.listAttempts(taskId);
   verify(task.taskId === taskId && task.attempt === 1 && attempts.length === 1 && attempts[0]!.attemptId === attemptId &&
-    task.sessionId === sessionId && task.workspace === workspace && fs.realpathSync.native(workspace) === workspace &&
+    task.workspace === workspace && fs.realpathSync.native(workspace) === workspace &&
     task.runtimeSource === (executorId === "dsh" ? "dsh" : "desktop_queue"));
 
   const op = store.operations.get(operationId);
   verify(op?.kind === "send" && op.executor === executorId && op.taskId === taskId && op.operationId === operationId &&
     op.attemptId === attemptId && op.dispatchEnteredAt && op.resolvedBinding?.sessionId === sessionId);
   const recovered = reconciled(store, op);
-  const reservation = op.binding as { sessionId?: string; contract?: unknown };
+  const reservation = op.binding as { sessionId?: string | null; contract?: unknown };
   const requested = validateSupportedTaskContract(reservation?.contract);
   const sent = op.result as { ok?: boolean; created?: boolean; operationId?: string; operationState?: string;
     task?: { taskId: string; attemptId: string; sessionId: string; workspace: string } };
-  verify(requested.ok && requested.contractHash === contractHash && reservation.sessionId === sessionId);
+  verify(requested.ok && requested.contractHash === contractHash &&
+    (reservation.sessionId ?? null) === expected.sessionId);
   // An interrupted writer may have no result at all. A returned but uncertain
   // result must still name this exact attempt and session.
   if (!recovered || sent !== undefined) {
@@ -159,15 +165,20 @@ function inspect(store: TaskStore, runs: string, expected: Expected, checkId: Re
       events.some(e => e.attemptId === attemptId && e.type === "native_stop_confirmed" &&
         e.payload.requestId === native.requestId && e.payload.nativeEventSeq === native.terminalSeq));
   } else {
+    if (automatic) verify(preparedReviewWorker(store, op, task, workspace, contract.execution.modelId, contract.title));
     const queue = store.operations.get("queue:" + attemptId);
     const binding = queue?.binding as { sessionId?: string; workspace?: string; model?: string } | undefined;
     verify(!native && queue?.kind === "queue" && queue.executor === executorId && queue.operationId === "queue:" + attemptId &&
       queue.taskId === taskId && queue.attemptId === attemptId && binding?.workspace === workspace &&
       binding.sessionId === sessionId && binding.model === contract.execution.modelId);
     const queueRecovered = reconciled(store, queue);
-    if (recovered || queueRecovered) {
+    if (automatic || recovered || queueRecovered) {
       const journal = new RunJournal(runs, attemptId), request = journal.request();
-      verify(operationDigest(binding) === operationDigest(request) && request.deadline === journal.snapshot()?.deadline);
+      const snapshot = journal.snapshot();
+      verify(operationDigest(binding) === operationDigest(request) && request.deadline === snapshot?.deadline);
+      if (automatic) verify(queue.dispatchEnteredAt && queue.resolvedBinding?.sessionId === sessionId &&
+        request.taskId === taskId && request.attemptId === attemptId && snapshot?.taskId === taskId &&
+        snapshot.attemptId === attemptId && snapshot.sessionId === sessionId);
     }
   }
 

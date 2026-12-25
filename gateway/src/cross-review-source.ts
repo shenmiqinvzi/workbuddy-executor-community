@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AdmissionError, verifySelectedModel } from "./collaboration.js";
-import { operationDigest } from "./operation-admission.js";
+import { operationDigest, type OperationRecord } from "./operation-admission.js";
 import { collaborationTermsHash, contractExecution, validateSupportedTaskContract } from "./task-contract.js";
 import { acceptanceSource } from "./task-metrics.js";
 import type { StoredTask, TaskStore } from "./task-store.js";
@@ -18,8 +18,23 @@ function verify(ok: unknown): asserts ok {
 }
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
-export type ActiveReview = { taskId: string; operationId: string; contractHash: string };
+export type ActiveReview = { taskId: string; operationId: string; contractHash: string; sessionId?: string | null };
 type Reserved = ActiveReview & { directory: string };
+
+// An unselected WorkBuddy session is authorized only for this task's keyed
+// route. Join the identity reserved by the native adapter to its returned
+// session, both at the last pre-dispatch check and when reading the report.
+export function preparedReviewWorker(store: TaskStore, op: OperationRecord, task: StoredTask,
+  workspace: string, model: string, title: string): boolean {
+  const target = op.preparationBinding;
+  const session = task.sessionId;
+  return !!(session?.trim() && op.executor === "workbuddy" && op.taskId === task.taskId &&
+    op.effectStartedAt && op.preparationEnteredAt && op.preparationCompletedAt &&
+    target?.taskId === task.taskId && target.workerKey === task.taskId && target.sessionId === null &&
+    target.workspace === workspace && target.model === model && target.title === title &&
+    op.preparationSessionId === session &&
+    !store.database.prepare("SELECT 1 FROM tasks WHERE session_id=? AND task_id<>? LIMIT 1").get(session, task.taskId));
+}
 
 // Only the internal send callbacks may revisit the material after reserving
 // capacity. The review directory is taken from the saved receipt. A caller's
@@ -57,14 +72,28 @@ function reviewer(store: TaskStore, implementation: StoredTask, active: Reserved
   const open = store.database.prepare("SELECT attempt_id FROM dsh_attempt_bindings WHERE run_open=1").all();
   ready(native ? open.length === 1 && open[0]!.attempt_id === native.attemptId : open.length === 0);
   const session = binding?.sessionId;
-  ready(session?.trim() && (op.state === "reserved" ||
-    (op.effectStartedAt && op.resolvedBinding?.sessionId === session)));
+  const automatic = active.sessionId === null;
+  if (automatic) {
+    ready(op.executor === "workbuddy" && session == null && !native && op.attemptId === null);
+    if (op.state === "reserved") {
+      ready(!task?.sessionId && !op.effectStartedAt && !op.resolvedBinding && !op.preparationBinding &&
+        !op.preparationEnteredAt && !op.preparationSessionId && !op.preparationCompletedAt);
+    } else {
+      // nativeBoundary("prepare") records the task before the adapter returns.
+      // Only nativeBoundary("dispatch") replaces this null with the real ID.
+      ready(task && op.resolvedBinding?.sessionId === null &&
+        preparedReviewWorker(store, op, task, directory, execution.modelId, contract.title));
+    }
+  } else {
+    ready(session?.trim() && (active.sessionId === undefined || active.sessionId === session) &&
+      (op.state === "reserved" || (op.effectStartedAt && op.resolvedBinding?.sessionId === session)));
+  }
   if (!task) {
     ready(op.state === "reserved" && op.attemptId === null && !native && !admission && saved.state === "absent");
     return;
   }
   ready(task.state === "queued" && !task.cancelNote && !task.report && task.workspace === directory &&
-    task.sessionId === session &&
+    (automatic || task.sessionId === session) &&
     task.objective === contract.objective && task.submissionHash === contractHash &&
     saved.state === "found" && saved.record.contractHash === contractHash &&
     admission && admission.planId === plan.planId && admission.planRevision === plan.revision &&
@@ -77,7 +106,7 @@ function reviewer(store: TaskStore, implementation: StoredTask, active: Reserved
   // before the final session read. Neither may already have sent the prompt.
   if (op.executor === "workbuddy") {
     ready(!native && !task.attemptId && op.attemptId === null);
-    if (op.state === "effect_started") {
+    if (!automatic && op.state === "effect_started") {
       const target = op.preparationBinding;
       ready(target && target.taskId === taskId && target.workspace === directory && target.sessionId === session &&
         target.model === execution.modelId && op.preparationCompletedAt);

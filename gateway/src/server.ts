@@ -219,9 +219,9 @@ server.tool("workbuddy_draft_cross_review","Derive a read-only review draft and 
 server.tool("workbuddy_preflight_cross_review","Recheck the exact draftDigest, separately authorized vnext-2 contract and live catalog. Does not authorize dispatch, consume approval, or clear the adoption gate.",
   {...reviewDraftSelection,expectedDigest:stageHash,taskId,sessionId:z.string().min(1).optional(),contract:z.unknown()},
   input=>guard(async()=>({ok:true,review:await reviewDrafts.inspect({...input,contract:input.contract})})));
-server.tool("workbuddy_start_cross_review","Start one separately confirmed opposite-executor review. Use an explicit idle session and the current preflight reviewDigest. Repeat only the exact same original operation to retrieve its receipt. No adoption or verdict.",
+server.tool("workbuddy_start_cross_review","Start one separately confirmed opposite-executor review with the current preflight reviewDigest. Supply an idle sessionId for DSH. Omit sessionId for WorkBuddy to allocate a dedicated worker. Repeat only the exact original operation to retrieve its receipt. No adoption or verdict.",
   {...reviewDraftSelection,expectedDigest:stageHash,reviewDigest:stageHash,operationId:z.string().min(1).max(512),
-    taskId,sessionId:z.string().min(1).max(512),contract:z.unknown()},
+    taskId,sessionId:z.string().min(1).max(512).optional(),contract:z.unknown()},
   input=>guard(async()=>({ok:true,review:await reviewDispatch.start({...input,contract:input.contract})})));
 server.tool("workbuddy_get_cross_review","Read the original review receipt without resending or synchronizing. A report is shown only after independently verified acceptance and unchanged source and input. A report is not a verdict or adoption permission.",
   {inputId:reviewInputId},({inputId})=>guard(async()=>({ok:true,review:reviewDispatch.get(inputId)})));

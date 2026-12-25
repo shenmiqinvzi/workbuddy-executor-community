@@ -8,9 +8,9 @@ import type { TaskApplicationService } from "./task-application-service.js";
 import { validateSupportedTaskContract } from "./task-contract.js";
 import type { TaskStore } from "./task-store.js";
 
-export type ReviewStart = ReviewProposal & {sessionId:string;operationId:string;reviewDigest:string};
+export type ReviewStart = ReviewProposal & {operationId:string;reviewDigest:string};
 type Intent = {
-  inputId:string;taskId:string;operationId:string;sessionId:string;workspace:string;
+  inputId:string;taskId:string;operationId:string;sessionId:string|null;workspace:string;
   contractHash:string;planId:string;executorId:"dsh"|"workbuddy";expiresAt:number;
   implementation:ReturnType<CrossReviewDrafts["draft"]>["binding"];
   snapshotDigest:string;directoryDigest:string;requirementsPath:string;
@@ -52,7 +52,7 @@ export class CrossReviewReceipts {
 
   protected verifyMaterial(intent:Intent,active:boolean) {
     const {inputId,taskId,operationId,contractHash}=intent;
-    const original=this.inputs.get(inputId,active?{taskId,operationId,contractHash}:undefined);
+    const original=this.inputs.get(inputId,active?{taskId,operationId,contractHash,sessionId:intent.sessionId}:undefined);
     if (original.snapshotDigest!==intent.snapshotDigest || original.directoryDigest!==intent.directoryDigest ||
         original.directory!==intent.workspace || original.binding.executorId===intent.executorId ||
         operationDigest(original.binding)!==operationDigest(intent.implementation)) return stale();
@@ -114,21 +114,26 @@ export class CrossReviewDispatch extends CrossReviewReceipts {
   async start(request:ReviewStart) {
     const input=structuredClone(request);
     const {inputId,taskId,sessionId,operationId,expectedDigest,reviewDigest,requirementsPath}=input;
-    if (!sessionId?.trim() || !operationId?.trim() || !reviewDigest || !taskId?.trim())
-      throw new AdmissionError("CONFIRMATION_REQUIRED","请核对本次审查的专用任务、操作、空闲会话与预检摘要。");
+    if (!operationId?.trim() || !reviewDigest || !taskId?.trim())
+      throw new AdmissionError("CONFIRMATION_REQUIRED","请核对本次审查的专用任务、操作与预检摘要。");
     const requestDigest=operationDigest(["cross-review-start/1",input]);
     const prior=this.lookup(inputId);
     if (prior) return prior.requestDigest===requestDigest ? this.receipt(prior) : conflict();
     if (this.store.operations.get(operationId)) return conflict();
+    const parsed=validateSupportedTaskContract(input.contract);
+    if (!parsed.ok || !("execution" in parsed.contract)) return stale();
+    // DSH selects an existing session. WorkBuddy reserves its own identity
+    // during preparation and binds the resolved session to the send operation.
+    if (parsed.contract.execution.executorId==="dsh" ? !sessionId?.trim() : sessionId!==undefined)
+      throw new AdmissionError("CONFIRMATION_REQUIRED","DSH 审查须指定空闲会话。WorkBuddy 审查由本任务分配独立会话，请省略会话编号。");
     const quote=await this.drafts.inspect(input);
     if (quote.reviewDigest!==reviewDigest || quote.expiresAt<=Date.now()) return stale();
     const draft=this.drafts.draft(input);
-    const parsed=validateSupportedTaskContract(input.contract);
-    if (!parsed.ok || !("execution" in parsed.contract) || parsed.contractHash!==quote.contractHash ||
+    if (parsed.contractHash!==quote.contractHash || quote.sessionId!==(sessionId??null) ||
         draft.draftDigest!==expectedDigest) return stale();
     const {contract}=parsed;
     const intent={
-      inputId,taskId,sessionId,operationId,requestDigest,workspace:draft.workspace,
+      inputId,taskId,sessionId:sessionId??null,operationId,requestDigest,workspace:draft.workspace,
       draftDigest:expectedDigest,reviewDigest,requirementsPath,snapshotDigest:draft.snapshotDigest,
       directoryDigest:draft.directoryDigest,implementation:draft.binding,expiresAt:quote.expiresAt,
       executorId:draft.requiredExecutor,planId:contract.collaboration.planId,contractHash:quote.contractHash,

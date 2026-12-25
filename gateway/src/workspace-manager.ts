@@ -15,13 +15,19 @@ import fs from "node:fs";
  * boundary: a login-item or profile failure must not turn an already prepared
  * native session into an unknown outcome. */
 export type AutostartAttempt = { installed: boolean; reused: boolean; error?: string; startupWarning?: string };
-export function installAutostartIfNeeded(registration: unknown, install: () => void): AutostartAttempt {
+export function installAutostartIfNeeded(registration: unknown, install: () => void, mode?: Config["nativeServiceMode"]): AutostartAttempt {
   if (registration) return { installed: false, reused: true };
+  if (mode === "in-process") return { installed: false, reused: false };
   try { install(); return { installed: true, reused: false }; }
   catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     return { installed: false, reused: false, error: `${code ?? (error as Error)?.name ?? "Error"}: ${String((error as Error)?.message ?? error)}` };
   }
+}
+// Preparation and both model observations must agree on whether a missing
+// native endpoint may launch or restart the desktop.
+function workspaceTrigger(bound: Config, cdpPort = 18491) {
+  return new NativeDesktopRpcTrigger(bound, cdpPort, bound.nativeServiceMode !== "in-process");
 }
 export function workerRegistration(config: Config) {
   const file = config.serviceConfigFile??path.join(path.dirname(config.dbFile),"persistent-service.json");
@@ -82,7 +88,8 @@ export async function ensureWorkspace(config: Config, input: {workspace:string;s
   if(process.env.WORKBUDDY_REQUIRED_FREE_MODEL&&!input.model)input={...input,model:process.env.WORKBUDDY_REQUIRED_FREE_MODEL};
   const bound=registration?registeredServiceConfig(config,registration):config;
   const workers=new WorkspaceWorkers(bound);
-  const trigger=new NativeDesktopRpcTrigger(bound,registration?.cdpPort??18491);
+  const mode = bound.nativeServiceMode;
+  const trigger=workspaceTrigger(bound,registration?.cdpPort);
   try {
     if(registration)workers.seed(registration);
     const result=await workers.ensure(input,{
@@ -122,16 +129,19 @@ export async function ensureWorkspace(config: Config, input: {workspace:string;s
       const projectDir=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
       const installed=installService({config,projectDir,workspace:result.worker.workspace,sessionId:result.worker.sessionId,cdpPort:18491});
       startupWarning=installed.startupWarning;
-    });
+    }, mode);
     if (startupWarning) persistentService.startupWarning=startupWarning;
     if (persistentService.error && process.env.WORKBUDDY_WORKBENCH_DIAGNOSTICS === "1") console.error("[workspace] auto-start not installed: " + persistentService.error);
-    return {ok:true,...result,workspace:result.worker.workspace,sessionId:result.worker.sessionId,persistentService,next:"Pass this workspace to send_task; the persistent service routes and wakes its native WorkBuddy session automatically."};
+    const next = mode === "in-process" && !registration
+      ? "The caller must supervise this session with its in-process desktop service."
+      : "Pass this workspace to send_task; the persistent service routes and wakes its native WorkBuddy session automatically.";
+    return {ok:true,...result,workspace:result.worker.workspace,sessionId:result.worker.sessionId,persistentService,next};
   } finally {workers.close();trigger.close();}
 }
 export async function listModels(config:Config,sessionId?:string){
   if(config.backend!=="desktop-queue")throw new Error("Native model discovery requires desktop-queue");
   const registration=workerRegistration(config),bound=registration?registeredServiceConfig(config,registration):config;
-  const trigger=new NativeDesktopRpcTrigger(bound,registration?.cdpPort??18491);
+  const trigger=workspaceTrigger(bound,registration?.cdpPort);
   try{return {ok:true,...await trigger.listModels(sessionId)};}finally{trigger.close();}
 }
 export function listWorkspaces(config: Config) {
