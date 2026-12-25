@@ -6,7 +6,7 @@
 
 - 集成分支 `feat/v1-integration-test` 从交接提交 `730cf329fd55` 纳入 U14 顶端 `d034f9a800f2`。合并提交 [43dde9f](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/43dde9f2f5c4fe162a722aa25984529636b1cc83) 包含全部 31 个远端 U4–U15 分支顶端。与交接提交相比只增加 U14 的短路径复测记录。两个提交的 `gateway` 目录对象均为 `6dea3d7cd806`。
 - [cd10319](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/cd103198a547df9277faa584f18f76575d5d9cb0) 记录[旧库副本升级与回退核对](V1_MIGRATION.md)，普通推送后与远端一致。[Release pairing](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395415) 已通过。[Forward gate](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51608395495) 已通过。
-- 真实请求均经源码构建的统一网关连接独立 DSH 桌面宿主。按用户明确选择逐项核对来源、模型、推理强度，费率未知，可能计费。候选独立 DSH MCP 查询到 47 条模型记录，派工前核对工作目录、专用会话和预检。逐阶段检查队列和任务授权，桌面私有协议由验收程序驱动，未验证人工点击。
+- 前两阶段和第三阶段的实现、返工均经源码构建的统一网关连接独立 DSH 桌面宿主。第三阶段另由原生 WorkBuddy 只读审查。按用户明确选择逐项核对来源、模型、推理强度，费率未知，可能计费。候选独立 DSH MCP 查询到 47 条模型记录，派工前核对工作目录、专用会话和预检。逐阶段检查队列和任务授权，桌面私有协议由验收程序驱动，未验证人工点击。
 
 ## 驿站超时提醒
 
@@ -32,7 +32,9 @@
 
 已独立核对包含等号的小时阈值、过滤、按首次合格顺序去重、输入不变和三种页面状态。结果与上方 772 组复验及三态页面观察相符。报告提及的非数值或缺失时长不在正式输入约定内，正常和空态文案也没有逐字要求。未发现需求内的阻断或一般缺陷。报告证据 `d43508118ba3` 和裁决 `04a642557905` 均已重开核验。
 
-**待用户核对。** 审查状态为 `ready`，证明摘要 `083f167d0a39`。普通入口仍返回 `WORKTREE_DESKTOP_CONFIRMATION_REQUIRED`。未执行采纳，交付进度保持 2/6。后继隔离阶段须在实际采纳和提交后重新核对基线。
+2026-12-25，按用户委托逐文件复核预览 `8660c539a384`。相对共同基线 `9023fde8aca7` 仅修改 `backend/alerts.mjs` 的超时提醒筛选和 `frontend/index.html` 的加载失败提示。两个目标在原项目中均与基线相同，预览冲突为零。原项目中已修改的 `notes.md` 和未跟踪的 `personal.txt` 均不在交付范围内。建议只采纳这份补丁。
+
+**待用户在桌面决定是否采纳。** 审查状态为 `ready`，证明摘要 `083f167d0a39`。普通入口仍返回 `WORKTREE_DESKTOP_CONFIRMATION_REQUIRED`。未执行采纳，交付进度保持 2/6。后继隔离阶段须在实际采纳和提交后重新核对基线。
 
 **核对时出现的问题**　首轮语义审查已成功写入，本机验收程序却从回执上直接取检查列表，显示失败。随后按回执中的审查编号读回记录，核实失败项才续派。第二轮没有单列请求头，先停止验收再核对桥接证据。两处均未重发请求或重建任务。
 
