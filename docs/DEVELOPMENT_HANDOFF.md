@@ -1,13 +1,15 @@
 # WorkBuddy Executor 与 DeepSeek Executor 开发交接
 
-**2026-12-25，Windows 本机，已恢复原生连接。** 当前工作树沿用原目录，独立集成测试分支 `feat/v1-integration-test`。用户已确认计划范围内的独立 DSH 桌面端、`wb-proxy`、`deepseek-v4.1-flash`、`max`，费率未知，可能计费。另已分别确认以下两份补丁各一轮原生 WorkBuddy 只读审查，来源 `workbuddy-native`，精确模型 `deepseek-v4.1-flash`，推理沿用原生默认，仅限 `x0.00`。不换端、不加轮次、不改安装或替用户决定另存、采纳、放弃或清理。
+**2026-12-25，Windows 本机，已恢复原生连接。** 当前工作树沿用原目录，独立集成测试分支 `feat/v1-integration-test`。用户已确认计划范围内的独立 DSH 桌面端、`wb-proxy`、`deepseek-v4.1-flash`、`max`，费率未知，可能计费。另已分别确认以下三份补丁各一轮原生 WorkBuddy 只读审查，来源 `workbuddy-native`，精确模型 `deepseek-v4.1-flash`，推理沿用原生默认，仅限 `x0.00`。后续计划内的模型选择已委托协调端，沿用上述来源和组合，不重复询问。每次仍核对当前策略、价格和任务范围。三份只读审查均已用完各自的一轮。不改安装，不代替用户采纳、放弃或清理。
 
 ## 当前集成进度
 
 - **[U10.1 已通过](U10_CROSS_REVIEW.md#原始补丁的双端审查)。** 候选网关 `240647d8c5b3` 已对原始 DSH 漏判实现完成 WorkBuddy 独立审查。补丁 `e740b797d60d`，报告证据 `d2ca70da237e`，裁决 `0a2225c28abd`，确认阻断 1 项、驳回 1 项、待核实 1 项。旧树受保护。两份原始请求与验收回读保存在同级 `local-wb-connection-20261225`。不要重派、重录或补写历史登记。
 - **原生状态核对。** 用户确认已保存且空闲后正常退出旧版，官方启动器完成待激活更新。已核实 5.13.4 发布者、端口属主与本机监听。17 条数据库 `active` 记录在两轮实时观察中均为 `idle`。已装网关与集成候选均读到 42 个目录条目，安装策略只允许上述型号和零倍率。详见本机同级 `local-wb-connection-20261225/原生连接复核.md`。持续使用既有运行实例，不能根据数据库标签批量改状态或强行退出。
 - **U10.3 已真实另存，用户要求保留原树。** 按预览 `cfaba7f334a1` 另存原始漏判补丁 `e740b797d60d` 和实现文件，回执 `29bdf684b1ea` 已重开核验。仍为 `open`，没有放弃、清理、采纳或同仓重建授权。另存记录与修复草稿都不能替代这些决定。六阶段的 `2d59a86f65ea` 属于另一份原库，见[三份补丁与交接记录](V1_INTEGRATION.md#三份补丁与交接记录)。
-- [集成提交 298d04e](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/298d04e667ccf5b06227d41ba80fc0f0bab38e95) 已推送并核实远端。已通过[归档配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51693613759)。[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51693613815)按提交查询。仓内技能镜像、710 条快照、53 个场景映射和类型检查通过。当前安装的两份技能说明与仓库不同，`skill:check` 报差异。未更新安装。
+- [集成提交 298d04e](https://github.com/shenmiqinvzi/workbuddy-executor-community/commit/298d04e667ccf5b06227d41ba80fc0f0bab38e95) 已推送并核实远端。[归档配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51693613759)和[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/51693613815)均通过。后端 2,216 项通过、14 项跳过、0 失败。仓内技能镜像、710 条快照、53 个场景映射和类型检查通过。当前安装的两份技能说明与仓库不同，`skill:check` 报差异。未更新安装。
+- **[历史同仓修复样本已独立审查](U10_CROSS_REVIEW.md#历史同仓修复样本的复审登记)。** 真实 DSH 修复补丁 `43073703af17`，原生 WorkBuddy 报告 `21643609fa72`，裁决 `b9b8c820c0ad` 无发现。证明 `ba7f212fa7e9`，没有采纳。原处置为自动化测试，不能替代前述真实样本。续接见同级 `local-wb-connection-20261225/link-*.json` 和 `local-acceptance-u8-location-20261224/u10l-a-fixture.json`。
+- [本轮归档和实窗](V1_INTEGRATION.md#真实审查后的桌面复核)以 `1718f2b` 为构建来源。两份验收库副本分别显示阻断和已完成裁决，原库和项目未变。归档共用文件 1,291/1,291，工作台 296/296，桌面策略 796/796，HTTP 25/25。证据在同级 `local-v1-review-package-20261225` 和 `local-v1-review-window-20261225`。
 - 集成候选 `104bf799921c` 的[两项远端检查](V1_INTEGRATION.md#构建回归和归档)均已通过。[工作台实窗和键盘操作](V1_INTEGRATION.md#工作台实窗和键盘操作)已在托管入口和离线浏览器补测。私有桌面 EXE 直接启动与 EXE 状态读取仍受限。现场结果见同级 `local-v1-e2e-20261224/集成验收续接.md` 和 `local-v1-window-20261224`。
 
 - [第三阶段独立审查](V1_INTEGRATION.md#第三阶段独立审查)已关闭。原生 DSH 两项只读任务及一次两轮隔离实现均已关闭。实际交付 2/6，返工后的清单 `fc174d787ac1` 已由 WorkBuddy 另行审查，裁决 `04a642557905` 无发现。状态 `ready`，须用户在桌面核对并决定是否采纳。没有采纳和基线核对前不启动后继阶段。
@@ -53,9 +55,9 @@
 | v1.0.0 · P1 [U14 版本化工作流](U14_WORKFLOWS.md) | 3/3 | 两项目复用、实例化零派工、任务身份独立、版本固定和回退。v1 首阶段真实执行 3/4 → 4/4，v2 修改、v3 回退后原记录仍绑 v1。Windows 8.3 短路径已复验 | 原生确认由测试驱动，未代替用户实际点击 |
 | v1.0.0 · P2 [U15 模板建议](U15_TEMPLATE_FEEDBACK.md) | 3/3 | 构造 3/10 同因命中，v2 真实修复子模块。v1/v2/v3 重跑 4/5、5/5、4/5，回退前后 31 张表不变。短路径修正后独立重验 | 复发观察仅 0/1，尚无长期收益数据 |
 
-## U10 现场、阻塞与下一步
+## U10 现场、阻塞与下一步（历史快照）
 
-以下记录早于原生连接恢复。U10.1 已通过，原生端口已恢复。原始样本按用户要求保留。另一份[同仓重建的历史样本](U10_CROSS_REVIEW.md#历史同仓修复样本的复审登记)仅登记，未派工。本机同级 `local-wb-connection-20261225/link-input.json` 对应 `local-acceptance-u8-location-20261224/u10l-a-fixture.json`，不复用另两份原生审查的授权。
+以下六项保留原生恢复前的现场记录。接续开发时请先读[当前集成进度](#当前集成进度)，不要据此重派。
 
 1. **优先补 U10.1。** 用漏判临界时间的实现，在同一补丁上先后运行真实 WorkBuddy 与真实 DSH。当前已有 DSH 实现和用构造实现做输入的真实 DSH 审查。另有一次真实 DSH 修复产生待 WorkBuddy 复审的新补丁。两侧使用同一执行器的不同会话不构成双端验证。需核实文件和复现步骤，独立区分缺陷与误报，并比对业务仓库、实现树前后摘要。
 2. **当前阻塞。** WorkBuddy 上次读取原生模型目录时仍提示等待已有任务结束后再启用持久端口。即使服务空闲，也要在恢复后重新只读查询目录和实际会话。现有用户选择只覆盖独立 DSH 的指定组合。原生 WorkBuddy 端缺少对应确认时保留待审材料。不要替换模型、改端口、重启用户应用或操作其他会话。
