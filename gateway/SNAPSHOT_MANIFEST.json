@@ -1545,8 +1545,8 @@
     },
     {
       "path": "src/stage-handoffs.ts",
-      "sha256": "980bd3c7cfa06532d0542fcfc84b36ea43a4bec685f875bc6c15ad709df84a14",
-      "bytes": 16595
+      "sha256": "604b46a59f0452198b49e9e0b17cea268719b0cd7867df4880f068b01652fd68",
+      "bytes": 18234
     },
     {
       "path": "src/stage-manual-admission.ts",
@@ -2800,8 +2800,8 @@
     },
     {
       "path": "test/stage-handoffs.test.ts",
-      "sha256": "ce1c26c878f8072bb6667f834e222828dfcb067e58968c1fd28605fdbc7443fd",
-      "bytes": 13196
+      "sha256": "9f19089d8f6883053d78980004853f134a9551204d38234c68128bf7f8ec43a4",
+      "bytes": 16985
     },
     {
       "path": "test/stage-manual-admission.test.ts",

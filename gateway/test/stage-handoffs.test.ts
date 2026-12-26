@@ -26,7 +26,7 @@ function submission({draft,reference}:Ready) {
   }};
 }
 
-function fixture(t:TestContext) {
+function fixture(t:TestContext, configure?: (stages:Stage[], sources:Record<string,StageSource>) => void) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),"stage-handoffs-")));
   const workspace = path.join(root,"station"), tree = path.join(root,"tree"), dbFile = path.join(root,"tasks.db");
   fs.mkdirSync(workspace);
@@ -55,6 +55,7 @@ function fixture(t:TestContext) {
       requiredChecks:[{id:"evidence",kind:"semantic",definition:"核对本阶段约定"}],
       deliverables:[role+"的证据"],deliveryConditions:["核对依据"],timeoutSeconds:600,maxAttempts:1};
   });
+  configure?.(stages,sources);
   const first = plans.save({id:"reminders",workspace,expectedRevision:null,title:"驿站提醒",objective:"核对重复提醒",stages});
   assert(first.ok,JSON.stringify(first));
   const {plan} = first;
@@ -98,6 +99,89 @@ function fixture(t:TestContext) {
   }
   return {plans,plan,dbFile,flow,ready,request,input,publish,through,sources,target,reads,readers};
 }
+
+const backendFile = "backend/alerts.mjs", frontendFile = "frontend/index.html";
+const backendHash = "a".repeat(64), firstPage = "b".repeat(64), secondPage = "c".repeat(64);
+
+function stationPageHandoffs(stages:Stage[], sources:Record<string,StageSource>) {
+  stages[2]!.scope.allowedChanges = [backendFile,frontendFile];
+  stages[3]!.scope.allowedChanges = [frontendFile];
+  Object.assign(sources.s3!,{
+    adoptedFiles:[backendFile,frontendFile],
+    files:{[backendFile]:backendHash,[frontendFile]:firstPage},
+  });
+  Object.assign(sources.s4!,{
+    adoptedFiles:[frontendFile],
+    files:{[frontendFile]:secondPage},
+  });
+}
+
+for (const reverse of [false,true]) {
+  test(`U8.4 integration binds the newly adopted page and keeps both handoffs (reverse dependencies: ${reverse})`, t => {
+    const {flow,through,ready,reads,plans,plan,sources} = fixture(t,(stages,evidence) => {
+      stationPageHandoffs(stages,evidence);
+      if (reverse) {
+        stages[4]!.dependencies.reverse();
+        stages[4]!.inputRefs.reverse();
+      }
+    });
+    const completed = through("s4");
+    assert.deepEqual(completed[3]!.handoffs.map(handoff => handoff.stageId),["s3"]);
+    const handoffs = plans.detail(plan.id)!.handoffs.slice(2);
+    const integration = ready("s5");
+    assert.deepEqual(reads.at(-1)!.files,{[backendFile]:backendHash,[frontendFile]:secondPage});
+    assert.deepEqual(integration.handoffs,reverse ? [...handoffs].reverse() : handoffs);
+    assert.deepEqual(plans.detail(plan.id)!.handoffs.slice(2),handoffs);
+    assert.doesNotThrow(() => flow.assertSubmission(integration.reference,submission(integration)));
+    sources.s3!.adoptionId = "different-backend-receipt";
+    refused(flow.draft(integration.reference),stale.code);
+  });
+}
+
+test("U8.4 conflicting page versions from parallel adopted stages are still stale", t => {
+  const {flow,request,through} = fixture(t,(stages,sources) => {
+    stationPageHandoffs(stages,sources);
+    stages[3]!.dependencies = [{stageId:"s2",requirement:"accepted"}];
+    stages[3]!.inputRefs = ["s2"];
+  });
+  through("s4");
+  refused(flow.draft(request("s5")),stale.code);
+});
+
+test("U8.4 an inspected page without an adoption for that path cannot replace the upstream page", t => {
+  const unrelatedFile = "frontend/help.txt";
+  const {flow,request,through,ready,publish,input} = fixture(t,(stages,sources) => {
+    stationPageHandoffs(stages,sources);
+    stages[3]!.scope.allowedChanges = [unrelatedFile];
+    sources.s4!.adoptedFiles = [unrelatedFile];
+    sources.s4!.files[unrelatedFile] = "d".repeat(64);
+  });
+  through("s3");
+  publish({...input(ready("s4"),"adopted"),files:[unrelatedFile,frontendFile]});
+  refused(flow.draft(request("s5")),stale.code);
+});
+
+test("U8.4 a later adoption supersedes the same file across three verified stages", t => {
+  const thirdPage = "e".repeat(64);
+  const {flow,through,ready,reads,sources} = fixture(t,(stages,evidence) => {
+    stationPageHandoffs(stages,evidence);
+    stages[4]!.scope.allowedChanges = [frontendFile];
+    stages[5]!.inputRefs = ["s4","s3","s5"];
+    stages[5]!.dependencies = stages[5]!.inputRefs.map(stageId => ({stageId,requirement:"adopted"}));
+    Object.assign(evidence.s5!,{
+      isolated:true,
+      adoptionId:"adoption-s5",
+      adoptedFiles:[frontendFile],
+      files:{[frontendFile]:thirdPage},
+    });
+  });
+  through("s5");
+  const final = ready("s6");
+  assert.deepEqual(reads.at(-1)!.files,{[backendFile]:backendHash,[frontendFile]:thirdPage});
+  assert.deepEqual(final.handoffs.map(handoff => handoff.stageId),["s4","s3","s5"]);
+  sources.s3!.adoptionId = "different-backend-receipt";
+  refused(flow.draft(final.reference),stale.code);
+});
 
 test("U8.3 report, review, adoption and the next writable baseline are distinct gates", t => {
   const {flow,request,ready,input,publish,sources,target,reads} = fixture(t);
