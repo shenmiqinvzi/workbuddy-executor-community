@@ -1195,8 +1195,8 @@
     },
     {
       "path": "src/installation-rollback.ts",
-      "sha256": "62dc70ef14d02f11176eba52e6f861278424739690c18be9932289bf1b469c22",
-      "bytes": 22029
+      "sha256": "241f5ff2f0d24b20eaaa6340837289eba172e6bbd9909fcbb187ded2b419baf5",
+      "bytes": 22508
     },
     {
       "path": "src/local-statistics-client.ts",
@@ -2345,8 +2345,8 @@
     },
     {
       "path": "test/installation-rollback.test.ts",
-      "sha256": "f9cf5664fbb8c7608a6ecd2cb843b55ee18471bd6788cfc6e93eea236cfc9381",
-      "bytes": 15118
+      "sha256": "9f2ad68fa3136806f95593e24584fdc8fedb3a400dedbd2984d65d89691ce768",
+      "bytes": 18090
     },
     {
       "path": "test/isolated-service.test.ts",

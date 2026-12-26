@@ -242,6 +242,7 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
   if (!input.target.ok) blocked.push({ path: input.target.archive.file, reason: "target_archive_not_verified" });
 
   const targetPaths = new Map(input.target.entries.map(entry => [entry.path, entry.sha256]));
+  const currentPaths = new Map(input.current.entries.map(entry => [entry.path, entry.sha256]));
   for (const entry of input.target.entries) {
     let filename: string;
     try { filename = inside(installRoot, entry.path); } catch (error) { blocked.push({ path: entry.path, reason: (error as Error).message }); continue; }
@@ -252,7 +253,12 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
     let installed: string;
     try { installed = hashFile(filename); } catch { files.push({ path: entry.path, action: "blocked", installedSha256: null, targetSha256: entry.sha256, reason: "target_unreadable" }); blocked.push({ path: entry.path, reason: "target_unreadable" }); continue; }
     if (installed === entry.sha256) files.push({ path: entry.path, action: "keep", installedSha256: installed, targetSha256: entry.sha256 });
-    else files.push({ path: entry.path, action: "replace", installedSha256: installed, targetSha256: entry.sha256 });
+    else if (installed === currentPaths.get(entry.path)) files.push({ path: entry.path, action: "replace", installedSha256: installed, targetSha256: entry.sha256 });
+    else {
+      // A target entry proves what the release shipped, not what may be replaced.
+      files.push({ path: entry.path, action: "blocked", installedSha256: installed, targetSha256: entry.sha256, reason: "local_changes_would_be_lost" });
+      blocked.push({ path: entry.path, reason: "local_changes_would_be_lost" });
+    }
   }
   // Files the newer release added must go away on a downgrade, but only when they
   // are still exactly the bytes that release published.

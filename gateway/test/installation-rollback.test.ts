@@ -226,6 +226,63 @@ test('a locally changed file is blocked instead of being deleted or overwritten'
   assert.equal(fs.readFileSync(path.join(f.installRoot, 'docs/NEWER_ONLY.md'), 'utf8'), 'the user wrote this\n');
 });
 
+test('rollback blocks overwriting a shared file when its bytes match neither archive', async t => {
+  const f = fixture(t);
+  const relative = 'dist/server.js';
+  const newer = await release(f.temp, 'newer-shared', '0.7.2', { ...BASE, [relative]: '// newer build\n' });
+  const older = await release(f.temp, 'older-shared', '0.7.1', BASE);
+  await unpackReal(newer, f.installRoot);
+  const filename = path.join(f.installRoot, relative);
+  const local = '// locally edited build\n';
+  fs.writeFileSync(filename, local);
+
+  const plan = planVersionRollback({ installRoot: f.installRoot, codexHome: f.codexHome, current: newer, target: older });
+  const file = plan.files.find(item => item.path === relative);
+  const operations = rollbackOperations(plan);
+  assert.equal(file?.action, 'blocked');
+  assert.equal(file.reason, 'local_changes_would_be_lost');
+  assert.deepEqual(plan.blocked, [{ path: relative, reason: 'local_changes_would_be_lost' }]);
+  assert.equal(plan.counts.replace, 0);
+  assert.equal(plan.counts.blocked, 1);
+  assert.equal(plan.safeToApply, false);
+  assert.equal(operations.apply, false);
+  assert.deepEqual(operations.write, []);
+  assert.equal(fs.readFileSync(filename, 'utf8'), local);
+});
+
+test('rollback keeps a shared file that already matches the target archive', async t => {
+  const f = fixture(t);
+  const relative = 'dist/server.js';
+  const newer = await release(f.temp, 'newer-shared', '0.7.2', { ...BASE, [relative]: '// newer build\n' });
+  const older = await release(f.temp, 'older-shared', '0.7.1', BASE);
+  await unpackReal(newer, f.installRoot);
+  fs.writeFileSync(path.join(f.installRoot, relative), BASE[relative]);
+
+  const plan = planVersionRollback({ installRoot: f.installRoot, codexHome: f.codexHome, current: newer, target: older });
+  const operations = rollbackOperations(plan);
+  assert.equal(plan.files.find(item => item.path === relative)?.action, 'keep');
+  assert.equal(plan.safeToApply, true);
+  assert.deepEqual(plan.blocked, []);
+  assert.deepEqual(operations.write, []);
+});
+
+test('rollback preserves a local file at a path managed only by the target archive', async t => {
+  const f = fixture(t);
+  const relative = 'legacy-guide.md';
+  const newer = await release(f.temp, 'newer-without-guide', '0.7.2', BASE);
+  const older = await release(f.temp, 'older-with-guide', '0.7.1', { ...BASE, [relative]: 'Archived guide\n' });
+  await unpackReal(newer, f.installRoot);
+  const filename = path.join(f.installRoot, relative);
+  const local = 'Locally written guide\n';
+  fs.writeFileSync(filename, local);
+
+  const plan = planVersionRollback({ installRoot: f.installRoot, codexHome: f.codexHome, current: newer, target: older });
+  assert.equal(plan.files.find(item => item.path === relative)?.action, 'blocked');
+  assert.deepEqual(plan.blocked, [{ path: relative, reason: 'local_changes_would_be_lost' }]);
+  assert.equal(plan.safeToApply, false);
+  assert.equal(fs.readFileSync(filename, 'utf8'), local);
+});
+
 test('an incompatible schema blocks the plan even when every file matches', async t => {
   const f = fixture(t);
   const newer = await release(f.temp, 'newer4', '0.7.2', BASE);
