@@ -1195,8 +1195,8 @@
     },
     {
       "path": "src/installation-rollback.ts",
-      "sha256": "241f5ff2f0d24b20eaaa6340837289eba172e6bbd9909fcbb187ded2b419baf5",
-      "bytes": 22508
+      "sha256": "0867a432bb5893c3de305758d26c0193b456f24f698b48f5a763257d05e542ec",
+      "bytes": 23733
     },
     {
       "path": "src/local-statistics-client.ts",
@@ -1525,8 +1525,8 @@
     },
     {
       "path": "src/setup.ts",
-      "sha256": "13cb545a02ee5e50036b2ba1eedcee1bb2a6401127ae930d93f8051e3051c9ab",
-      "bytes": 15241
+      "sha256": "a29993a9c8c0b6b95943e9e99a219acac5514a0570db772e81c3b87201f7c7e1",
+      "bytes": 15327
     },
     {
       "path": "src/sqlite-busy.ts",
@@ -2345,8 +2345,8 @@
     },
     {
       "path": "test/installation-rollback.test.ts",
-      "sha256": "9f2ad68fa3136806f95593e24584fdc8fedb3a400dedbd2984d65d89691ce768",
-      "bytes": 18090
+      "sha256": "d17918d33a4c51f0c2da6704cacce808dd7ec1f3a72f5a309af30fbd0b03bcb6",
+      "bytes": 19981
     },
     {
       "path": "test/isolated-service.test.ts",

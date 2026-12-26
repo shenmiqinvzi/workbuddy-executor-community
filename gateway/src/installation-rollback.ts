@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { digest, readArchiveMembers, type CandidateInspection } from "./installation-readiness.js";
+import { readInstalledManifest } from "./setup.js";
 
 /**
  * Read-only version rollback plan.
@@ -217,7 +218,9 @@ export function assessSchemaDowngrade(database: DatabaseObservation, expectation
 }
 
 function skillTreeHashes(directory: string): Record<string, string> | undefined {
-  if (!lstatSafe(directory)?.isDirectory()) return undefined;
+  const stat = lstatSafe(directory);
+  if (!stat) return undefined;
+  if (!stat.isDirectory()) throw new Error("Installed skill is not a regular directory.");
   const result: Record<string, string> = {};
   const walk = (dir: string) => {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -278,16 +281,39 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
       blocked.push({ path: entry.path, reason: "local_changes_would_be_lost" });
     }
   }
+  let installed: ReturnType<typeof readInstalledManifest> = undefined;
+  try {
+    installed = readInstalledManifest(installRoot);
+    if (installed && (installed.codexHome !== codexHome ||
+        typeof installed.skillFiles !== "object" || !installed.skillFiles || !/^[a-f0-9]{64}$/.test(installed.snippetHash))) {
+      blocked.push({ path: "data/deployment-installation.json", reason: "installed_manifest_mismatch" });
+      installed = undefined;
+    }
+  } catch {
+    installed = undefined;
+    blocked.push({ path: "data/deployment-installation.json", reason: "installed_manifest_unreadable" });
+  }
   const skillDir = path.join(codexHome, "skills", "workbuddy-executor");
   try {
+    const expected = installed?.skillFiles ?? input.installedSkillFiles;
     const current = skillTreeHashes(skillDir);
-    const expected = input.installedSkillFiles;
     if (current && expected) {
       const same = Object.keys(expected).length === Object.keys(current).length && Object.entries(expected).every(([name, hash]) => current[name] === hash);
       if (!same) blocked.push({ path: "skills/workbuddy-executor", reason: "installed_skill_has_local_changes" });
     }
   } catch (error) {
     blocked.push({ path: "skills/workbuddy-executor", reason: (error as Error).message });
+  }
+  if (installed) {
+    const relative = "data/workbuddy-mcp.toml";
+    try {
+      const snippet = path.join(installRoot, relative);
+      const stat = lstatSafe(snippet);
+      if (stat && (!stat.isFile() || hashFile(snippet) !== installed.snippetHash))
+        blocked.push({ path: relative, reason: "managed_snippet_has_local_changes" });
+    } catch {
+      blocked.push({ path: relative, reason: "managed_snippet_unreadable" });
+    }
   }
 
   const taskDatabase = path.resolve(input.taskDatabase ?? path.join(installRoot, "data", "tasks.sqlite"));

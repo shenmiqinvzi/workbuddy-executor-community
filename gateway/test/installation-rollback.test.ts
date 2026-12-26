@@ -326,4 +326,37 @@ test('skill drift and a replaced file path both stop the plan', async t => {
   assert.equal(replaced.safeToApply, false);
 });
 
+test('rollback reads the installation receipt to protect local skill and MCP edits', async t => {
+  const { temp, installRoot, codexHome } = fixture(t);
+  const newer = await release(temp, 'managed-newer', '0.7.2', BASE);
+  const older = await release(temp, 'managed-older', '0.7.1', BASE);
+  await unpackReal(newer, installRoot);
+  const data = path.join(installRoot, 'data');
+  const skillRoot = path.join(codexHome, 'skills', 'workbuddy-executor');
+  const snippet = path.join(data, 'workbuddy-mcp.toml');
+  const skill = path.join(skillRoot, 'SKILL.md');
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  fs.mkdirSync(data);
+  fs.mkdirSync(skillRoot, { recursive: true });
+  fs.writeFileSync(snippet, 'managed settings');
+  fs.writeFileSync(skill, 'managed skill');
+  const receipt = path.join(data, 'deployment-installation.json');
+  fs.writeFileSync(receipt, JSON.stringify({ version: 1, root: installRoot, codexHome, skillRoot,
+    skillFiles: { 'SKILL.md': digest('managed skill') }, snippetHash: digest('managed settings') }));
+  const args = { installRoot, codexHome, current: newer, target: older };
+  assert.equal(planVersionRollback(args).safeToApply, true);
+
+  fs.writeFileSync(skill, 'local skill edit');
+  fs.writeFileSync(snippet, 'local MCP edit');
+  const blocked = planVersionRollback(args);
+  assert.deepEqual(blocked.blocked.map(item => item.reason),
+    ['installed_skill_has_local_changes', 'managed_snippet_has_local_changes']);
+  assert.deepEqual(rollbackOperations(blocked), { apply: false, reason: 'blocked_paths', write: [], remove: [] });
+  assert.equal(fs.readFileSync(skill, 'utf8'), 'local skill edit');
+  assert.equal(fs.readFileSync(snippet, 'utf8'), 'local MCP edit');
+
+  fs.writeFileSync(receipt, '{');
+  assert.ok(planVersionRollback(args).blocked.some(item => item.reason === 'installed_manifest_unreadable'));
+});
+
 

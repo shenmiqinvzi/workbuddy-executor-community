@@ -57,7 +57,9 @@ export function assertInstallationIdle(root: string, dbFile: string, runsDir = p
   assertTaskRecordsStopped(dbFile,runsDir);
 }
 
-function installedManifest(file: string, root: string): Installation | undefined {
+export function readInstalledManifest(root: string): Installation | undefined {
+  const file = path.join(root, "data", "deployment-installation.json");
+  regularAncestors(file);
   if (!fs.existsSync(file)) return;
   const data = JSON.parse(fs.readFileSync(file,"utf8")) as Installation;
   if (data.version !== 1 || data.root !== root || !path.isAbsolute(data.codexHome) || data.skillRoot !== path.join(data.codexHome,"skills","workbuddy-executor")) throw new Error("Installation manifest does not match this installation.");
@@ -70,7 +72,7 @@ export function setup(action: Action, options: SetupOptions = {}) {
   const localData = path.join(root,"data"), manifestFile = path.join(localData,"deployment-installation.json"), snippetFile = path.join(localData,"workbuddy-mcp.toml");
   regularAncestors(root); regularAncestors(codexHome); regularAncestors(localData);
   regularAncestors(manifestFile); regularAncestors(snippetFile);
-  const installed = installedManifest(manifestFile,root);
+  const installed = readInstalledManifest(root);
   const envFile = path.join(root,".env");
   const dbFile = path.resolve(root,env.WORKBUDDY_DB_FILE ?? "data/tasks.sqlite");
   const runsDir = env.WORKBUDDY_RUNS_DIR ? path.resolve(root,env.WORKBUDDY_RUNS_DIR) : path.join(path.dirname(dbFile),"runs");
