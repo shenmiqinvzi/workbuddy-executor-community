@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { operationDigest } from "../src/operation-admission.js";
 import type { StageSource } from "../src/stage-evidence.js";
 import { StageHandoffs, type HandoffInput, type StageReaders } from "../src/stage-handoffs.js";
 import { StagePlans, editStagePlan } from "../src/stage-plans.js";
@@ -215,13 +217,55 @@ test("U8.3 report, review, adoption and the next writable baseline are distinct 
   assert.equal(fourth.draft.projectId,target.identity);
   assert.deepEqual(reads.at(-1)!.files,source.files);
   assert.deepEqual(fourth.handoffs,[adopted]);
-  const {stageId,summary,files,unresolved,evidenceRefs} = adopted;
+  const {stageId,summary,files,unresolved,level,handoffId} = adopted;
   const excerpt = JSON.parse(fourth.draft.objective.split("\n").at(-1)!);
-  assert.deepEqual(excerpt,[{stageId,summary,files,unresolved,evidenceRefs:[...evidenceRefs,adopted.handoffId]}]);
+  assert.deepEqual(excerpt,[{stageId,summary,files,unresolved,level,evidence:{
+    attemptId:"attempt-s3",reviewId:"review-s3",adoptionPreviewId:"adoption-s3",handoffId,
+  }}]);
   assert.deepEqual(fourth.draft.scope.allowedChanges,["client/**"]);
   assert(!("execution" in fourth.draft));
   Object.assign(sources.s4!,{isolated:false,adoptionId:null,adoptedFiles:[]});
   refused(flow.record(input(fourth,"accepted")),"STAGE_WAITING");
+});
+
+test("U8.3 existing draft objectives survive reopen and rebuilt drafts identify the evidence", t => {
+  const {plan,plans,readers,through,ready,dbFile,flow} = fixture(t);
+  const oldPlan = structuredClone(plan);
+  for (const binding of oldPlan.bindings) delete binding.evidenceFormat;
+  const ledger = new DatabaseSync(plans.file);
+  try {
+    ledger.prepare("UPDATE stage_plans SET body=?, digest=? WHERE id=? AND revision=1")
+      .run(JSON.stringify(oldPlan),operationDigest(oldPlan),plan.id);
+  } finally { ledger.close(); }
+  through("s5");
+  const previous = ready("s6"), handoff = previous.handoffs[0]!;
+  const {stageId,summary,files,unresolved,evidenceRefs,handoffId} = handoff;
+  assert.deepEqual(JSON.parse(previous.draft.objective.split("\n").at(-1)!),
+    [{stageId,summary,files,unresolved,evidenceRefs:[...evidenceRefs,handoffId]}]);
+
+  const reopened = new StagePlans(dbFile,3);
+  const same = reopened.save(editStagePlan(oldPlan));
+  assert(same.ok);
+  assert.deepEqual(same.plan.bindings,oldPlan.bindings);
+  const sameDraft = ready("s6",2);
+  assert.equal(sameDraft.draft.objective,previous.draft.objective);
+  assert.equal(sameDraft.reference.inputDigest,previous.reference.inputDigest);
+
+  const edit = editStagePlan(same.plan);
+  edit.stages[5]!.deliveryConditions = ["逐项核对交接凭据"];
+  const edited = reopened.save(edit);
+  assert(edited.ok);
+  assert.deepEqual(edited.plan.bindings.slice(0,5),oldPlan.bindings.slice(0,5));
+  assert.equal(edited.plan.bindings[5]!.evidenceFormat,2);
+  const updated = ready("s6",3);
+  assert.notEqual(updated.reference.draftId,previous.reference.draftId);
+  assert.deepEqual(JSON.parse(updated.draft.objective.split("\n").at(-1)!),[{
+    stageId,summary,files,unresolved,level:"accepted",
+    evidence:{attemptId:"attempt-s5",reviewId:"review-s5",adoptionPreviewId:null,handoffId},
+  }]);
+  assert.throws(() => flow.assertSubmission(sameDraft.reference,submission(sameDraft)),stale);
+  assert.doesNotThrow(() => new StageHandoffs(new StagePlans(dbFile,3),readers)
+    .assertSubmission(updated.reference,submission(updated)));
 });
 
 test("U8.3 changing s3 invalidates s4 through s6 while preserving verified s1 and s2 history after restart", t => {

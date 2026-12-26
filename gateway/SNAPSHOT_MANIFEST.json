@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "c7624ce24de530e3426a00a630a1cb7984575566a1994ddd14d6132e2f41136a",
-      "bytes": 21066
+      "sha256": "0e579d867f43f7f26f21e8a6a0d5372229be906bd6de45d21b619db9a35e5e90",
+      "bytes": 21074
     },
     {
       "path": "RELIABILITY_VERIFICATION.json",
@@ -250,12 +250,12 @@
     },
     {
       "path": "desktop/WorkBuddy.Workbench.csproj",
-      "sha256": "f369ea633fc71d63795f25bc224d03169f12ee5ff2c764f7b12acd49d32f7945",
+      "sha256": "1f9e0d7a2f7af2a821e594471821712b35168b6a7c7ea9edae98ab0584dac2bf",
       "bytes": 1203
     },
     {
       "path": "desktop/app.manifest",
-      "sha256": "bb36ce8bedf6f353ee37ddc8c37bd5368536882174b0e7ceb928e3b2b67a4f50",
+      "sha256": "a13038560669241b9e4d0507c8ed20d1acf12948e17957a9567ded3a66df2f49",
       "bytes": 760
     },
     {
@@ -360,8 +360,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES.md",
-      "sha256": "15fad62ea281446a34b7bf6d25cd41ed7111b8b42f3ed46c22cfca0731186fe4",
-      "bytes": 2394
+      "sha256": "6561e66d520d609a36ddc0342e78705c490251be4b40e6ce4496ccab1972839c",
+      "bytes": 2986
     },
     {
       "path": "docs/RELIABILITY_REPAIR_2026-10-16.md",
@@ -430,12 +430,12 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "9267c6e20e0ff1b80544ad4b8835f3ee0761077e276df8461785eb499bb0e025",
+      "sha256": "4408c5817a9db4bf2321a916159914a386a336efae71f4db873bfa53ccf33535",
       "bytes": 60704
     },
     {
       "path": "package.json",
-      "sha256": "5ef3cb9f4652f6be9bc01fc03286f3c0047c3a5671ad966b37a53c182035e365",
+      "sha256": "e885dd7bea57268b176ffa75b87b4e6463860fa8b380a2cc6ed652e9ea44a948",
       "bytes": 2289
     },
     {
@@ -1545,8 +1545,8 @@
     },
     {
       "path": "src/stage-handoffs.ts",
-      "sha256": "604b46a59f0452198b49e9e0b17cea268719b0cd7867df4880f068b01652fd68",
-      "bytes": 18234
+      "sha256": "21381458ddb105b5cb07bf698d8c1a399e5d948c1130ee956f2a5ac635c208ac",
+      "bytes": 18556
     },
     {
       "path": "src/stage-manual-admission.ts",
@@ -1560,8 +1560,8 @@
     },
     {
       "path": "src/stage-plans.ts",
-      "sha256": "943f967e172bacbf2b4ff1b22e7d8e088137aa78fc1fbbdcc7c1760fe2fc2bd0",
-      "bytes": 13483
+      "sha256": "4c21a9650796e9389b9bd45137009aad07298f58cb7bbf4c3176534995856ad2",
+      "bytes": 14091
     },
     {
       "path": "src/stage-queue-control.ts",
@@ -2800,8 +2800,8 @@
     },
     {
       "path": "test/stage-handoffs.test.ts",
-      "sha256": "9f19089d8f6883053d78980004853f134a9551204d38234c68128bf7f8ec43a4",
-      "bytes": 16985
+      "sha256": "4a36cc4ca5b9967886c58d95c6c47bc9c02ebde321f682b82667dce506f4dc9a",
+      "bytes": 19261
     },
     {
       "path": "test/stage-manual-admission.test.ts",

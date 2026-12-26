@@ -1,6 +1,6 @@
-# WorkBuddy Executor 社区版 v0.9.1
+# WorkBuddy Executor 社区版 v1.0.0 候选
 
-[下载与升级说明](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.1) · [Windows 桌面派工指南](https://github.com/shenmiqinvzi/workbuddy-executor-community/blob/v0.9.1/docs/T7B_DESKTOP_DISPATCH.md)
+[v0.9.1 公开发布包](https://github.com/shenmiqinvzi/workbuddy-executor-community/releases/tag/v0.9.1) · [Windows 桌面派工指南](https://github.com/shenmiqinvzi/workbuddy-executor-community/blob/v0.9.1/docs/T7B_DESKTOP_DISPATCH.md)
 
 受控桌面可使用 WorkBuddy 或 DSH 在 Git 隔离目录试做，逐文件审查后选择采纳或放弃。保存项目模板后，每次派工仍需重新选择模型、核对费用和确认。
 

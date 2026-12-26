@@ -16,8 +16,9 @@ export type StagePlan = Omit<StagePlanInput, "expectedRevision"> & {
   createdAt: string;
   updatedAt: string;
   workflowOrigin?: WorkflowOrigin;
-  bindings: Array<{stageId: string; draftId: string; taskId: string | null}>;
+  bindings: StageDraftBinding[];
 };
+type StageDraftBinding = {stageId: string; draftId: string; taskId: string | null; evidenceFormat?: 2};
 type Problem = { ok: false; issues: StageIssue[] };
 export type PlanResult = { ok: true; plan: StagePlan } | Problem;
 type Row = { id: string; revision: number; digest: string; body: string };
@@ -87,6 +88,7 @@ function read(row: Row): StagePlan {
   const plan: StagePlan = JSON.parse(row.body);
   if (plan.schemaVersion !== "stage-plan/1" || plan.id !== row.id || plan.revision !== row.revision ||
       !Array.isArray(plan.stages) || !Array.isArray(plan.bindings) || plan.bindings.length !== plan.stages.length ||
+      plan.bindings.some(binding => !binding || (binding.evidenceFormat !== undefined && binding.evidenceFormat !== 2)) ||
       operationDigest(plan) !== row.digest) return unavailable();
   return plan;
 }
@@ -99,23 +101,30 @@ function lookup(db: DatabaseSync | null, id: string, revision?: number) {
 }
 function identities(input: StagePlanInput, projectId: string, current: StagePlan | null) {
   const byId = new Map(input.stages.map(s => [s.id,s]));
-  const memo = new Map<string,string>();
+  const memo = new Map<string,StageDraftBinding>();
   // The graph is acyclic after validation. Reordering rows is presentation only.
   // Replacing any input changes every consuming draft, even on a diamond path.
-  function draft(stage: Stage): string {
+  function draft(stage: Stage): StageDraftBinding {
     const seen = memo.get(stage.id);
     if (seen) return seen;
-    const parents = stage.dependencies.map(d => draft(byId.get(d.stageId)!));
+    const parents = stage.dependencies.map(d => draft(byId.get(d.stageId)!).draftId);
     const old = current?.stages.find(s => s.id === stage.id);
     const prior = current?.bindings.find(b => b.stageId === stage.id);
     const same = current && prior && current.objective === input.objective && current.workspace === input.workspace &&
       old && operationDigest(stage) === operationDigest(old) && stage.dependencies.every((d,i) =>
         current.bindings.find(b => b.stageId === d.stageId)?.draftId === parents[i]);
-    const key = same ? prior.draftId : "draft-" + operationDigest([input.id, projectId, input.expectedRevision, stage, parents, input.objective]);
-    memo.set(stage.id, key);
-    return key;
+    // The text enters the dispatched contract. Reusing a draft must keep the
+    // same format so existing sends and their handoffs can still be verified.
+    const evidenceFormat = same ? prior.evidenceFormat : parents.length ? 2 as const : undefined;
+    const draftId = same ? prior.draftId :
+      "draft-" + operationDigest([input.id, projectId, input.expectedRevision, stage, parents, input.objective,
+        ...(evidenceFormat ? [evidenceFormat] : [])]);
+    const binding: StageDraftBinding = {stageId:stage.id,draftId,taskId:null,
+      ...(evidenceFormat ? {evidenceFormat} : {})};
+    memo.set(stage.id,binding);
+    return binding;
   }
-  return input.stages.map(stage => ({stageId:stage.id, draftId:draft(stage), taskId:null}));
+  return input.stages.map(draft);
 }
 
 export class StagePlans {
