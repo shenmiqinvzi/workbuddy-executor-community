@@ -174,14 +174,24 @@
     {
       "id": "review",
       "role": "最终验收",
-      "objective": "对照需求、两端采纳回执和联调记录逐项独立核对。",
+      "objective": "对照需求、两端采纳回执和联调记录逐项独立核对。分别引用两份采纳凭据和联调审查编号，区分运行、审查、采纳和交接标识。",
       "dependencies": [
+        {
+          "stageId": "backend",
+          "requirement": "adopted"
+        },
+        {
+          "stageId": "frontend",
+          "requirement": "adopted"
+        },
         {
           "stageId": "integration",
           "requirement": "accepted"
         }
       ],
       "inputRefs": [
+        "backend",
+        "frontend",
         "integration"
       ],
       "scope": {
