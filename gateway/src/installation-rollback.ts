@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readDotEnv } from "./env.js";
 import { digest, readArchiveMembers, type CandidateInspection } from "./installation-readiness.js";
-import { readInstalledManifest } from "./setup.js";
+import { assertInstallationIdle, readInstalledManifest } from "./setup.js";
 
 /**
  * Read-only version rollback plan.
@@ -238,7 +239,7 @@ function skillTreeHashes(directory: string): Record<string, string> | undefined 
 export function planVersionRollback(input: RollbackInput): RollbackPlan {
   const installRoot = path.resolve(input.installRoot);
   const codexHome = path.resolve(input.codexHome);
-  const env = input.env ?? {};
+  const env = { ...readDotEnv(path.join(installRoot, ".env")), ...input.env };
   const files: FileChange[] = [];
   const blocked: { path: string; reason: string }[] = [];
   if (!input.current.ok) blocked.push({ path: input.current.archive.file, reason: "current_archive_not_verified" });
@@ -316,7 +317,8 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
     }
   }
 
-  const taskDatabase = path.resolve(input.taskDatabase ?? path.join(installRoot, "data", "tasks.sqlite"));
+  const taskDatabase = input.taskDatabase ? path.resolve(input.taskDatabase)
+    : path.resolve(installRoot, env.WORKBUDDY_DB_FILE ?? "data/tasks.sqlite");
   const database = inspectTaskDatabase(taskDatabase);
   const expectations = extractSchemaExpectations(input.target.archive.file);
   const assessment = assessSchemaDowngrade(database, expectations);
@@ -325,6 +327,15 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
   for (const item of files) if (item.action === "replace") counts.replace += 1; else if (item.action === "create") counts.create += 1; else if (item.action === "remove") counts.remove += 1; else if (item.action === "keep") counts.keep += 1;
 
   const schemaBlocks = assessment.decision === "incompatible" || assessment.decision === "unknown";
+  if (!schemaBlocks) {
+    const runsDir = env.WORKBUDDY_RUNS_DIR ? path.resolve(installRoot, env.WORKBUDDY_RUNS_DIR) : undefined;
+    const serviceFile = path.resolve(installRoot, env.WORKBUDDY_SERVICE_CONFIG ?? "data/persistent-service.json");
+    try {
+      assertInstallationIdle(installRoot, taskDatabase, runsDir, serviceFile);
+    } catch (error) {
+      blocked.push({ path: "installation", reason: (error as Error).message });
+    }
+  }
   const safeToApply = blocked.length === 0 && input.current.ok && input.target.ok && !schemaBlocks && counts.blocked === 0;
 
   const configImpact = {
@@ -336,7 +347,7 @@ export function planVersionRollback(input: RollbackInput): RollbackPlan {
     service: "A registered persistent service must be uninstalled first: it embeds the absolute paths of this installation, and setup refuses to change a live service.",
     notes: [
       "Replacing files does not change a process that is already running: the old gateway keeps executing its old code until it is restarted.",
-      "No model, task, account or login state is read, changed or re-sent by this plan.",
+      "Saved task states and stop receipts are checked read-only. No task is changed or re-sent.",
     ],
   };
 

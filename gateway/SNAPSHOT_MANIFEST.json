@@ -1155,8 +1155,8 @@
     },
     {
       "path": "src/env.ts",
-      "sha256": "7b0e80846349c1d1d05248bc97ccfdf87b77ec82f2e5354af5a20d78c1acebd9",
-      "bytes": 1429
+      "sha256": "4d9a34af5ad3139e5ae414f483eac69ff917c97a74f2e7acfdda909bf00ecf01",
+      "bytes": 1521
     },
     {
       "path": "src/gateway-preflight.ts",
@@ -1195,8 +1195,8 @@
     },
     {
       "path": "src/installation-rollback.ts",
-      "sha256": "0867a432bb5893c3de305758d26c0193b456f24f698b48f5a763257d05e542ec",
-      "bytes": 23733
+      "sha256": "4f87eb8f400987f4c5744615e9e714b577775bb29b73e73bc8b1d4dafc66563b",
+      "bytes": 24349
     },
     {
       "path": "src/local-statistics-client.ts",
@@ -2345,8 +2345,8 @@
     },
     {
       "path": "test/installation-rollback.test.ts",
-      "sha256": "d17918d33a4c51f0c2da6704cacce808dd7ec1f3a72f5a309af30fbd0b03bcb6",
-      "bytes": 19981
+      "sha256": "bb3046bf0e11567c875226c308c75b0eef5e0408a930341792760ee68732bd00",
+      "bytes": 21882
     },
     {
       "path": "test/isolated-service.test.ts",

@@ -359,4 +359,34 @@ test('rollback reads the installation receipt to protect local skill and MCP edi
   assert.ok(planVersionRollback(args).blocked.some(item => item.reason === 'installed_manifest_unreadable'));
 });
 
+test('rollback withholds operations when the configured installation is not idle', async t => {
+  const { temp, installRoot, codexHome } = fixture(t);
+  const newer = await release(temp, 'idle-newer', '0.7.2', BASE);
+  const older = await release(temp, 'idle-older', '0.7.1', BASE);
+  await unpackReal(newer, installRoot);
+  const dbFile = path.join(temp, 'tasks.sqlite');
+  const db = new DatabaseSync(dbFile);
+  try {
+    db.exec('CREATE TABLE tasks (task_id TEXT, message_id TEXT, objective TEXT, workspace TEXT, state TEXT, created_at TEXT, cancel_note TEXT, attempt_id TEXT, session_id TEXT);');
+    db.exec('CREATE TABLE messages (task_id TEXT, attempt_id TEXT, message_id TEXT, role TEXT, content_json TEXT, created_at TEXT);');
+    db.exec("INSERT INTO tasks (state) VALUES ('needs_review')");
+    const serviceFile = path.join(temp, 'service.json');
+    fs.writeFileSync(path.join(installRoot, '.env'), `WORKBUDDY_DB_FILE="${dbFile}"\nWORKBUDDY_SERVICE_CONFIG="${serviceFile}"\n`);
+    const args = { installRoot, codexHome, current: newer, target: older };
+    const unclosed = planVersionRollback(args);
+    assert.equal(unclosed.schema.assessment.decision, 'compatible');
+    assert.match(unclosed.blocked[0]!.reason, /Unclosed tasks/);
+    assert.deepEqual(rollbackOperations(unclosed), { apply: false, reason: 'blocked_paths', write: [], remove: [] });
+    assert.equal(db.prepare('SELECT state FROM tasks').get()?.state, 'needs_review');
+
+    db.exec("UPDATE tasks SET state='accepted'");
+    assert.equal(planVersionRollback(args).safeToApply, true);
+    fs.writeFileSync(serviceFile, '{}');
+    const registered = planVersionRollback(args);
+    assert.match(registered.blocked[0]!.reason, /persistent service is registered/);
+    assert.equal(rollbackOperations(registered).apply, false);
+    assert.equal(fs.readFileSync(serviceFile, 'utf8'), '{}');
+  } finally { db.close(); }
+});
+
 

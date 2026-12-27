@@ -5,20 +5,14 @@ import { fileURLToPath } from "node:url";
 /** Absolute path of this installation, independent of the caller's cwd. */
 export const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-/**
- * Load this installation's .env the way the POSIX launchers do.
- *
- * The sh launchers in bin/ source .env before starting Node; environments that
- * cannot run a sh launcher (Windows, editors, MCP hosts) call this instead.
- * Values already present in the environment always win, so the .env file can
- * never override an explicit host configuration.
- */
-export function loadDotEnv(file: string = path.join(PROJECT_ROOT, ".env")): void {
+/** Read the installation's simple .env assignments without changing the process. */
+export function readDotEnv(file: string): Record<string, string> {
+  const values: Record<string, string> = Object.create(null);
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return;
+    return values;
   }
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -31,6 +25,14 @@ export function loadDotEnv(file: string = path.join(PROJECT_ROOT, ".env")): void
     if (value.length >= 2 && ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"')))) {
       value = value.slice(1, -1);
     }
+    if (values[name] === undefined) values[name] = value;
+  }
+  return values;
+}
+
+/** Values already in the host environment take precedence over .env defaults. */
+export function loadDotEnv(file: string = path.join(PROJECT_ROOT, ".env")): void {
+  for (const [name, value] of Object.entries(readDotEnv(file))) {
     if (process.env[name] === undefined) process.env[name] = value;
   }
 }
