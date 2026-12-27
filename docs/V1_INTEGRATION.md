@@ -190,3 +190,9 @@
 2026-12-27，从原校验归档解包到专用目录。独立 DeepSeek MCP 通过候选网关 `04b12b32d4cc` 核对宿主、空闲会话、目录、模型及约定命令后派出一次只读任务。继续沿用已授权的 `wb-proxy / deepseek-v4.1-flash / max`，费率未知。任务 `v1-candidate-release-verification-20261227` 的第 1 轮只有一个 `turn/start` 和一个已完成的 `turn/end`，原生请求头回读了同一组合。
 
 同轮命令结果显示两个 Node 命令退出码均为 0。归档校验为 1.0.0，1,291 个受管文件全部匹配，运行摘要为 `04b12b32d4cc`。协调端独立重跑命令，另核对发布清单摘要 `7b07e951257a` 与原校验归档一致，清单加受管文件共 1,292 项。按原任务和轮次回读后已登记验收。证据位于本机同级 `local-v1-takeover-20261227/dsh-evidence.json` 和 `dsh-accepted.json`。此记录覆盖独立桌面宿主与候选 MCP 的实际派工、停止和验收，原六阶段交付进度仍由其原队列和桌面回执决定。
+
+### 接管后的集成复核
+
+交接提交 `5d8fed3488af` 的网关 Git 树仍为 `0880269478de`。已核对该提交的[远端完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52057871428)与[制品配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52057871424)均通过。本机交叉审查、阶段交接及回退定向回归 34 项通过，网关源码快照 710 项通过。U10.3 已在[独立样本](U10_CROSS_REVIEW.md#独立样本真实处置与同仓重建)核对真实处置、同仓重建和新报告。
+
+原六阶段另行回读，进度仍为 2/6，第三阶段等待用户在原工作台确认预览 `8660c539a384`。正式采纳回执尚未产生，后三阶段继续等待原依赖。
