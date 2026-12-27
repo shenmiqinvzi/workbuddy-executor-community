@@ -1,6 +1,6 @@
 # v1.0.0 集成测试记录
 
-2026-12-24，Windows。对应[版本交付条件](DEVELOPMENT_PLAN_V1.md#版本交付条件)。这里记录候选实测，当前包版本仍为 0.9.1。
+自 2026-12-24 起记录候选实测，对应[版本交付条件](DEVELOPMENT_PLAN_V1.md#版本交付条件)。早期 0.9.1 和当前 1.0.0 候选按各节的源码及运行摘要核对。
 
 ## 分支与候选
 
@@ -157,3 +157,13 @@
 ### 托管配置回退保护候选
 
 网关摘要 `56194a84f7f` 已构建独立网关、Windows 桌面和两份技能归档。桌面使用已核对的 1.0.0 壳，与新网关的 1,291 个共用文件逐项相同。该候选以真实发布 v0.9.1 和已关闭的真实任务库副本完成[隔离升级与回退](V1_MIGRATION.md#使用公开发布包的隔离升级和回退)。本机归档位于同级 `local-v1-public-upgrade-20261226/verified-archives`，配对结果为 `verified-pairing.json`。
+
+### 1.0.0 候选的交付门禁复核
+
+本机工作树 `06b1902` 与 `a996ea5` 的网关目录对象同为 `0880269478de`，归档运行摘要为 `04b12b32d4cc`。逐一核对本地记录的 31 个 U4–U15 远端跟踪顶端，均在当前历史内。其中 30 个与交接表记录一致，另一个为末端 `feat/u10-review-readiness`。本轮远端引用连接中断，31 个结果来自本地跟踪记录和 Git 提交历史。计划 40 条编号标准中，唯一未勾选项为 U10.3。
+
+使用该归档的独立副本运行同一源码树的 HTTP/MCP 检查器，25 项通过。覆盖实际回环 HTTP、只读任务库、编译后的 67 个工具注册以及未选择模型时的派工拦截，任务样本来自测试程序。该候选的[归档配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514378)已通过，[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514355)以运行页终态为准。仓库技能镜像一致。已安装 WorkBuddy 技能两处文件和 DSH 技能首页仍有差异，`skill:check` 返回 1。
+
+同一源码在 WSL Linux x64、Node.js 24.19.0 独立编译得到 `04b12b32d4cc`。按 POSIX bridge 工作流复跑，独立 DSH 34 项、Unix socket 与 shell 启动器 9 项通过；另补回退保护 15 项，合计 58 项通过，0 失败、0 跳过。Windows 源树核对快照完整性及 710 个摘要，Linux 解包树核对 710 个摘要。该运行使用本机 WSL。快照、Git 追踪记录和 HTTP 证据分别位于同级 `local-v1-final-posix-20261227` 与 `local-v1-completion-audit-20261227`。
+
+原六阶段的第三阶段仍待桌面采纳，第四至第六阶段没有任务和隔离树。U10.3 的旧树保持用户选择的保留状态，独立样本仍需原生 WorkBuddy 复审。当前原生端口未监听，批准范围与本机实际记录见[交接](DEVELOPMENT_HANDOFF.md)。正式发布工作流另需主分支同一提交的四项 CI。当前尚无该发布条件。
