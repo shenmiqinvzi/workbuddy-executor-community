@@ -162,7 +162,7 @@
 
 本机工作树 `06b1902` 与 `a996ea5` 的网关目录对象同为 `0880269478de`，归档运行摘要为 `04b12b32d4cc`。逐一核对本地记录的 31 个 U4–U15 远端跟踪顶端，均在当前历史内。其中 30 个与交接表记录一致，另一个为末端 `feat/u10-review-readiness`。本轮远端引用连接中断，31 个结果来自本地跟踪记录和 Git 提交历史。计划 40 条编号标准中，唯一未勾选项为 U10.3。
 
-使用该归档的独立副本运行同一源码树的 HTTP/MCP 检查器，25 项通过。覆盖实际回环 HTTP、只读任务库、编译后的 67 个工具注册以及未选择模型时的派工拦截，任务样本来自测试程序。该候选的[归档配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514378)已通过，[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514355)以运行页终态为准。仓库技能镜像一致。已安装 WorkBuddy 技能两处文件和 DSH 技能首页仍有差异，`skill:check` 返回 1。
+使用该归档的独立副本运行同一源码树的 HTTP/MCP 检查器，25 项通过。覆盖实际回环 HTTP、只读任务库、编译后的 67 个工具注册以及未选择模型时的派工拦截，任务样本来自测试程序。该候选源码 `a996ea5` 的[归档配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514378)与[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52043514355)均已在公开运行页核对为成功。仓库技能镜像一致。已安装 WorkBuddy 技能两处文件和 DSH 技能首页仍有差异，`skill:check` 返回 1。
 
 同一源码在 WSL Linux x64、Node.js 24.19.0 独立编译得到 `04b12b32d4cc`。按 POSIX bridge 工作流复跑，独立 DSH 34 项、Unix socket 与 shell 启动器 9 项通过；另补回退保护 15 项，合计 58 项通过，0 失败、0 跳过。Windows 源树核对快照完整性及 710 个摘要，Linux 解包树核对 710 个摘要。该运行使用本机 WSL。快照、Git 追踪记录和 HTTP 证据分别位于同级 `local-v1-final-posix-20261227` 与 `local-v1-completion-audit-20261227`。
 
