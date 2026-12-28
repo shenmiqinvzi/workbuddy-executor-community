@@ -670,8 +670,8 @@
     },
     {
       "path": "skills/deepseek-executor/SKILL.md",
-      "sha256": "e67ff002df115a6bb31b6049553068a2be266656b72b68d44a37825c9834c983",
-      "bytes": 8098
+      "sha256": "8bbda9f4bbb8a1b28f39bff85f18d6bec50f76a121603ef5d2191ab877263f27",
+      "bytes": 9777
     },
     {
       "path": "skills/deepseek-executor/references/setup.md",
@@ -680,13 +680,13 @@
     },
     {
       "path": "skills/workbuddy-executor/SKILL.md",
-      "sha256": "0ccc6532a6d76f3039efe66581faca5d1325a69cb91bb24104dfcc75c348030d",
-      "bytes": 8091
+      "sha256": "62a4137b684cd9f8603f011c88ec54a427eadda53e471444c934a997579c8391",
+      "bytes": 9443
     },
     {
       "path": "skills/workbuddy-executor/agents/openai.yaml",
-      "sha256": "002e9aa0174f637bef53037c399587f4cd5784732708ab3df1efe5c5edc74b40",
-      "bytes": 467
+      "sha256": "dbc4a7c69a7cae54e8f05d1061a66cd56e144238b3398eae60ee30d354b73ec3",
+      "bytes": 501
     },
     {
       "path": "skills/workbuddy-executor/references/agent-hub.md",

@@ -4,6 +4,10 @@
 
 ## 当前集成进度
 
+### 执行官先置判断
+
+项目入口、两份候选技能和 WorkBuddy 快捷提示现在先说明由本体、WorkBuddy 或 DSH 执行的理由。委派继续使用原预检、选型、费用核对和确认流程。续接沿原任务和轮次核对。已从候选技能包回读规则并由独立 DSH 完成一次真实验收，核对五个案例、唯一原生轮次及本地报告。本机证据在同级 `local-executor-routing-acceptance`。本次使用 DSH 实测委派，WorkBuddy 路由的判定通过案例核对，当前实例原生端口未监听。
+
 ### 2026-12-27 接管复核
 
 - 本轮接手时，本地和远端集成分支均为 `27cb62c8ce22`。31 个 U4–U15 开发分支的实时远端顶端与本地跟踪一致，均已进入集成历史。40 条编号验收标准中完成 39 条，待验项为 U10.3。[完整回归](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52049758572)及[制品配对](https://github.com/shenmiqinvzi/workbuddy-executor-community/actions/runs/52049758438)均核对为该提交成功。

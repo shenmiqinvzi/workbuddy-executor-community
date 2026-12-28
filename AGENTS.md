@@ -1,5 +1,6 @@
 # Project rules
 
+- On a new task, decide who should do it and tell the user the task-specific reason before entering executor discovery or dispatch. Apply the [WorkBuddy skill routing criteria](SKILL.md#1-先置判断) to choose Codex directly, WorkBuddy, or DeepSeek Harness (DSH). For a task already underway, read the original task, operation, and attempt before considering another dispatch. When Codex can handle the task directly, proceed without using an executor. For delegation, follow the original preflight and confirmation rules below.
 - For each new collaboration task, show the available executor/source/model/reasoning choices and known pricing, then obtain the user's actual selection and confirmation before model preparation or dispatch. An already authorized selection for that same task remains valid.
 - Do not preselect a model, require a zero rate by default, or silently substitute another model. Paid and unknown-price models may be explicitly chosen; unknown pricing must be disclosed and never represented as free or a hard spending limit.
 - Free-only and allowlist restrictions are optional policies. Preserve both the original task policy and current restrictions; changing defaults does not relax historical task admissions or installed deployment settings.
